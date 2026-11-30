@@ -723,7 +723,7 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
   top->fullscreen = false;
   top->maximized = false;
   top->activated = false;
-  top->resizing = false;
+  top->resize = (struct vt_window_resize_t){0};
   top->applied_fullscreen = false;
   top->applied_maximized = false;
   top->fullscreen_output = NULL;
@@ -772,6 +772,12 @@ static bool _xdg_toplevel_configure(struct vt_xdg_toplevel_t *top,
     cfg->state.geom = top->restore_geom;
     width = top->restore_geom.w;
     height = top->restore_geom.h;
+  } else if (top->resize.generation && top->window && !top->fullscreen &&
+             !top->maximized &&
+             top->resize.generation == top->window->geometry_generation) {
+    cfg->state.resize = top->resize;
+    width = top->resize.width;
+    height = top->resize.height;
   }
 
   if (!top->fullscreen && !top->maximized) {
@@ -799,7 +805,7 @@ static bool _xdg_toplevel_configure(struct vt_xdg_toplevel_t *top,
   if (top->maximized)
     values[count++] = XDG_TOPLEVEL_STATE_MAXIMIZED;
 
-  if (top->resizing)
+  if (cfg->state.resize.resizing)
     values[count++] = XDG_TOPLEVEL_STATE_RESIZING;
 
   int version = wl_resource_get_version(top->xdg_toplevel_res);
@@ -2228,19 +2234,38 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
 
   }
 
+  int32_t dx = xdg->geom.x - geom.x;
+  int32_t dy = xdg->geom.y - geom.y;
   bool geometry_changed = memcmp(&geom, &xdg->geom, sizeof(geom)) != 0;
   if (geometry_changed) {
-    int32_t dx = xdg->geom.x - geom.x;
-    int32_t dy = xdg->geom.y - geom.y;
     xdg->geom = geom;
     vt_scene_node_set_position(xdg->geom_node, geom.x, geom.y);
     xdg->geom_node->rect_w = geom.w;
     xdg->geom_node->rect_h = geom.h;
     vt_scene_node_mark_geometry_dirty(xdg->geom_node);
-    if (!cu->xdg.have_configure || !cu->xdg.configure.positioned)
-      vt_scene_node_set_position(surf->scene_node, surf->scene_node->x + dx,
-                                 surf->scene_node->y + dy);
   }
+
+  bool resize_positioned = false;
+  if (cu->xdg.have_configure && cu->xdg.configure.resize.generation &&
+      xdg->toplevel) {
+    const struct vt_window_resize_t *resize = &cu->xdg.configure.resize;
+    struct vt_box_t committed = {
+        .x = geom.x,
+        .y = geom.y,
+        .width = geom.w ? (int32_t)geom.w : surf->applied.width,
+        .height = geom.h ? (int32_t)geom.h : surf->applied.height,
+    };
+    resize_positioned = vt_window_manager_apply_resize(xdg->toplevel->window,
+                                                       resize, &committed);
+    if (!resize->resizing && !xdg->toplevel->resize.resizing &&
+        resize->generation == xdg->toplevel->resize.generation)
+      xdg->toplevel->resize = (struct vt_window_resize_t){0};
+  }
+
+  if (geometry_changed && !resize_positioned &&
+      (!cu->xdg.have_configure || !cu->xdg.configure.positioned))
+    vt_scene_node_set_position(surf->scene_node, surf->scene_node->x + dx,
+                               surf->scene_node->y + dy);
 
   if (cu->xdg.have_configure) {
     struct vt_xdg_configure_state_t *cfg = &cu->xdg.configure;
@@ -2356,9 +2381,9 @@ static void _xdg_surface_handle_surface_destroy(struct wl_listener *listener,
   wl_list_init(&xdg->surface_destroy.link);
 }
 
-// ===================================================
-// =================== PUBLIC API ====================
-// ===================================================
+/* ======================== */
+/* ====== PUBLIC API ====== */
+/* ======================== */
 bool vt_proto_xdg_shell_init(struct vt_compositor_t *c, uint32_t version) {
   wl_list_init(&_proto.surfaces);
   version = VT_MIN(version, 7);
@@ -2390,7 +2415,9 @@ bool vt_proto_xdg_toplevel_set_state_maximized(struct vt_xdg_toplevel_t *top,
   }
 
   top->maximized = activated;
-  if (!activated)
+  if (activated)
+    vt_window_manager_cancel_window_interaction(top->window);
+  else
     top->maximized_output = NULL;
 
   return _xdg_toplevel_configure(top, 0, 0);
@@ -2412,19 +2439,21 @@ bool vt_proto_xdg_toplevel_set_state_fullscreen(struct vt_xdg_toplevel_t *top,
   }
 
   top->fullscreen = activated;
-  if (!activated)
+  if (activated)
+    vt_window_manager_cancel_window_interaction(top->window);
+  else
     top->fullscreen_output = NULL;
 
   return _xdg_toplevel_configure(top, 0, 0);
 }
 
-bool vt_proto_xdg_toplevel_set_state_resizing(struct vt_xdg_toplevel_t *top,
-                                              bool activated) {
+bool vt_proto_xdg_toplevel_configure_resize(
+    struct vt_xdg_toplevel_t *top, const struct vt_window_resize_t *resize) {
   VT_PROFILE_SCOPE();
   if (!top)
     return false;
 
-  top->resizing = activated;
+  top->resize = *resize;
   return _xdg_toplevel_configure(top, 0, 0);
 }
 

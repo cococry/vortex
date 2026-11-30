@@ -142,6 +142,7 @@ struct egl_output_state_t {
   unsigned          damage_count, damage_next;
   uint32_t          damage_width, damage_height;
   bool              direct_output;
+  bool              fbo_valid;
   pixman_region32_t frame_damage;
 
   /* Optional diagnostic timing; never blocks waiting for query results. */
@@ -838,6 +839,7 @@ bool _egl_gl_create_output_fbo(struct vt_output_t *output, uint32_t w,
   struct egl_output_state_t *egl_output =
       (struct egl_output_state_t *)output->user_data_render;
 
+  egl_output->fbo_valid = false;
   if (egl_output->fbo_tex_id)
     glDeleteTextures(1, &egl_output->fbo_tex_id);
   if (egl_output->fbo_id)
@@ -2064,6 +2066,11 @@ void renderer_begin_frame_egl(struct vt_renderer_t *r,
       output->n_damage_boxes = count;
     }
     pixman_region32_fini(&repair);
+  } else if (!egl_output->fbo_valid) {
+    /* a new or invalidated texture needs the whole scene before we reuse it */
+    output->cached_damage[0] =
+        (pixman_box32_t){0, 0, output->width, output->height};
+    output->n_damage_boxes = 1;
   }
 
   const struct rn_box_u32_t canvas = {
@@ -2323,22 +2330,18 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
   glDisable(GL_STENCIL_TEST);
   glDisable(GL_SCISSOR_TEST);
 
-  if (egl_output->damage_width != output->width ||
-      egl_output->damage_height != output->height) {
+  bool present_full = r->backend->platform == VT_BACKEND_DRM_GBM;
+  if (!present_full && (egl_output->damage_width != output->width ||
+                        egl_output->damage_height != output->height)) {
     egl_output->damage_count = 0;
     egl_output->damage_width = output->width;
     egl_output->damage_height = output->height;
   }
 
-  pixman_region32_t current, repair;
-  EGLint            age = 0;
-  int               n_rects;
-  pixman_box32_t   *rects;
-  EGLint           *swap_rects;
-  EGLBoolean        swapped;
-  {
+  pixman_region32_t current;
+  pixman_region32_init(&current);
+  if (!present_full) {
     VT_PROFILE_SCOPE_NAMED("EGL damage: build current region");
-    pixman_region32_init(&current);
     if (egl_output->direct_output) {
       pixman_region32_copy(&current, &egl_output->frame_damage);
     } else if (damaged && n_damaged > 0) {
@@ -2347,10 +2350,19 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
     }
     pixman_region32_intersect_rect(&current, &current, 0, 0, output->width,
                                    output->height);
+  }
+
+  if (present_full) {
+    VT_PROFILE_SCOPE_NAMED("EGL damage: copy complete scanout buffer");
+    /* KMS reads the whole buffer, so copy the whole scene texture on swap. */
+    glBlitFramebuffer(0, 0, output->width, output->height, 0, 0,
+                      output->width, output->height, GL_COLOR_BUFFER_BIT,
+                      GL_NEAREST);
+  } else if (!egl_output->direct_output) {
+    pixman_region32_t repair;
     pixman_region32_init(&repair);
     pixman_region32_copy(&repair, &current);
-  }
-  if (!egl_output->direct_output) {
+    EGLint age = 0;
     {
       VT_PROFILE_SCOPE_NAMED("EGL damage: query buffer age");
       const pixman_box32_t full = {0, 0, output->width, output->height};
@@ -2381,7 +2393,8 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
     }
     {
       VT_PROFILE_SCOPE_NAMED("EGL damage: submit blits");
-      rects = pixman_region32_rectangles(&repair, &n_rects);
+      int n_rects;
+      pixman_box32_t *rects = pixman_region32_rectangles(&repair, &n_rects);
       for (int i = 0; i < n_rects; i++) {
         int x1 = rects[i].x1, x2 = rects[i].x2;
         int y1 = output->height - rects[i].y2;
@@ -2390,8 +2403,9 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
                           GL_NEAREST);
       }
     }
+
+    pixman_region32_fini(&repair);
   }
-  pixman_region32_fini(&repair);
 
   if (egl_output->gpu_query_active) {
     glEndQuery(GL_TIME_ELAPSED);
@@ -2405,10 +2419,14 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
     VT_ERROR(r->comp->log,
              "glBlitFramebuffer failed for output %p: GL error 0x%x",
              (void *)output, gl_err);
+    egl_output->fbo_valid = false;
     egl_output->damage_count = 0;
     pixman_region32_fini(&current);
     return;
   }
+
+  if (!egl_output->direct_output)
+    egl_output->fbo_valid = true;
 
   EGLSyncKHR release_sync = EGL_NO_SYNC_KHR;
   {
@@ -2426,11 +2444,14 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
       }
     }
   }
-  /* Populating the EGL rects the damage of this output and do damaged swapping.
-   */
-  {
+  EGLint *swap_rects = NULL;
+  int n_rects = 0;
+  bool swap_with_damage =
+      !present_full && (egl->has_swap_buffers_with_damage_khr ||
+                        egl->has_swap_buffers_with_damage_ext);
+  if (swap_with_damage) {
     VT_PROFILE_SCOPE_NAMED("EGL damage: allocate and convert swap rectangles");
-    rects = pixman_region32_rectangles(&current, &n_rects);
+    pixman_box32_t *rects = pixman_region32_rectangles(&current, &n_rects);
     swap_rects = n_rects ? calloc(n_rects, 4 * sizeof(EGLint)) : NULL;
     for (int i = 0; swap_rects && i < n_rects; i++) {
       swap_rects[4 * i] = rects[i].x1;
@@ -2439,13 +2460,15 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
       swap_rects[4 * i + 3] = rects[i].y2 - rects[i].y1;
     }
   }
+
+  EGLBoolean swapped;
   {
     VT_PROFILE_SCOPE_NAMED("EGL presentation: swap buffers");
-    if (egl->has_swap_buffers_with_damage_khr)
+    if (swap_with_damage && egl->has_swap_buffers_with_damage_khr)
       swapped =
           eglSwapBuffersWithDamageKHR_ptr(egl->egl_dsp, output->render_surface,
                                           swap_rects, swap_rects ? n_rects : 0);
-    else if (egl->has_swap_buffers_with_damage_ext)
+    else if (swap_with_damage)
       swapped =
           eglSwapBuffersWithDamageEXT_ptr(egl->egl_dsp, output->render_surface,
                                           swap_rects, swap_rects ? n_rects : 0);
@@ -2460,7 +2483,7 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
   {
     VT_PROFILE_SCOPE_NAMED("EGL damage: save history and cleanup");
     free(swap_rects);
-    if (swapped) {
+    if (swapped && !present_full) {
       pixman_region32_copy(&egl_output->damage_history[egl_output->damage_next],
                            &current);
       egl_output->damage_next =

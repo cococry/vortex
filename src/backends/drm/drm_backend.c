@@ -2993,6 +2993,7 @@ static void _drm_on_seat_disable(struct wl_listener *listener, void *data) {
   VT_TRACE(session->comp->log, "Seat disable event (VT switch away)");
 
   session->comp->suspended = true;
+  vt_seat_handle_pointer_leave(session->comp->seat);
 
   struct vt_drm_backend_state_t *drm;
   wl_list_for_each(drm, &drm_master->backends, link) { _drm_suspend(drm); }

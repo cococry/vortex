@@ -878,13 +878,26 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
   if (!seat)
     return;
 
+  uint32_t *consumed = button < KEY_CNT ? &seat->consumed_buttons[button / 32]
+                                        : NULL;
+  uint32_t mask = UINT32_C(1) << (button % 32);
   struct vt_seat_pointer_button_event_t event = {
       .surface = seat->ptr_focus.surf,
       .button = button,
       .pressed = pressed,
       .time = time,
+      .handled = !pressed && consumed && (*consumed & mask),
   };
   vt_util_emit_signal(&seat->pointer_button, &event);
+
+  if (consumed) {
+    *consumed &= ~mask;
+    if (pressed && event.handled)
+      *consumed |= mask;
+  }
+
+  if (event.handled)
+    return;
 
   struct wl_client    *client = seat->ptr_focus.client;
   struct vt_surface_t *surf = seat->ptr_focus.surf;

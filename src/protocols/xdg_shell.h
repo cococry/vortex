@@ -43,6 +43,7 @@ struct vt_window_t;
 struct vt_xdg_configure_state_t {
   struct vt_xdg_window_geom_t geom;
   struct vt_xdg_window_geom_t output_geom;
+  struct vt_window_resize_t   resize;
   bool                        positioned, fullscreen, maximized;
 };
 
@@ -65,7 +66,7 @@ struct vt_xdg_toplevel_t {
   bool activated;
   bool fullscreen;
   bool maximized;
-  bool resizing;
+  struct vt_window_resize_t resize;
 
   struct vt_output_t         *fullscreen_output;
   struct vt_output_t         *maximized_output;
@@ -142,8 +143,8 @@ bool vt_proto_xdg_toplevel_set_state_maximized(struct vt_xdg_toplevel_t *top,
 bool vt_proto_xdg_toplevel_set_state_fullscreen(struct vt_xdg_toplevel_t *top,
                                                 bool activated);
 
-bool vt_proto_xdg_toplevel_set_state_resizing(struct vt_xdg_toplevel_t *top,
-                                              bool activated);
+bool vt_proto_xdg_toplevel_configure_resize(
+    struct vt_xdg_toplevel_t *top, const struct vt_window_resize_t *resize);
 
 bool vt_proto_xdg_toplevel_set_state_activated(struct vt_xdg_toplevel_t *top,
                                                bool activated);

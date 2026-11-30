@@ -22,12 +22,35 @@
 
 #pragma once
 
+#include "core/util.h"
 #include <stdbool.h>
+#include <stdint.h>
 #include <wayland-server-core.h>
 
 struct vt_compositor_t;
 struct vt_scene_node_t;
 struct vt_surface_t;
+
+enum vt_window_layout_mode_t {
+  VT_WINDOW_LAYOUT_FLOATING,
+  VT_WINDOW_LAYOUT_TILED,
+};
+
+enum vt_window_resize_edge_t {
+  VT_WINDOW_RESIZE_TOP = 1 << 0,
+  VT_WINDOW_RESIZE_BOTTOM = 1 << 1,
+  VT_WINDOW_RESIZE_LEFT = 1 << 2,
+  VT_WINDOW_RESIZE_RIGHT = 1 << 3,
+};
+
+/* Geometry carried by each configure and its corresponding commit. */
+struct vt_window_resize_t {
+  uint64_t generation;
+  uint32_t revision, edges;
+  int32_t  width, height;
+  int64_t  anchor_x, anchor_y;
+  bool     resizing;
+};
 
 struct vt_window_t {
   /* root of the window's scene subtree */
@@ -38,6 +61,17 @@ struct vt_window_t {
   struct wl_list focus_link;
 
   struct vt_window_manager_t *wm;
+  uint64_t                    geometry_generation;
+};
+
+struct vt_window_interaction_t {
+  struct vt_window_t       *window;
+  struct vt_box_t           start;
+  double                    pointer_x, pointer_y;
+  uint32_t                  button;
+  struct vt_window_resize_t resize;
+  int32_t                   sent_width, sent_height;
+  bool                      resize_waiting;
 };
 
 struct vt_window_manager_t {
@@ -52,6 +86,9 @@ struct vt_window_manager_t {
 
   struct wl_listener pointer_button;
   struct wl_listener pointer_position;
+
+  enum vt_window_layout_mode_t   layout;
+  struct vt_window_interaction_t interaction;
 };
 
 /* initializes the window manager */
@@ -74,12 +111,21 @@ bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
 
 void vt_window_manager_surface_mapped(struct vt_window_manager_t *wm,
                                       struct vt_surface_t        *surf);
+
 void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
                                            struct vt_surface_t        *surf);
+
 void vt_window_manager_focus_grabbed_popup(struct vt_window_manager_t *wm,
                                            struct vt_surface_t        *surf);
+
 void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm);
 
 /* raises a window */
 void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t         *win);
+
+bool vt_window_manager_apply_resize(struct vt_window_t              *win,
+                                    const struct vt_window_resize_t *resize,
+                                    const struct vt_box_t           *geometry);
+
+void vt_window_manager_cancel_window_interaction(struct vt_window_t *win);

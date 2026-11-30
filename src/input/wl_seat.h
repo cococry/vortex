@@ -25,6 +25,7 @@
 #include "../core/surface.h"
 #include "../core/util.h"
 
+#include <linux/input-event-codes.h>
 #include <stdint.h>
 #include <wayland-server-core.h>
 #include <wayland-util.h>
@@ -48,6 +49,7 @@ struct vt_seat_pointer_button_event_t {
   uint32_t             button;
   bool                 pressed;
   uint32_t             time;
+  bool                 handled;
 };
 
 struct vt_seat_pointer_position_event_t {
@@ -115,6 +117,7 @@ struct vt_seat_t {
   /* Carries a vt_seat_pointer_position_event_t. */
   struct wl_signal pointer_position;
   bool             pointer_inside;
+  uint32_t         consumed_buttons[(KEY_CNT + 31) / 32];
 };
 
 struct vt_keyboard_t {
