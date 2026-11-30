@@ -1022,6 +1022,8 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
     return false;
   }
 
+  vt_window_manager_init(&c->wm, c);
+
   if (!c->have_proto_dmabuf) {
     VT_WARN(c->log, "Running vortex without support for linux-dmabuf protocol");
   }
@@ -1086,6 +1088,8 @@ bool vt_comp_terminate(struct vt_compositor_t *c) {
   // Client and cursor buffers still need the renderer and backend devices.
   if (c->wl.dsp)
     wl_display_destroy_clients(c->wl.dsp);
+
+  vt_window_manager_finish(&c->wm);
 
   if (c->seat)
     vt_seat_terminate(c->seat);

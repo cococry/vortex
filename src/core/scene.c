@@ -214,6 +214,20 @@ bool _scene_node_push_buffer_layer(struct vt_scene_t      *scene,
   return true;
 }
 
+static const struct vt_xdg_window_geom_t *
+_scene_node_fullscreen_area(const struct vt_scene_node_t *node) {
+  if (node->type != VT_SCENE_NODE_SURFACE || !node->surf ||
+      !node->surf->mapped ||
+      !vt_surface_has_role(node->surf, VT_SURFACE_ROLE_XDG_TOPLEVEL))
+    return NULL;
+
+  const struct vt_xdg_surface_t *xdg = node->surf->role.data;
+  if (!xdg || !xdg->toplevel || !xdg->toplevel->applied_fullscreen)
+    return NULL;
+
+  return &xdg->toplevel->applied_output_geom;
+}
+
 static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
                                           struct vt_output_t     *output,
                                           struct vt_scene_node_t *node,
@@ -225,28 +239,20 @@ static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
   int32_t x = parent_x + node->x;
   int32_t y = parent_y + node->y;
 
-  if (node->type == VT_SCENE_NODE_SURFACE && node->surf && node->surf->mapped &&
-      vt_surface_has_role(node->surf, VT_SURFACE_ROLE_XDG_TOPLEVEL)) {
-    struct vt_xdg_surface_t *xdg = node->surf->role.data;
-    if (xdg && xdg->toplevel && xdg->toplevel->applied_fullscreen) {
-      struct vt_xdg_window_geom_t *area = &xdg->toplevel->applied_output_geom;
-      if (area->x == output->x && area->y == output->y &&
-          output->background.use_fallback) {
-        /* we hide unrelated windows and wallpaper below a fullscreen tree */
-        scene->n_layers = 0;
-        struct vt_output_layer_state_t *fill = _scene_push_layer(scene);
-        if (fill) {
-          fill->type = VT_OUTPUT_LAYER_BUFFER;
-          fill->use = output->background.use_fallback;
-          fill->src = (struct vt_box_t){.width = fill->use->buf->width,
-                                       .height = fill->use->buf->height};
-          fill->dst = (struct vt_box_t){.width = output->width, .height = output->height};
-        }
-
-      }
-
+  const struct vt_xdg_window_geom_t *area = _scene_node_fullscreen_area(node);
+  if (area && area->x == output->x && area->y == output->y &&
+      output->background.use_fallback) {
+    /* Hide unrelated windows and wallpaper below a fullscreen tree. */
+    scene->n_layers = 0;
+    struct vt_output_layer_state_t *fill = _scene_push_layer(scene);
+    if (fill) {
+      fill->type = VT_OUTPUT_LAYER_BUFFER;
+      fill->use = output->background.use_fallback;
+      fill->src = (struct vt_box_t){.width = fill->use->buf->width,
+                                   .height = fill->use->buf->height};
+      fill->dst = (struct vt_box_t){.width = output->width,
+                                   .height = output->height};
     }
-
   }
 
   struct vt_subsurface_t *sub;
@@ -760,6 +766,39 @@ bool vt_scene_node_remove_child(struct vt_scene_node_t *parent,
   return false;
 }
 
+void vt_scene_node_raise_to_top(struct vt_scene_node_t *node) {
+  VT_PROFILE_SCOPE();
+  if (!node || !node->parent)
+    return;
+
+  struct vt_scene_node_t *parent = node->parent;
+  for (uint32_t i = 0; i + 1 < parent->child_count; i++) {
+    if (parent->childs[i] != node)
+      continue;
+
+    /* move the scene node to the top of the parent's subtree tree */
+    memmove(&parent->childs[i], &parent->childs[i + 1],
+            (parent->child_count - i - 1) * sizeof(*parent->childs));
+    parent->childs[parent->child_count - 1] = node;
+
+    vt_scene_invalidate_layer_plans(node->comp);
+    /* damage the whole scene node that just moved to the top */
+    vt_scene_node_damage_whole(node->comp, node);
+
+    /* fullscreen can cover siblings beyond the client buffer's bounds */
+    const struct vt_xdg_window_geom_t *area = _scene_node_fullscreen_area(node);
+    if (area) {
+      struct vt_output_t *output;
+      wl_list_for_each(output, &node->comp->outputs, link_global) {
+        if (area->x == output->x && area->y == output->y &&
+            output->background.use_fallback)
+          vt_output_damage_whole(output);
+      }
+    }
+    return;
+  }
+}
+
 struct vt_scene_t *vt_scene_create(struct vt_renderer_t   *renderer,
                                    struct vt_scene_node_t *root) {
   assert(renderer && renderer->comp && root);
@@ -920,14 +959,8 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
 
   const struct vt_box_t *rect = vt_scene_node_get_global_bounds(node);
 
-  if (!rect) {
-    VT_PARAM_CHECK_FAIL(comp);
-    VT_ERROR(comp->log,
-             "Failed to pick primary output for scene node %p. Node has "
-             "invalid global bounds",
-             (void *)node);
+  if (rect->width <= 0 || rect->height <= 0)
     return NULL;
-  }
 
   struct vt_output_t *best = NULL;
   uint64_t            best_area = 0;
@@ -957,12 +990,6 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
     }
   }
 
-  if (!best) {
-    VT_ERROR(comp->log,
-             "Failed to pick primary output for scene node %p. [x: %i, y: %i, "
-             "w: %u, h: %u]",
-             (void *)node, rect->x, rect->y, rect->width, rect->height);
-  }
   return best;
 }
 

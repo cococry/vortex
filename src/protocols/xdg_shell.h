@@ -38,6 +38,7 @@ struct vt_xdg_window_geom_t {
 };
 
 struct vt_xdg_positioner_t;
+struct vt_window_t;
 
 struct vt_xdg_configure_state_t {
   struct vt_xdg_window_geom_t geom;
@@ -54,6 +55,7 @@ struct vt_xdg_commit_t {
 
 struct vt_xdg_toplevel_t {
   struct wl_resource *xdg_toplevel_res;
+  struct vt_window_t *window;
   char               *app_id, *title;
 
   struct vt_xdg_toplevel_t *parent;

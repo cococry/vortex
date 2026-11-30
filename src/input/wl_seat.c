@@ -41,7 +41,6 @@
 #include "src/core/scene.h"
 #include "src/core/surface.h"
 #include "src/core/util.h"
-#include "src/protocols/wl_subcompositor.h"
 #include "src/protocols/xdg_shell.h"
 
 #define _SUBSYS_NAME "SEAT"
@@ -471,6 +470,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   wl_list_init(&seat->keyboards);
   wl_list_init(&seat->pointers);
   wl_list_init(&seat->keybinds);
+  wl_signal_init(&seat->pointer_button);
 
   wl_list_init(&seat->drag_resources);
 
@@ -864,55 +864,19 @@ void vt_seat_handle_pointer_motion(struct vt_seat_t *seat, double x, double y,
   _send_pointer_motion(seat, time, sx, sy);
 }
 
-static struct vt_surface_t *
-_get_first_focusable_surface(struct vt_surface_t *surf) {
-  VT_PROFILE_SCOPE();
-  while (surf) {
-    if (!surf->role.impl)
-      return NULL;
-
-    switch (surf->role.impl->type) {
-    case VT_SURFACE_ROLE_SUBSURFACE: {
-      struct vt_subsurface_t *sub = surf->role.data;
-
-      if (!sub || !sub->parent)
-        return NULL;
-
-      surf = sub->parent;
-      continue;
-    }
-
-    case VT_SURFACE_ROLE_XDG_POPUP: {
-      struct vt_xdg_surface_t *xdg = surf->role.data;
-
-      if (!xdg || !xdg->popup || !xdg->popup->parent_xdg_surf ||
-          !xdg->popup->parent_xdg_surf->surf)
-        return NULL;
-
-      surf = xdg->popup->parent_xdg_surf->surf;
-      continue;
-    }
-
-    case VT_SURFACE_ROLE_XDG_TOPLEVEL:
-      return surf;
-
-    case VT_SURFACE_ROLE_CURSOR:
-    case VT_SURFACE_ROLE_DRAG_ICON:
-      return NULL;
-
-    default:
-      return NULL;
-    }
-  }
-
-  return NULL;
-}
-
 void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
                                    bool pressed, uint32_t time) {
   VT_PROFILE_SCOPE();
   if (!seat)
     return;
+
+  struct vt_seat_pointer_button_event_t event = {
+      .surface = seat->ptr_focus.surf,
+      .button = button,
+      .pressed = pressed,
+      .time = time,
+  };
+  vt_util_emit_signal(&seat->pointer_button, &event);
 
   struct wl_client    *client = seat->ptr_focus.client;
   struct vt_surface_t *surf = seat->ptr_focus.surf;
@@ -927,15 +891,6 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
            (void *)(vt_comp_pick_surface(seat->comp, seat->pointer_x,
                                          seat->pointer_y)),
            button);
-
-  if (pressed && surf) {
-    struct vt_surface_t *focus =
-        _get_first_focusable_surface(seat->ptr_focus.surf);
-
-    if (focus && focus != seat->kb_focus.surf) {
-      vt_seat_set_keyboard_focus(seat, focus);
-    }
-  }
 
   struct vt_pointer_t *ptr;
   wl_list_for_each(ptr, &seat->pointers, link) {

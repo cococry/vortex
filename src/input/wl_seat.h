@@ -26,6 +26,7 @@
 #include "../core/util.h"
 
 #include <stdint.h>
+#include <wayland-server-core.h>
 #include <wayland-util.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -40,6 +41,13 @@ struct vt_keybind_t {
 struct vt_seat_focus_t {
   struct vt_surface_t *surf;
   struct wl_client    *client;
+};
+
+struct vt_seat_pointer_button_event_t {
+  struct vt_surface_t *surface;
+  uint32_t             button;
+  bool                 pressed;
+  uint32_t             time;
 };
 
 struct vt_kb_modifier_states_t {
@@ -97,6 +105,8 @@ struct vt_seat_t {
   struct vt_seat_cursor_t cursor;
   struct vt_box_t         cursor_box;
   bool                    cursor_box_valid;
+
+  struct wl_signal pointer_button;
 };
 
 struct vt_keyboard_t {

@@ -38,6 +38,7 @@ struct vt_dmabuf_feedback_t;
 #include "../input/input.h"
 #include "../input/wl_seat.h"
 #include "../render/dmabuf_attr.h"
+#include "../wm/wm.h"
 
 #include "session.h"
 #include "util.h"
@@ -165,6 +166,8 @@ struct vt_compositor_t {
   bool have_proto_dmabuf, have_proto_dmabuf_explicit_sync;
 
   struct vt_surface_t *root_cursor;
+
+  struct vt_window_manager_t wm;
 };
 
 typedef bool (*backend_implement_func_t)(struct vt_compositor_t *comp);

@@ -115,6 +115,8 @@ bool vt_scene_node_add_child(struct vt_compositor_t *c,
 bool vt_scene_node_remove_child(struct vt_scene_node_t *parent,
                                 struct vt_scene_node_t *child);
 
+void vt_scene_node_raise_to_top(struct vt_scene_node_t *node);
+
 struct vt_scene_t *vt_scene_create(struct vt_renderer_t   *renderer,
                                    struct vt_scene_node_t *root);
 
@@ -129,6 +131,7 @@ void vt_scene_node_update_global_bounds(struct vt_scene_node_t *node);
 
 struct vt_box_t *vt_scene_node_get_global_bounds(struct vt_scene_node_t *node);
 
+/* Returns the output with the greatest overlap, or NULL if there is none. */
 struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
                                                  struct vt_scene_node_t *node);
 

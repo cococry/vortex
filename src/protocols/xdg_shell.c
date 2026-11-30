@@ -31,6 +31,7 @@
 #include "src/core/core_types.h"
 #include "src/core/scene.h"
 #include "src/core/surface.h"
+#include "src/wm/wm.h"
 #include "xdg-shell-protocol.h"
 
 #include <string.h>
@@ -453,6 +454,14 @@ _xdg_wm_base_positioner_handle_resource_destroy(struct wl_resource *resource) {
   wl_resource_set_user_data(resource, NULL);
 }
 
+static void _xdg_toplevel_release_window(struct vt_xdg_toplevel_t *top) {
+  if (!top || !top->window)
+    return;
+
+  vt_window_manager_destroy_window(top->window);
+  top->window = NULL;
+}
+
 static void
 _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
   struct vt_xdg_toplevel_t *top =
@@ -474,6 +483,8 @@ _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
 
   if (top->xdg_surf && top->xdg_surf->surf)
     vt_surface_set_mapped(top->xdg_surf->surf, false);
+
+  _xdg_toplevel_release_window(top);
 
   if (top->xdg_surf) {
     _xdg_configures_clear(top->xdg_surf);
@@ -511,6 +522,7 @@ static void _xdg_surface_handle_resource_destroy(struct wl_resource *resource) {
     vt_surface_set_mapped(surf, false);
 
   if (xdg->toplevel) {
+    _xdg_toplevel_release_window(xdg->toplevel);
     if (xdg->toplevel->xdg_surf == xdg)
       xdg->toplevel->xdg_surf = NULL;
 
@@ -1156,6 +1168,16 @@ static void _xdg_surface_get_toplevel(struct wl_client   *client,
     return;
   }
 
+  struct vt_surface_t *surf = xdg_surf->surf;
+  toplevel->window = vt_window_manager_create_window(&surf->comp->wm,
+                                                     surf->scene_node);
+  if (!toplevel->window) {
+    wl_resource_destroy(res);
+    free(toplevel);
+    VT_WL_OUT_OF_MEMORY(surf->comp, client);
+    return;
+  }
+
   toplevel->xdg_surf = xdg_surf;
   toplevel->xdg_toplevel_res = res;
   toplevel->parent = NULL;
@@ -1166,12 +1188,13 @@ static void _xdg_surface_get_toplevel(struct wl_client   *client,
    * xdg_surface.get_toplevel assigns the associated wl_surface
    * its permanent xdg_toplevel role.
    */
-  if (!vt_surface_set_role(xdg_surf->surf, &xdg_toplevel_role_impl, xdg_surf)) {
+  if (!vt_surface_set_role(surf, &xdg_toplevel_role_impl, xdg_surf)) {
     /* protocol error */
     wl_resource_post_error(resource, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED,
                            "cannot set xdg_toplevel surface role");
 
     wl_resource_destroy(res);
+    _xdg_toplevel_release_window(toplevel);
     free(toplevel);
     return;
   }
@@ -1463,14 +1486,9 @@ static void _xdg_toplevel_set_parent(struct wl_client   *client,
     /* 4. Insert the request-making XDG Toplevel into the list of children of
      * the parent XDG Toplevel. */
     wl_list_insert(&parent->childs, &xdg_toplevel->link);
-    struct vt_scene_node_t *node = xdg_toplevel->xdg_surf->surf->scene_node;
-    if (node->parent) {
-      struct vt_scene_node_t *layer = node->parent;
-      vt_scene_node_damage_whole(node->comp, node);
-      vt_scene_node_remove_child(layer, node);
-      vt_scene_node_add_child(node->comp, layer, node);
-    }
-
+    struct vt_window_t *window = xdg_toplevel->window;
+    if (window)
+      vt_window_manager_raise_window(window->wm, window);
   }
 
   VT_TRACE(xdg_toplevel->xdg_surf->surf->comp->log,
@@ -2310,6 +2328,7 @@ static void _xdg_surface_handle_surface_destroy(struct wl_listener *listener,
   struct vt_xdg_surface_t *xdg =
       wl_container_of(listener, xdg, surface_destroy);
   vt_surface_set_mapped(xdg->surf, false);
+  _xdg_toplevel_release_window(xdg->toplevel);
   xdg->surf->role.data = NULL;
   struct vt_xdg_popup_t *popup, *tmp;
   wl_list_for_each_safe(popup, tmp, &xdg->popups, parent_link) {
