@@ -156,7 +156,7 @@ struct vt_surface_t {
     struct vt_linux_drm_syncobj_v1_surface_state_t   *linux_drm_syncobj_v1;
   } proto_state;
 
-  struct wl_list link, link_focus;
+  struct wl_list link;
 
   bool damaged;
   bool mapped;

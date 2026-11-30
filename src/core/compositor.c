@@ -42,7 +42,6 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/vt.h>
-#include <math.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -876,7 +875,6 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   vt_util_arena_init(&c->arena, 1024 * 1024 * 2);
   vt_util_arena_init(&c->frame_arena, 1024 * 1024 * 2);
 
-  wl_list_init(&c->focus_stack);
   wl_list_init(&c->outputs);
 
   c->log.stream = stdout;
@@ -1178,110 +1176,4 @@ void vt_comp_repaint_scene(struct vt_compositor_t *c,
     return;
 
   vt_scene_render(c->scene, output);
-}
-
-static bool _surface_accepts_input(struct vt_surface_t *surf, double sx,
-                                   double sy) {
-  VT_PROFILE_SCOPE();
-  if (!surf || !isfinite(sx) || !isfinite(sy) || sx < INT32_MIN ||
-      sx > INT32_MAX || sy < INT32_MIN || sy > INT32_MAX ||
-      !vt_surface_get_buffer(surf))
-    return false;
-
-  if (surf->applied.input_region_infinite) {
-    return sx >= 0 && sy >= 0 && sx < surf->applied.width &&
-           sy < surf->applied.height;
-  }
-
-  return pixman_region32_contains_point(&surf->applied.input_region,
-                                        (int32_t)sx, (int32_t)sy, NULL);
-}
-
-static struct vt_surface_t *_scene_pick_surface(struct vt_scene_node_t *node,
-                                                double parent_x,
-                                                double parent_y, double px,
-                                                double py) {
-  VT_PROFILE_SCOPE();
-  if (!node)
-    return NULL;
-
-  double x = parent_x + node->x;
-  double y = parent_y + node->y;
-
-  for (int i = (int)node->child_count - 1; i >= 0; i--) {
-    struct vt_scene_node_t *child = node->childs[i];
-    if (!child ||
-        (child->type == VT_SCENE_NODE_SURFACE && child->surf &&
-         vt_surface_has_role(child->surf, VT_SURFACE_ROLE_SUBSURFACE)))
-      continue;
-
-    if (child->surf &&
-        vt_surface_has_role(child->surf, VT_SURFACE_ROLE_CURSOR)) {
-      continue;
-    }
-
-    struct vt_surface_t *surf = _scene_pick_surface(child, x, y, px, py);
-
-    if (surf)
-      return surf;
-  }
-
-  struct vt_subsurface_t *sub;
-  if (node->type == VT_SCENE_NODE_SURFACE && node->surf) {
-    wl_list_for_each_reverse(sub, &node->surf->subsurface.stacking,
-                             stacking_link) {
-      if (sub->below_parent)
-        continue;
-      struct vt_surface_t *picked =
-          _scene_pick_surface(sub->scene_node, x, y, px, py);
-      if (picked)
-        return picked;
-    }
-  }
-
-  if (!node->surf)
-    return NULL;
-
-  struct vt_surface_t *surf = node->surf;
-
-  if (!vt_surface_effectively_mapped(surf))
-    goto below;
-
-  if (!vt_surface_get_buffer(surf))
-    goto below;
-
-  double w = (double)surf->applied.width;
-  double h = (double)surf->applied.height;
-
-  if (px < x || py < y || px >= x + w || py >= y + h)
-    goto below;
-
-  if (!_surface_accepts_input(surf, px - x, py - y))
-    goto below;
-
-  return surf;
-
-below:
-  wl_list_for_each_reverse(sub, &surf->subsurface.stacking, stacking_link) {
-    if (!sub->below_parent)
-      continue;
-    struct vt_surface_t *picked =
-        _scene_pick_surface(sub->scene_node, x, y, px, py);
-    if (picked)
-      return picked;
-  }
-  return NULL;
-}
-
-struct vt_surface_t *vt_comp_pick_surface(struct vt_compositor_t *comp,
-                                          double x, double y) {
-  VT_PROFILE_SCOPE();
-  if (!comp || !comp->scene || !comp->scene->root || !isfinite(x) ||
-      !isfinite(y))
-    return NULL;
-
-  struct vt_surface_t *surf =
-      _scene_pick_surface(comp->scene->root, 0, 0, x, y);
-
-  return surf;
 }

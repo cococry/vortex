@@ -50,6 +50,11 @@ struct vt_seat_pointer_button_event_t {
   uint32_t             time;
 };
 
+struct vt_seat_pointer_position_event_t {
+  /* True when input moved the pointer or entered the compositor. */
+  bool moved;
+};
+
 struct vt_kb_modifier_states_t {
   uint32_t depressed, latched, locked, group;
 };
@@ -107,6 +112,9 @@ struct vt_seat_t {
   bool                    cursor_box_valid;
 
   struct wl_signal pointer_button;
+  /* Carries a vt_seat_pointer_position_event_t. */
+  struct wl_signal pointer_position;
+  bool             pointer_inside;
 };
 
 struct vt_keyboard_t {
@@ -138,6 +146,8 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
 void vt_seat_handle_pointer_motion(struct vt_seat_t *seat, double x, double y,
                                    uint32_t time);
 
+void vt_seat_handle_pointer_leave(struct vt_seat_t *seat);
+
 void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
                                    bool pressed, uint32_t time);
 
@@ -161,10 +171,6 @@ void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,
 
 void vt_seat_bind_global_keybinds(struct vt_seat_t *seat);
 
-void vt_seat_handle_surface_unmapped(struct vt_seat_t    *seat,
-                                     struct vt_surface_t *surf);
-
-void vt_seat_repick_pointer_focus(struct vt_seat_t *seat);
 
 bool vt_seat_terminate(struct vt_seat_t *seat);
 

@@ -21,11 +21,9 @@
  */
 
 #include "surface.h"
-#include "../input/wl_seat.h"
 #include "src/core/buffer.h"
 #include "src/core/content_update.h"
 #include "src/core/core_types.h"
-#include "src/core/focus_policy.h"
 #include "src/core/profiling.h"
 #include "src/core/scene.h"
 #include "src/core/surface_addon.h"
@@ -52,7 +50,6 @@ bool vt_surface_init(struct vt_surface_t *surf) {
   wl_list_init(&surf->addons);
 
   wl_list_init(&surf->link);
-  wl_list_init(&surf->link_focus);
   wl_list_init(&surf->frame_callbacks);
 
   surf->role.impl = NULL;
@@ -72,8 +69,6 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
   if (!surf || !surf->comp || surf->mapped == mapped)
     return;
 
-  struct vt_seat_t *seat = surf->comp->seat;
-
   bool damage_scene = surf->scene_node &&
                       !vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR) &&
                       !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_BACKGROUND);
@@ -82,37 +77,20 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
   surf->mapped = mapped;
   vt_scene_invalidate_layer_plans(surf->comp);
 
+  struct vt_window_manager_t *wm = &surf->comp->wm;
+  /* Restore focus while the role still has its parent relationship. */
+  if (!mapped)
+    vt_window_manager_surface_unavailable(wm, surf);
+
   if (surf->role.impl && surf->role.impl->mapping_changed) {
     surf->role.impl->mapping_changed(surf, mapped);
   }
 
-  if (seat) {
-    if (mapped) {
-      vt_focus_policy_mapped(surf->comp, surf);
-    } else {
-      vt_focus_policy_unmapped(surf->comp, surf);
-      vt_seat_handle_surface_unmapped(seat, surf);
-    }
-
-    vt_seat_repick_pointer_focus(seat);
-  }
+  if (mapped)
+    vt_window_manager_surface_mapped(wm, surf);
+  vt_window_manager_repick_pointer(wm);
   if (damage_scene && vt_surface_effectively_mapped(surf))
     vt_scene_node_damage_whole(surf->comp, surf->scene_node);
-}
-
-struct vt_surface_t *focus_stack_pop(struct vt_compositor_t *comp) {
-  VT_PROFILE_SCOPE();
-  if (!comp || !comp->seat)
-    return NULL;
-
-  struct wl_list *stack = &comp->focus_stack;
-
-  if (wl_list_empty(stack))
-    return NULL;
-
-  struct vt_surface_t *surf = wl_container_of(stack->next, surf, link_focus);
-
-  return surf;
 }
 
 bool vt_surface_apply_buffer_use(struct vt_surface_t    *surf,

@@ -560,8 +560,7 @@ bool vt_content_update_apply_dag(struct vt_content_update_t *root) {
   VT_TRACE(comp->log, "Content update apply DAG: root=%p applied, retiring",
            (void *)root);
 
-  if (comp->seat)
-    vt_seat_repick_pointer_focus(comp->seat);
+  vt_window_manager_repick_pointer(&comp->wm);
 
   _content_update_retire_applied_dag(root);
 

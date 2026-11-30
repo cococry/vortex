@@ -365,7 +365,7 @@ static void _x11_parent_dispatch_event(struct x11_backend *x, XEvent *event) {
       break;
     case LeaveNotify:
       if (event->xcrossing.mode == NotifyNormal)
-        vt_seat_set_pointer_focus(c->seat, NULL, 0, 0);
+        vt_seat_handle_pointer_leave(c->seat);
       break;
     case MotionNotify:
       vt_seat_handle_pointer_motion(c->seat, output->x + event->xmotion.x,

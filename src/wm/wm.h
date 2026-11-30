@@ -22,10 +22,12 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <wayland-server-core.h>
 
 struct vt_compositor_t;
 struct vt_scene_node_t;
+struct vt_surface_t;
 
 struct vt_window_t {
   /* root of the window's scene subtree */
@@ -33,18 +35,23 @@ struct vt_window_t {
 
   /* link at vt_window_manager_t->windows */
   struct wl_list link;
+  struct wl_list focus_link;
 
-  struct vt_window_manager_t* wm;
+  struct vt_window_manager_t *wm;
 };
 
 struct vt_window_manager_t {
   /* list of struct vt_window_t */
-  struct wl_list windows;
+  struct wl_list       windows;
+  struct wl_list       focus_history;
+  struct vt_window_t  *focused_window;
+  struct vt_surface_t *keyboard_focus;
 
   /* compositor reference */
   struct vt_compositor_t *comp;
 
   struct wl_listener pointer_button;
+  struct wl_listener pointer_position;
 };
 
 /* initializes the window manager */
@@ -61,6 +68,18 @@ vt_window_manager_create_window(struct vt_window_manager_t *wm,
 /* destroys a window and unlinks it from the window manager's list of windows */
 void vt_window_manager_destroy_window(struct vt_window_t *win);
 
-/* raises a window */  
+/* Focus a mapped window, or pass NULL to clear keyboard focus. */
+bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
+                                    struct vt_window_t         *win);
+
+void vt_window_manager_surface_mapped(struct vt_window_manager_t *wm,
+                                      struct vt_surface_t        *surf);
+void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
+                                           struct vt_surface_t        *surf);
+void vt_window_manager_focus_grabbed_popup(struct vt_window_manager_t *wm,
+                                           struct vt_surface_t        *surf);
+void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm);
+
+/* raises a window */
 void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t         *win);

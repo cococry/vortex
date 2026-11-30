@@ -44,6 +44,3 @@ void vt_comp_schedule_cursor_commit(struct vt_compositor_t *c,
 
 void vt_comp_repaint_scene(struct vt_compositor_t *c,
                            struct vt_output_t     *output);
-
-struct vt_surface_t *vt_comp_pick_surface(struct vt_compositor_t *comp,
-                                          double x, double y);

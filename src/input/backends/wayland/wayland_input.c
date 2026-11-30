@@ -278,7 +278,7 @@ void _wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
   (void)surface;
 
   _wl_pointer_flush_axis(wl);
-  vt_seat_set_pointer_focus(wl->comp->seat, NULL, 0, 0);
+  vt_seat_handle_pointer_leave(wl->comp->seat);
 }
 
 void _wl_pointer_axis(void *data, struct wl_pointer *wl_pointer, uint32_t time,

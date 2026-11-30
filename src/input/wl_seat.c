@@ -41,7 +41,6 @@
 #include "src/core/scene.h"
 #include "src/core/surface.h"
 #include "src/core/util.h"
-#include "src/protocols/xdg_shell.h"
 
 #define _SUBSYS_NAME "SEAT"
 
@@ -471,6 +470,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   wl_list_init(&seat->pointers);
   wl_list_init(&seat->keybinds);
   wl_signal_init(&seat->pointer_button);
+  wl_signal_init(&seat->pointer_position);
 
   wl_list_init(&seat->drag_resources);
 
@@ -488,6 +488,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   }
   seat->pointer_x = first ? first->x : 0;
   seat->pointer_y = first ? first->y : 0;
+  seat->pointer_inside = first != NULL;
 
   seat->ptr_focus.surf = NULL;
 
@@ -713,14 +714,6 @@ static void _seat_update_cursor_position(struct vt_seat_t *seat) {
   }
 }
 
-void vt_seat_refresh_cursor_outputs(struct vt_seat_t *seat) {
-  VT_PROFILE_SCOPE();
-  if (!seat)
-    return;
-  _seat_update_cursor_image(seat);
-  vt_seat_handle_pointer_motion(seat, seat->pointer_x, seat->pointer_y, 0);
-}
-
 static void _seat_damage_software_cursor_box(struct vt_seat_t      *seat,
                                              const struct vt_box_t *box) {
   VT_PROFILE_SCOPE();
@@ -828,40 +821,55 @@ static bool _seat_constrain_pointer(struct vt_seat_t *seat, double *x,
   return true;
 }
 
-void vt_seat_handle_pointer_motion(struct vt_seat_t *seat, double x, double y,
-                                   uint32_t time) {
+static void _seat_update_pointer_position(struct vt_seat_t *seat, double x,
+                                          double y, uint32_t time,
+                                          bool from_input) {
   VT_PROFILE_SCOPE();
   if (!seat || !_seat_constrain_pointer(seat, &x, &y))
     return;
 
+  struct vt_seat_pointer_position_event_t event = {
+      .moved = from_input && (!seat->pointer_inside || x != seat->pointer_x ||
+                              y != seat->pointer_y),
+  };
   seat->pointer_x = x;
   seat->pointer_y = y;
+  seat->pointer_inside = true;
 
   _seat_damage_cursor_change(seat);
   _seat_update_cursor_position(seat);
 
-  struct vt_surface_t *surf = vt_comp_pick_surface(seat->comp, x, y);
+  vt_util_emit_signal(&seat->pointer_position, &event);
 
-  if (!surf) {
-    if (seat->ptr_focus.surf)
-      vt_seat_set_pointer_focus(seat, NULL, 0.0, 0.0);
+  struct vt_surface_t   *surf = seat->ptr_focus.surf;
+  const struct vt_box_t *bounds =
+      surf ? vt_scene_node_get_global_bounds(surf->scene_node) : NULL;
+  if (bounds)
+    _send_pointer_motion(seat, time, x - bounds->x, y - bounds->y);
+}
 
+void vt_seat_handle_pointer_motion(struct vt_seat_t *seat, double x, double y,
+                                   uint32_t time) {
+  _seat_update_pointer_position(seat, x, y, time, true);
+}
+
+void vt_seat_refresh_cursor_outputs(struct vt_seat_t *seat) {
+  VT_PROFILE_SCOPE();
+  if (!seat)
     return;
-  }
+  _seat_update_cursor_image(seat);
+  if (seat->pointer_inside)
+    _seat_update_pointer_position(seat, seat->pointer_x, seat->pointer_y, 0,
+                                  false);
+}
 
-  struct vt_box_t *global_bounds =
-      vt_scene_node_get_global_bounds(surf->scene_node);
-
-  if (!global_bounds)
+void vt_seat_handle_pointer_leave(struct vt_seat_t *seat) {
+  if (!seat)
     return;
 
-  double sx = x - global_bounds->x;
-  double sy = y - global_bounds->y;
-
-  if (surf != seat->ptr_focus.surf)
-    vt_seat_set_pointer_focus(seat, surf, sx, sy);
-
-  _send_pointer_motion(seat, time, sx, sy);
+  seat->pointer_inside = false;
+  struct vt_seat_pointer_position_event_t event = {0};
+  vt_util_emit_signal(&seat->pointer_position, &event);
 }
 
 void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
@@ -886,10 +894,7 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
 
   uint32_t serial = wl_display_next_serial(seat->comp->wl.dsp);
 
-  VT_TRACE(seat->comp->log, "BUTTON: ptr_focus=%p picked=%p button=%u",
-           (void *)seat->ptr_focus.surf,
-           (void *)(vt_comp_pick_surface(seat->comp, seat->pointer_x,
-                                         seat->pointer_y)),
+  VT_TRACE(seat->comp->log, "BUTTON: ptr_focus=%p button=%u", (void *)surf,
            button);
 
   struct vt_pointer_t *ptr;
@@ -1063,19 +1068,6 @@ static void _send_kb_enter(struct vt_seat_t *seat, struct vt_surface_t *surf) {
   }
 }
 
-static struct vt_xdg_toplevel_t *
-_surface_get_xdg_toplevel(struct vt_surface_t *surf) {
-  VT_PROFILE_SCOPE();
-  if (!surf || !vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_TOPLEVEL))
-    return NULL;
-
-  struct vt_xdg_surface_t *xdg = surf->role.data;
-  if (!xdg)
-    return NULL;
-
-  return xdg->toplevel;
-}
-
 void vt_seat_set_keyboard_focus(struct vt_seat_t    *seat,
                                 struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
@@ -1095,23 +1087,12 @@ void vt_seat_set_keyboard_focus(struct vt_seat_t    *seat,
   if (old)
     vt_seat_send_keyboard_leave(seat);
 
-  /* Deactivate old toplevel. */
-  struct vt_xdg_toplevel_t *old_toplevel = _surface_get_xdg_toplevel(old);
-
-  if (old_toplevel)
-    vt_proto_xdg_toplevel_set_state_activated(old_toplevel, false);
-
   seat->kb_focus.surf = surf;
-  seat->kb_focus.client = surf ? wl_resource_get_client(surf->res) : NULL;
+  seat->kb_focus.client =
+      surf && surf->res ? wl_resource_get_client(surf->res) : NULL;
 
   if (!surf)
     return;
-
-  /* Activate new toplevel. */
-  struct vt_xdg_toplevel_t *new_toplevel = _surface_get_xdg_toplevel(surf);
-
-  if (new_toplevel)
-    vt_proto_xdg_toplevel_set_state_activated(new_toplevel, true);
 
   _send_kb_enter(seat, surf);
 }
@@ -1183,36 +1164,6 @@ void vt_seat_bind_global_keybinds(struct vt_seat_t *seat) {
                              _wl_handle_keybind_exit, NULL);
   vt_seat_add_global_keybind(seat, XKB_KEY_e, mods.alt, _wl_handle_keybind_term,
                              NULL);
-}
-
-void vt_seat_handle_surface_unmapped(struct vt_seat_t    *seat,
-                                     struct vt_surface_t *surf) {
-  VT_PROFILE_SCOPE();
-  if (!seat || !surf)
-    return;
-
-  if (seat->kb_focus.surf == surf)
-    vt_seat_set_keyboard_focus(seat, NULL);
-}
-void vt_seat_repick_pointer_focus(struct vt_seat_t *seat) {
-  VT_PROFILE_SCOPE();
-  struct vt_surface_t *surf =
-      vt_comp_pick_surface(seat->comp, seat->pointer_x, seat->pointer_y);
-
-  if (!surf) {
-    vt_seat_set_pointer_focus(seat, NULL, 0, 0);
-    return;
-  }
-
-  struct vt_box_t *bounds = vt_scene_node_get_global_bounds(surf->scene_node);
-
-  if (!bounds) {
-    vt_seat_set_pointer_focus(seat, NULL, 0, 0);
-    return;
-  }
-
-  vt_seat_set_pointer_focus(seat, surf, seat->pointer_x - bounds->x,
-                            seat->pointer_y - bounds->y);
 }
 
 bool vt_seat_terminate(struct vt_seat_t *seat) {

@@ -370,7 +370,6 @@ vortex_src = files(
   'src/core/surface.c',
   'src/core/surface_addon.c',
   'src/core/output.c',
-  'src/core/focus_policy.c',
   'src/core/buffer.c',
   'src/core/buffer_orchestrator.c',
   'src/core/scene.c',

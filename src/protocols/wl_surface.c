@@ -507,14 +507,16 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
 
   surf->res = NULL;
 
-  vt_surface_set_mapped(surf, false);
+  if (surf->mapped)
+    vt_surface_set_mapped(surf, false);
+  else
+    vt_window_manager_surface_unavailable(&surf->comp->wm, surf);
 
   if (surf->comp->seat) {
     struct vt_seat_t *seat = surf->comp->seat;
 
     assert(seat->kb_focus.surf != surf);
     assert(seat->ptr_focus.surf != surf);
-    assert(wl_list_empty(&surf->link_focus));
 
     if (seat->cursor.surf == surf) {
       seat->cursor.surf = NULL;

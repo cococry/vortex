@@ -462,6 +462,16 @@ static void _xdg_toplevel_release_window(struct vt_xdg_toplevel_t *top) {
   top->window = NULL;
 }
 
+static void _xdg_surface_unmap(struct vt_surface_t *surf) {
+  if (!surf)
+    return;
+
+  if (surf->mapped)
+    vt_surface_set_mapped(surf, false);
+  else
+    vt_window_manager_surface_unavailable(&surf->comp->wm, surf);
+}
+
 static void
 _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
   struct vt_xdg_toplevel_t *top =
@@ -475,14 +485,14 @@ _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
   if (top->xdg_surf)
     top->xdg_surf->unmap_applied = false;
 
-  _xdg_toplevel_mapping_changed(top->xdg_surf ? top->xdg_surf->surf : NULL,
-                                false);
+  struct vt_surface_t *surf = top->xdg_surf ? top->xdg_surf->surf : NULL;
+  bool was_mapped = surf && surf->mapped;
+  _xdg_surface_unmap(surf);
+  if (!was_mapped)
+    _xdg_toplevel_mapping_changed(surf, false);
   free(top->title);
   free(top->app_id);
   top->xdg_toplevel_res = NULL;
-
-  if (top->xdg_surf && top->xdg_surf->surf)
-    vt_surface_set_mapped(top->xdg_surf->surf, false);
 
   _xdg_toplevel_release_window(top);
 
@@ -518,8 +528,7 @@ static void _xdg_surface_handle_resource_destroy(struct wl_resource *resource) {
 
   struct vt_surface_t *surf = xdg->surf;
 
-  if (surf)
-    vt_surface_set_mapped(surf, false);
+  _xdg_surface_unmap(surf);
 
   if (xdg->toplevel) {
     _xdg_toplevel_release_window(xdg->toplevel);
@@ -570,8 +579,8 @@ static void _xdg_popup_handle_resource_destroy(struct wl_resource *resource) {
 
   popup->xdg_popup_res = NULL;
 
-  if (popup->xdg_surf && popup->xdg_surf->surf)
-    vt_surface_set_mapped(popup->xdg_surf->surf, false);
+  if (popup->xdg_surf)
+    _xdg_surface_unmap(popup->xdg_surf->surf);
 
   if (popup->xdg_surf) {
     _xdg_configures_clear(popup->xdg_surf);
@@ -683,8 +692,7 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
   xdg->geom = (struct vt_xdg_window_geom_t){0};
   struct vt_xdg_popup_t *popup;
   wl_list_for_each(popup, &xdg->popups, parent_link) {
-    if (popup->xdg_surf->surf)
-      vt_surface_set_mapped(popup->xdg_surf->surf, false);
+    _xdg_surface_unmap(popup->xdg_surf->surf);
 
     xdg_popup_send_popup_done(popup->xdg_popup_res);
   }
@@ -1699,9 +1707,9 @@ static void _xdg_popup_grab(struct wl_client   *client,
   popup->grab_serial = serial;
   popup->has_grab = true;
 
-  /* 4. Set seat's keyboard to grabbed popup */
-  vt_seat_set_keyboard_focus(wl_resource_get_user_data(seat),
-                             popup->xdg_surf->surf);
+  struct vt_surface_t *surf = popup->xdg_surf->surf;
+  if (surf && wl_resource_get_user_data(seat) == surf->comp->seat)
+    vt_window_manager_focus_grabbed_popup(&surf->comp->wm, surf);
 }
 
 static int _xdg_anchor_dir_x(uint32_t anchor) {
@@ -2327,7 +2335,7 @@ static void _xdg_surface_handle_surface_destroy(struct wl_listener *listener,
   (void)data;
   struct vt_xdg_surface_t *xdg =
       wl_container_of(listener, xdg, surface_destroy);
-  vt_surface_set_mapped(xdg->surf, false);
+  _xdg_surface_unmap(xdg->surf);
   _xdg_toplevel_release_window(xdg->toplevel);
   xdg->surf->role.data = NULL;
   struct vt_xdg_popup_t *popup, *tmp;
@@ -2427,6 +2435,8 @@ bool vt_proto_xdg_toplevel_set_state_activated(struct vt_xdg_toplevel_t *top,
     return false;
 
   top->activated = activated;
+  if (!top->xdg_surf || !top->xdg_surf->surf || !top->xdg_surf->surf->mapped)
+    return true;
 
   if (top->fullscreen && top->fullscreen_output) {
     return _xdg_toplevel_configure(top, top->fullscreen_output->width,
