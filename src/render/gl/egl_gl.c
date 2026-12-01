@@ -543,6 +543,10 @@ bool _egl_gl_import_buffer_dmabuf(struct vt_renderer_t    *r,
     glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     image_error = glGetError();
+
+    if (a->format == _VT_GBM_FORMAT_XRGB8888) {
+      glTexParameteri(target, GL_TEXTURE_SWIZZLE_A, GL_ONE);
+    }
   }
   glBindTexture(target, (GLuint)old_texture);
   if (image_error != GL_NO_ERROR) {
@@ -1825,65 +1829,30 @@ void renderer_set_clear_color_egl(struct vt_renderer_t *r,
   /* Setting the clear color must not clear pixels outside the repair region. */
   glClearColor(color.r, color.g, color.b, color.a);
 }
-/* Existing opaque imports overwrite every repaired pixel independently of the
- * old color. Do not speculate about new imports, alpha formats or hardware
- * planes: failed imports must retain the normal background clear. */
-static bool _egl_repair_is_covered(struct vt_renderer_t *r,
-                                   struct vt_output_t   *output) {
-  struct vt_scene_t *scene = r->comp->scene;
-  if (!scene)
-    return false;
-  for (size_t i = scene->n_layers; i > 0; i--) {
-    struct vt_output_layer_state_t *layer = &scene->layers[i - 1];
-    if (layer->accepted || layer->dst.width <= 0 || layer->dst.height <= 0)
-      continue;
-    struct vt_buffer_use_t *use =
-        layer->type == VT_OUTPUT_LAYER_SURFACE && layer->surface
-            ? layer->surface->current_buf_use
-            : layer->use;
-    if (!use || !use->buf || use->acquire_source || use->acquire_fence_fd >= 0)
-      continue;
-    struct vt_dmabuf_attr_t attributes;
-    if (!vt_buffer_get_dmabuf(use->buf, &attributes) ||
-        attributes.format != _VT_GBM_FORMAT_XRGB8888)
-      continue;
-    struct vt_buffer_attachment_t *attachment =
-        vt_buffer_find_attachment(use->buf, r, &egl_buffer_attachment_impl);
-    struct vt_egl_buffer_t *buffer = attachment ? attachment->data : NULL;
-    if (!buffer || !buffer->rn_img_registered || !buffer->tex.id ||
-        buffer->egl_img == EGL_NO_IMAGE_KHR)
-      continue;
-    int64_t right = (int64_t)layer->dst.x + layer->dst.width;
-    int64_t bottom = (int64_t)layer->dst.y + layer->dst.height;
-    bool    covered = true;
-    for (int j = 0; j < output->n_damage_boxes; j++) {
-      const pixman_box32_t *box = &output->cached_damage[j];
-      if (box->x1 < layer->dst.x || box->y1 < layer->dst.y || box->x2 > right ||
-          box->y2 > bottom) {
-        covered = false;
-        break;
-      }
-    }
-    if (covered)
-      return true;
-  }
-  return false;
-}
 
 void renderer_clear_color_buffer_egl(struct vt_renderer_t *r,
                                      struct vt_output_t   *output) {
+  (void)r;
   VT_PROFILE_SCOPE();
-  if (_egl_repair_is_covered(r, output))
-    return;
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
+
+  struct egl_output_state_t *egl_output = output->user_data_render;
+
+  glBindFramebuffer(GL_FRAMEBUFFER,
+                    egl_output->direct_output ? 0 : egl_output->fbo_id);
+
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   glEnable(GL_SCISSOR_TEST);
+
   for (int i = 0; i < output->n_damage_boxes; i++) {
     const pixman_box32_t *box = &output->cached_damage[i];
+
     glScissor(box->x1, output->height - box->y2, box->x2 - box->x1,
               box->y2 - box->y1);
-    rn_clear_color_buffer(egl->runara);
+
+    glClear(GL_COLOR_BUFFER_BIT);
   }
-  if (output->n_damage_boxes > 1)
+
+  if (output->n_damage_boxes != 1)
     glDisable(GL_SCISSOR_TEST);
 }
 
@@ -2330,9 +2299,8 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
   glDisable(GL_STENCIL_TEST);
   glDisable(GL_SCISSOR_TEST);
 
-  bool present_full = r->backend->platform == VT_BACKEND_DRM_GBM;
-  if (!present_full && (egl_output->damage_width != output->width ||
-                        egl_output->damage_height != output->height)) {
+  if ((egl_output->damage_width != output->width ||
+       egl_output->damage_height != output->height)) {
     egl_output->damage_count = 0;
     egl_output->damage_width = output->width;
     egl_output->damage_height = output->height;
@@ -2340,25 +2308,17 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
 
   pixman_region32_t current;
   pixman_region32_init(&current);
-  if (!present_full) {
-    VT_PROFILE_SCOPE_NAMED("EGL damage: build current region");
-    if (egl_output->direct_output) {
-      pixman_region32_copy(&current, &egl_output->frame_damage);
-    } else if (damaged && n_damaged > 0) {
-      pixman_region32_fini(&current);
-      pixman_region32_init_rects(&current, damaged, n_damaged);
-    }
-    pixman_region32_intersect_rect(&current, &current, 0, 0, output->width,
-                                   output->height);
+  VT_PROFILE_SCOPE_NAMED("EGL damage: build current region");
+  if (egl_output->direct_output) {
+    pixman_region32_copy(&current, &egl_output->frame_damage);
+  } else if (damaged && n_damaged > 0) {
+    pixman_region32_fini(&current);
+    pixman_region32_init_rects(&current, damaged, n_damaged);
   }
+  pixman_region32_intersect_rect(&current, &current, 0, 0, output->width,
+                                 output->height);
 
-  if (present_full) {
-    VT_PROFILE_SCOPE_NAMED("EGL damage: copy complete scanout buffer");
-    /* KMS reads the whole buffer, so copy the whole scene texture on swap. */
-    glBlitFramebuffer(0, 0, output->width, output->height, 0, 0,
-                      output->width, output->height, GL_COLOR_BUFFER_BIT,
-                      GL_NEAREST);
-  } else if (!egl_output->direct_output) {
+  if (!egl_output->direct_output) {
     pixman_region32_t repair;
     pixman_region32_init(&repair);
     pixman_region32_copy(&repair, &current);
@@ -2369,7 +2329,8 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
       if (pixman_region32_contains_rectangle(&current, &full) ==
           PIXMAN_REGION_IN) {
         /* Every pixel will be overwritten; querying an older buffer is wasted
-         * driver work. Age one selects just the current (full) damage below. */
+         * driver work. Age one selects just the current (full) damage below.
+         */
         age = 1;
       } else if (egl->has_buffer_age &&
                  !eglQuerySurface(egl->egl_dsp, output->render_surface,
@@ -2393,7 +2354,7 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
     }
     {
       VT_PROFILE_SCOPE_NAMED("EGL damage: submit blits");
-      int n_rects;
+      int             n_rects;
       pixman_box32_t *rects = pixman_region32_rectangles(&repair, &n_rects);
       for (int i = 0; i < n_rects; i++) {
         int x1 = rects[i].x1, x2 = rects[i].x2;
@@ -2445,10 +2406,9 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
     }
   }
   EGLint *swap_rects = NULL;
-  int n_rects = 0;
-  bool swap_with_damage =
-      !present_full && (egl->has_swap_buffers_with_damage_khr ||
-                        egl->has_swap_buffers_with_damage_ext);
+  int     n_rects = 0;
+  bool    swap_with_damage = (egl->has_swap_buffers_with_damage_khr ||
+                           egl->has_swap_buffers_with_damage_ext);
   if (swap_with_damage) {
     VT_PROFILE_SCOPE_NAMED("EGL damage: allocate and convert swap rectangles");
     pixman_box32_t *rects = pixman_region32_rectangles(&current, &n_rects);
@@ -2483,7 +2443,7 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
   {
     VT_PROFILE_SCOPE_NAMED("EGL damage: save history and cleanup");
     free(swap_rects);
-    if (swapped && !present_full) {
+    if (swapped) {
       pixman_region32_copy(&egl_output->damage_history[egl_output->damage_next],
                            &current);
       egl_output->damage_next =
@@ -2548,5 +2508,4 @@ bool renderer_destroy_egl(struct vt_renderer_t *r) {
 
   r->user_data = NULL;
 
-  return true;
-}
+  return true;}

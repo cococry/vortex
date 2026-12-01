@@ -21,6 +21,7 @@
  */
 
 #include "wm.h"
+#include "core/output.h"
 #include "core/scene.h"
 #include "core/surface.h"
 #include "input/wl_seat.h"
@@ -56,11 +57,17 @@ static int32_t _wm_resize_dimension(int64_t size, int32_t min, int32_t max);
 
 static void _wm_send_resize(struct vt_window_manager_t *wm, bool resizing);
 
+static void _wm_schedule_resize(struct vt_window_manager_t *wm);
+
+static int _wm_resize_timer(void *data);
+
 static void _wm_update_interaction(struct vt_window_manager_t *wm);
 
 static bool _wm_start_interaction(struct vt_window_manager_t *wm,
                                   struct vt_xdg_toplevel_t   *top,
                                   uint32_t                    button);
+
+static void _wm_clear_interaction(struct vt_window_manager_t *wm);
 
 static void _wm_finish_interaction(struct vt_window_manager_t *wm);
 
@@ -193,12 +200,51 @@ static void _wm_send_resize(struct vt_window_manager_t *wm, bool resizing) {
   if (!top)
     return;
 
-  grab->resize.revision++;
-  grab->resize.resizing = resizing;
-  grab->sent_width = grab->resize.width;
-  grab->sent_height = grab->resize.height;
-  grab->resize_waiting =
-      vt_proto_xdg_toplevel_configure_resize(top, &grab->resize);
+  struct vt_window_resize_t resize = grab->resize;
+  resize.revision++;
+  resize.resizing = resizing;
+  if (!vt_proto_xdg_toplevel_configure_resize(top, &resize))
+    return;
+
+  grab->resize.revision = resize.revision;
+  grab->sent_width = resize.width;
+  grab->sent_height = resize.height;
+  grab->last_resize_msec = vt_util_get_time_msec();
+}
+
+static void _wm_schedule_resize(struct vt_window_manager_t *wm) {
+  struct vt_window_interaction_t *grab = &wm->interaction;
+  if (grab->resize_scheduled || (grab->resize.width == grab->sent_width &&
+                                grab->resize.height == grab->sent_height))
+    return;
+
+  /* let the client catch up if it already has two sizes to work through */
+  uint32_t pending = grab->resize.revision - grab->applied_resize_revision;
+  if (pending >= (wm->resize_timer ? 2u : 1u))
+    return;
+
+  if (wm->resize_timer && grab->sent_width) {
+    uint32_t now = vt_util_get_time_msec();
+    uint32_t elapsed = now - grab->last_resize_msec;
+    if (elapsed < grab->resize_interval_msec) {
+      grab->resize_scheduled = wl_event_source_timer_update(
+          wm->resize_timer, grab->resize_interval_msec - elapsed) == 0;
+      if (grab->resize_scheduled || pending)
+        return;
+    }
+
+  }
+
+  _wm_send_resize(wm, true);
+}
+
+static int _wm_resize_timer(void *data) {
+  struct vt_window_manager_t *wm = data;
+  wm->interaction.resize_scheduled = false;
+  if (wm->interaction.window && wm->interaction.resize.edges)
+    _wm_schedule_resize(wm);
+
+  return 0;
 }
 
 static void _wm_update_interaction(struct vt_window_manager_t *wm) {
@@ -221,13 +267,16 @@ static void _wm_update_interaction(struct vt_window_manager_t *wm) {
   int64_t height = grab->start.height;
   width += resize->edges & VT_WINDOW_RESIZE_LEFT ? -dx : dx;
   height += resize->edges & VT_WINDOW_RESIZE_TOP ? -dy : dy;
-  resize->width = _wm_resize_dimension(width, top->min_width, top->max_width);
-  resize->height =
-      _wm_resize_dimension(height, top->min_height, top->max_height);
+  width = _wm_resize_dimension(width, top->min_width, top->max_width);
+  height = _wm_resize_dimension(height, top->min_height, top->max_height);
 
-  if (!grab->resize_waiting && (resize->width != grab->sent_width ||
-                                resize->height != grab->sent_height))
-    _wm_send_resize(wm, true);
+  if (!grab->sent_width && width == grab->start.width &&
+      height == grab->start.height)
+    return;
+
+  resize->width = width;
+  resize->height = height;
+  _wm_schedule_resize(wm);
 }
 
 static bool _wm_start_interaction(struct vt_window_manager_t *wm,
@@ -266,23 +315,36 @@ static bool _wm_start_interaction(struct vt_window_manager_t *wm,
   vt_window_manager_focus_window(wm, win);
   vt_window_manager_raise_window(wm, win);
   if (button == BTN_RIGHT) {
+    const struct vt_output_t *output =
+        vt_scene_node_primary_output(wm->comp, win->node);
+    float refresh =
+        output && output->refresh_rate > 0 ? output->refresh_rate : 60.0f;
+    wm->interaction.resize_interval_msec = (uint32_t)ceilf(1000.0f / refresh);
     wm->interaction.resize = (struct vt_window_resize_t){
         .generation = win->geometry_generation,
         .edges = VT_WINDOW_RESIZE_RIGHT | VT_WINDOW_RESIZE_BOTTOM,
-        .anchor_x = (int64_t)start.x, 
+        .width = start.width,
+        .height = start.height,
+        .anchor_x = (int64_t)start.x,
         .anchor_y = (int64_t)start.y,
     };
-    _wm_update_interaction(wm);
   }
 
   return true;
 }
 
+static void _wm_clear_interaction(struct vt_window_manager_t *wm) {
+  if (wm->interaction.resize_scheduled)
+    wl_event_source_timer_update(wm->resize_timer, 0);
+
+  wm->interaction = (struct vt_window_interaction_t){0};
+}
+
 static void _wm_finish_interaction(struct vt_window_manager_t *wm) {
-  if (wm->interaction.resize.edges)
+  if (wm->interaction.sent_width)
     _wm_send_resize(wm, false);
 
-  wm->interaction.window = NULL;
+  _wm_clear_interaction(wm);
   vt_window_manager_repick_pointer(wm);
 }
 
@@ -386,6 +448,8 @@ void vt_window_manager_init(struct vt_window_manager_t *wm,
   wm->keyboard_focus = NULL;
   wm->layout = VT_WINDOW_LAYOUT_FLOATING;
   wm->interaction = (struct vt_window_interaction_t){0};
+  wm->resize_timer =
+      wl_event_loop_add_timer(comp->wl.evloop, _wm_resize_timer, wm);
   wl_list_init(&wm->windows);
   wl_list_init(&wm->focus_history);
   wm->pointer_button.notify = _wm_handle_pointer_button;
@@ -395,6 +459,9 @@ void vt_window_manager_init(struct vt_window_manager_t *wm,
 }
 
 void vt_window_manager_finish(struct vt_window_manager_t *wm) {
+  if (wm->resize_timer)
+    wl_event_source_remove(wm->resize_timer);
+
   wl_list_remove(&wm->pointer_button.link);
   wl_list_remove(&wm->pointer_position.link);
   wm->comp = NULL;
@@ -548,13 +615,13 @@ bool vt_window_manager_apply_resize(struct vt_window_t              *win,
   _wm_position_window(win, x, y);
 
   struct vt_window_interaction_t *grab = &win->wm->interaction;
-  if (grab->window == win && grab->resize_waiting &&
-      resize->revision == grab->resize.revision) {
-    /* only send another size once the client has applied this one */
-    grab->resize_waiting = false;
-    if (grab->resize.width != grab->sent_width ||
-        grab->resize.height != grab->sent_height)
-      _wm_send_resize(win->wm, true);
+  uint32_t applied = resize->revision - grab->applied_resize_revision;
+  uint32_t pending = grab->resize.revision - grab->applied_resize_revision;
+
+  if (grab->window == win && applied && applied <= pending) {
+    /* committing the latest size also retires any sizes the client skipped */
+    grab->applied_resize_revision = resize->revision;
+    _wm_schedule_resize(win->wm);
   }
 
   return true;
@@ -566,7 +633,7 @@ void vt_window_manager_cancel_window_interaction(struct vt_window_t *win) {
 
   win->geometry_generation++;
   if (win->wm->interaction.window == win) {
-    win->wm->interaction.window = NULL;
+    _wm_clear_interaction(win->wm);
     if (_wm_mapped_window_surface(win->wm, win))
       vt_window_manager_repick_pointer(win->wm);
   }
