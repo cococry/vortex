@@ -400,32 +400,61 @@ bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
   struct vt_content_update_t *cu = vt_content_update_create(
       surf, &surf->pending, effectively_sync ? VT_CU_SYNC : VT_CU_DESYNC);
 
-  if (!cu)
+  if (!cu) {
+    VT_ERROR(surf->comp->log, "Failed to allocate content update for surface %p", (void*)surf);
     return false;
+  }
 
-  if (!vt_subsurface_capture_stacking(cu))
+  if (!vt_subsurface_capture_stacking(cu)) {
+    VT_ERROR(surf->comp->log,
+             "Failed to capture subsurface stacking list for content update %p "
+             "(surface: %p)",
+             (void *)cu, (void *)surf);
     goto fail;
+  }
 
   /* Addons capture */
   struct vt_surface_addon_t *it;
   wl_list_for_each(it, &surf->addons, link) {
-    if (it->impl.commit && !it->impl.commit(surf, cu))
+    if (it->impl.commit && !it->impl.commit(surf, cu)) {
+      VT_ERROR(surf->comp->log,
+               "Addon commit handler of addon \"%s\" (surface: %p) failed to "
+               "execute.",
+               it->impl.name, (void *)surf);
       goto fail;
+    }
   }
 
-  /* Role capture */
+  /* Role commit */
   if (surf->role.impl && surf->role.impl->commit &&
-      !surf->role.impl->commit(surf, cu))
+      !surf->role.impl->commit(surf, cu)) {
+    VT_ERROR(surf->comp->log,
+             "Role specific commit handler of surface: %p failed to "
+             "execute.",
+             (void *)surf);
     goto fail;
+  }
 
-  if (!vt_content_update_finish_create(cu))
+  if (!vt_content_update_finish_create(cu)) {
+    VT_ERROR(surf->comp->log,
+             "Failed to create buffer use for content update %p", (void *)cu);
     goto fail;
+  }
 
-  if (!_content_update_enqueue(cu))
+  if (!_content_update_enqueue(cu)) {
+    VT_ERROR(surf->comp->log,
+             "Failed to enqueue content update %p for surface %p", (void *)cu,
+             (void *)surf);
     goto fail;
+  }
 
-  if (!_content_update_add_child_dependencies(cu))
+  if (!_content_update_add_child_dependencies(cu)) {
+    VT_ERROR(
+        surf->comp->log,
+        "Failed to add child dependencies for content update %p for surface %p",
+        (void *)cu, (void *)surf);
     goto fail;
+  }
 
   if (cu->type == VT_CU_SYNC)
     return true;
@@ -434,8 +463,12 @@ bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
   if (vt_content_update_waits(cu))
     return true;
 
-  if (!vt_content_update_apply_dag(cu))
+  if (!vt_content_update_apply_dag(cu)) {
+    VT_ERROR(surf->comp->log,
+             "Failed to apply DAG of content update %p for surface %p",
+             (void *)cu, (void *)surf);
     goto fail;
+  }
 
   return true;
 

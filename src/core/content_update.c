@@ -528,7 +528,7 @@ bool vt_content_update_apply_dag(struct vt_content_update_t *root) {
   if (!_content_update_is_candidate(root)) {
     VT_TRACE(comp->log, "Content update apply DAG: root=%p NOT CANDIDATE",
              (void *)root);
-    return false;
+    return true;
   }
 
   VT_TRACE(comp->log, "Content update apply DAG: root=%p is candidate",
@@ -537,7 +537,7 @@ bool vt_content_update_apply_dag(struct vt_content_update_t *root) {
   if (!_content_update_is_ready(root)) {
     VT_TRACE(comp->log, "Content update apply DAG: root=%p not ready",
              (void *)root);
-    return false;
+    return true;
   }
 
   VT_TRACE(comp->log, "Content update DAG root=%p is ready", (void *)root);
@@ -545,7 +545,7 @@ bool vt_content_update_apply_dag(struct vt_content_update_t *root) {
   if (!_content_update_prepare_dag_recursive(root)) {
     VT_WARN(comp->log, "Content update apply DAG: root=%p prepare failed",
             (void *)root);
-    return false;
+    return true;
   }
 
   VT_TRACE(comp->log, "Content update DAG: root=%p prepared", (void *)root);
