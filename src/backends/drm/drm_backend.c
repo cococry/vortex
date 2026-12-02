@@ -32,6 +32,7 @@
 #include <libinput.h>
 #include <linux/dma-buf.h>
 #include <linux/kd.h>
+#include <linux/sync_file.h>
 #include <linux/vt.h>
 #include <poll.h>
 #include <pthread.h>
@@ -85,9 +86,13 @@
 #include <linux/input-event-codes.h>
 
 #define _SUBSYS_NAME "DRM"
+#define VT_DRM_FLIP_PROBE_DELAY_MS 250
 
 static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
                                    unsigned int usec, void *data);
+static const char *_drm_probe_fence_state(int fd, struct sync_file_info *info);
+static void _drm_finish_flip_probe(struct vt_drm_output_state_t *output);
+static int _drm_probe_pending_flip(void *data);
 static void _drm_release_all_layers(struct vt_output_t *output);
 static bool _drm_scanout_fence_ready(struct vt_surface_t    *surface,
                                      struct vt_buffer_use_t *use);
@@ -193,6 +198,69 @@ static struct vt_output_implementation_t drm_output_impl = {
     .acquire_render_buffer = _drm_acquire_render_buffer,
     .move_cursor = _drm_output_move_cursor,
     .update_cursor_image = _drm_output_update_cursor_image};
+
+static const char *_drm_probe_fence_state(int fd, struct sync_file_info *info) {
+  if (fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, info) != 0)
+    return "unavailable";
+  if (info->status < 0)
+    return "error";
+  return info->status > 0 ? "ready" : "pending";
+}
+
+static void _drm_finish_flip_probe(struct vt_drm_output_state_t *output) {
+  wl_event_source_timer_update(output->flip_probe_timer, 0);
+  if (output->flip_probe_writer_fd >= 0) {
+    close(output->flip_probe_writer_fd);
+    output->flip_probe_writer_fd = -1;
+  }
+}
+
+static int _drm_probe_pending_flip(void *data) {
+  struct vt_drm_output_state_t *output = data;
+  struct vt_drm_layer_state_t *layer;
+
+  if (!output->flip_inflight || !output->pending_valid)
+    return 0;
+
+  wl_array_for_each(layer, &output->pending_layers) {
+    struct gbm_bo *bo = layer->fb._gbm_bo;
+    if (!layer->fb._gbm_surface || !bo)
+      continue;
+
+    /* keep a snapshot of the implicit writers so we can see a fence error
+     * even after the DMA-BUF reservation stops reporting that fence. */
+    if (output->flip_probe_writer_fd < 0) {
+      int fd = gbm_bo_get_fd_for_plane(bo, 0);
+      if (fd >= 0) {
+        struct dma_buf_export_sync_file snapshot = {.flags = DMA_BUF_SYNC_READ};
+        if (ioctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &snapshot) == 0)
+          output->flip_probe_writer_fd = snapshot.fd;
+
+        close(fd);
+      }
+    }
+
+    struct sync_file_info writer_info = {0}, kms_info = {0};
+    const char *writer =
+        _drm_probe_fence_state(output->flip_probe_writer_fd, &writer_info);
+    const char *kms =
+        _drm_probe_fence_state(output->pending_out_fence_fd, &kms_info);
+
+    VT_WARN(output->drm_backend->comp->log,
+            "GL/DRM flip pending for %u ms: CRTC %u FB %u "
+            "format=0x%08" PRIx32 " modifier=0x%016" PRIx64
+            " GBM writer=%s(%d, %.32s) KMS out-fence=%s(%d, %.32s)",
+            (uint32_t)vt_util_get_time_msec() - output->flip_probe_start_ms,
+            output->crtc->id, layer->fb.id, gbm_bo_get_format(bo),
+            gbm_bo_get_modifier(bo), writer, writer_info.status,
+            writer_info.name, kms, kms_info.status, kms_info.name);
+
+    wl_event_source_timer_update(output->flip_probe_timer, 1000);
+    break;
+  }
+
+  return 0;
+}
 
 static void
 _drm_invalidate_device_layer_plans(struct vt_drm_backend_state_t *drm) {
@@ -583,6 +651,26 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
 
   bool frame_commit = drm_output->pending_layers.size != 0;
 
+  if (frame_commit && drm_output->flip_probe_timer &&
+      drm_output->needs_compositing) {
+    uint32_t elapsed =
+        (uint32_t)vt_util_get_time_msec() - drm_output->flip_probe_start_ms;
+    if (elapsed >= VT_DRM_FLIP_PROBE_DELAY_MS) {
+      struct sync_file_info writer_info = {0}, kms_info = {0};
+      const char *writer = _drm_probe_fence_state(
+          drm_output->flip_probe_writer_fd, &writer_info);
+      const char *kms = _drm_probe_fence_state(
+          drm_output->pending_out_fence_fd, &kms_info);
+      VT_WARN(output->backend->comp->log,
+              "GL/DRM received late page flip after %u ms on CRTC %u: "
+              "GBM writer=%s(%d) KMS out-fence=%s(%d).",
+              elapsed, drm_output->crtc->id, writer, writer_info.status, kms,
+              kms_info.status);
+    }
+
+    _drm_finish_flip_probe(drm_output);
+  }
+
   _drm_complete_pending(drm_output);
 
   if (!drm_output->connector_seen) {
@@ -615,6 +703,9 @@ static void _drm_release_all_layers(struct vt_output_t *output) {
       BACKEND_DATA(output, struct vt_drm_output_state_t);
   if (!drm_output)
     return;
+
+  if (drm_output->flip_probe_timer)
+    _drm_finish_flip_probe(drm_output);
 
   if (drm_output->pending_valid) {
     _drm_layers_finish(drm_output, &drm_output->pending_layers, -1);
@@ -2106,6 +2197,7 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
   wl_array_init(&drm_output->scanout_eligibility);
   wl_array_init(&drm_output->liftoff_layers);
   drm_output->pending_out_fence_fd = -1;
+  drm_output->flip_probe_writer_fd = -1;
 
   wl_list_init(&output->physical.modes);
   wl_list_init(&output->proto.resources);
@@ -2285,6 +2377,15 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
     }
     liftoff_output_set_composition_layer(drm_output->liftoff_output,
                                          drm_output->liftoff_composition_layer);
+  }
+
+  if (drm_output->gbm_surf && getenv("VT_GL_DRM_FLIP_PROBE")) {
+    drm_output->flip_probe_timer =
+        wl_event_loop_add_timer(comp->wl.evloop, _drm_probe_pending_flip,
+                                drm_output);
+    if (!drm_output->flip_probe_timer)
+      VT_WARN(comp->log, "Failed to create GL/DRM flip probe for CRTC %u.",
+              drm_output->crtc->id);
   }
 
   return true;
@@ -2830,6 +2931,11 @@ static bool _drm_destroy_output_for_device(struct vt_drm_backend_state_t *drm,
     drm->impl->disable(drm, drm_output);
 
   _drm_release_all_layers(output);
+  if (drm_output->flip_probe_timer) {
+    wl_event_source_remove(drm_output->flip_probe_timer);
+    drm_output->flip_probe_timer = NULL;
+  }
+
   vt_drm_format_array_free(&drm_output->scanout_formats);
   wl_array_release(&drm_output->scanout_eligibility);
   if (drm_output->composition_test_fb.id) {
@@ -3333,6 +3439,12 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
 
   if (commit.event_pending) {
     drm_output->flip_inflight = true;
+
+    if (drm_output->flip_probe_timer && drm_output->needs_compositing) {
+      drm_output->flip_probe_start_ms = (uint32_t)vt_util_get_time_msec();
+      wl_event_source_timer_update(drm_output->flip_probe_timer,
+                                   VT_DRM_FLIP_PROBE_DELAY_MS);
+    }
   } else {
     _drm_complete_pending(drm_output);
 

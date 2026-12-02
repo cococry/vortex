@@ -24,6 +24,7 @@
 #include <EGL/eglplatform.h>
 #include <assert.h>
 #include <cglm/types-struct.h>
+#include <drm/drm_fourcc.h>
 #include <limits.h>
 #include <poll.h>
 #include <stdbool.h>
@@ -137,12 +138,9 @@ struct egl_backend_state_t {
 #define EGL_DAMAGE_HISTORY 8
 
 struct egl_output_state_t {
-  GLuint            fbo_id, fbo_tex_id, rbo_tex_depth;
   pixman_region32_t damage_history[EGL_DAMAGE_HISTORY];
   unsigned          damage_count, damage_next;
   uint32_t          damage_width, damage_height;
-  bool              direct_output;
-  bool              fbo_valid;
   pixman_region32_t frame_damage;
 
   /* Optional diagnostic timing; never blocks waiting for query results. */
@@ -170,9 +168,6 @@ static bool _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
                                                struct vt_output_t   *output,
                                                EGLSyncKHR            end_sync,
                                                bool                  flushed);
-static bool _egl_gl_create_output_fbo(struct vt_output_t *output,
-                                      uint32_t width, uint32_t height);
-
 static bool _egl_create_renderer(struct vt_renderer_t      *renderer,
                                  enum vt_backend_platform_t platform,
                                  void *native_handle, bool log_error);
@@ -595,14 +590,16 @@ bool _egl_gl_import_buffer_dmabuf(struct vt_renderer_t    *r,
 bool _egl_pick_config_from_format(struct vt_compositor_t     *c,
                                   struct egl_backend_state_t *egl,
                                   uint32_t                    format) {
+  const EGLint attrs[] = {EGL_STENCIL_SIZE, 8, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+                          EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
   EGLint num = 0;
-  if (!eglGetConfigs(egl->egl_dsp, NULL, 0, &num) || num <= 0) {
-    VT_ERROR(c->log, "eglGetConfigs() failed or returned no configs");
+  if (!eglChooseConfig(egl->egl_dsp, attrs, NULL, 0, &num) || num <= 0) {
+    VT_ERROR(c->log, "no OpenGL window configs with an 8-bit stencil for DRM");
     return false;
   }
 
   EGLConfig *configs = VT_ALLOC(c, sizeof(EGLConfig) * num);
-  if (!configs || !eglGetConfigs(egl->egl_dsp, configs, num, &num)) {
+  if (!configs || !eglChooseConfig(egl->egl_dsp, attrs, configs, num, &num)) {
     VT_ERROR(c->log, "failed to retrieve DRM EGL configs");
     return false;
   }
@@ -620,7 +617,8 @@ bool _egl_pick_config_from_format(struct vt_compositor_t     *c,
   }
 
   if (!match) {
-    VT_ERROR(c->log, "could not find config for GBM format 0x%x", format);
+    VT_ERROR(c->log, "no OpenGL window config with stencil for GBM format 0x%x",
+             format);
     return false;
   }
 
@@ -662,13 +660,9 @@ bool _egl_pick_config(struct vt_compositor_t     *comp,
     EGLint n = 0;
     if (!eglChooseConfig(egl->egl_dsp, attrs, &egl->egl_conf, 1, &n) ||
         n == 0) {
-      /* Retain the offscreen path on surfaces without stencil storage. */
-      attrs[1] = 0;
-      if (!eglChooseConfig(egl->egl_dsp, attrs, &egl->egl_conf, 1, &n) ||
-          n == 0) {
-        VT_ERROR(comp->log, "no valid configs for nested backend");
-        return false;
-      }
+      VT_ERROR(comp->log, "no OpenGL window configs with an 8-bit stencil "
+                          "for the nested backend");
+      return false;
     }
     eglGetConfigAttrib(egl->egl_dsp, egl->egl_conf, EGL_NATIVE_VISUAL_ID,
                        &egl->egl_native_vis);
@@ -835,58 +829,6 @@ bool _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
   return true;
 }
 
-bool _egl_gl_create_output_fbo(struct vt_output_t *output, uint32_t w,
-                               uint32_t h) {
-  if (!output || !output->user_data_render)
-    return false;
-
-  struct egl_output_state_t *egl_output =
-      (struct egl_output_state_t *)output->user_data_render;
-
-  egl_output->fbo_valid = false;
-  if (egl_output->fbo_tex_id)
-    glDeleteTextures(1, &egl_output->fbo_tex_id);
-  if (egl_output->fbo_id)
-    glDeleteFramebuffers(1, &egl_output->fbo_id);
-  if (egl_output->rbo_tex_depth)
-    glDeleteRenderbuffers(1, &egl_output->rbo_tex_depth);
-
-  glGenFramebuffers(1, &egl_output->fbo_id);
-  glBindFramebuffer(GL_FRAMEBUFFER, egl_output->fbo_id);
-
-  glGenTextures(1, &egl_output->fbo_tex_id);
-  glBindTexture(GL_TEXTURE_2D, egl_output->fbo_tex_id);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-               NULL);
-
-  // For crisp image during resize
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                         egl_output->fbo_tex_id, 0);
-
-  glGenRenderbuffers(1, &egl_output->rbo_tex_depth);
-  glBindRenderbuffer(GL_RENDERBUFFER, egl_output->rbo_tex_depth);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
-                            GL_RENDERBUFFER, egl_output->rbo_tex_depth);
-
-  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-    VT_ERROR(output->backend->comp->log,
-             "FBO creation for output %p (%u%u) failed.\n", (void *)output, w,
-             h);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    return false;
-  }
-
-  // clean up
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-  return true;
-}
 EGLDisplay _egl_create_display(struct vt_compositor_t    *comp,
                                enum vt_backend_platform_t platform,
                                void *native_handle, bool log_error) {
@@ -1172,6 +1114,7 @@ bool renderer_init_egl(struct vt_backend_t *backend, struct vt_renderer_t *r,
   egl->has_swap_buffers_with_damage_ext &=
       eglSwapBuffersWithDamageEXT_ptr != NULL;
   egl->has_buffer_age = _egl_has_extension(exts, "EGL_EXT_buffer_age");
+
   if (!egl->has_swap_buffers_with_damage_khr &&
       !egl->has_swap_buffers_with_damage_ext)
     VT_WARN(r->comp->log, "EGL damage-aware buffer swapping unavailable; "
@@ -1281,6 +1224,8 @@ static bool _egl_query_dmabuf_formats(struct vt_compositor_t *comp,
                                       struct wl_array        *formats) {
   assert(comp && formats);
 
+  bool skip_dcc_retile = comp->backend->platform == VT_BACKEND_DRM_GBM &&
+                         getenv("VT_GL_DRM_NO_DCC_RETILE");
   wl_array_init(formats);
 
   // Query the available DMABUF formats
@@ -1355,6 +1300,12 @@ static bool _egl_query_dmabuf_formats(struct vt_compositor_t *comp,
       // Desktop OpenGL Core cannot sample GL_TEXTURE_EXTERNAL_OES.
       if (egl_ext_only[j])
         continue;
+
+      /* let us test the client layout without changing the GL render target */
+      if (skip_dcc_retile && IS_AMD_FMT_MOD(egl_mods[j]) &&
+          AMD_FMT_MOD_GET(DCC_RETILE, egl_mods[j]))
+        continue;
+
       struct vt_drm_format_modifier_t *mod = wl_array_add(&mods, sizeof(*mod));
 
       if (!mod) {
@@ -1485,7 +1436,6 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
       (struct egl_output_state_t *)output->user_data_render;
 
   egl_output->damage_count = egl_output->damage_next = 0;
-  egl_output->direct_output = false;
   pixman_region32_init(&egl_output->frame_damage);
   egl_output->damage_width = egl_output->damage_height = 0;
   for (unsigned i = 0; i < EGL_DAMAGE_HISTORY; i++)
@@ -1546,7 +1496,7 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
       /* Vortex changes only framebuffer/texture and clipping states outside
        * Runara; its program, VAO, viewport and blend/depth/cull state persist.
        */
-      if (rn_gl_set_state_preserved(egl->runara, true) != RN_OK)
+      if (rn_gl_set_state_preserved(egl->runara, false) != RN_OK)
         return false;
       VT_TRACE(r->comp->log, "Initialized Runara rendering engine.");
     }
@@ -1574,16 +1524,6 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
   }
 
   output->render_surface = (void *)egl_surf;
-  EGLint stencil_bits = 0;
-  eglGetConfigAttrib(egl->egl_dsp, egl->egl_conf, EGL_STENCIL_SIZE,
-                     &stencil_bits);
-  egl_output->direct_output = egl->has_buffer_age && stencil_bits >= 8 &&
-                              !getenv("VT_GL_OFFSCREEN") &&
-                              (r->backend->platform == VT_BACKEND_X11 ||
-                               r->backend->platform == VT_BACKEND_WAYLAND);
-  VT_INFO(r->comp->log, "GL output path: %s",
-          egl_output->direct_output ? "direct EGL buffer-age rendering"
-                                    : "offscreen damage blit");
 
   if (getenv("VT_GL_GPU_TIMING")) {
     glGenQueries(16, egl_output->gpu_queries);
@@ -1592,11 +1532,6 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
 
   pixman_region32_union_rect(&output->damage, &output->damage, 0, 0,
                              output->width, output->height);
-
-  // Create EGL FBOs for output
-  if (!egl_output->direct_output &&
-      !_egl_gl_create_output_fbo(output, output->width, output->height))
-    return false;
 
   vt_comp_schedule_repaint(r->comp, output);
 
@@ -1619,10 +1554,6 @@ bool renderer_resize_renderable_output_egl(struct vt_renderer_t *r,
     wl_egl_window_resize(output->native_window, w, h, 0, 0);
 
   ((struct egl_output_state_t *)output->user_data_render)->damage_count = 0;
-  if (!((struct egl_output_state_t *)output->user_data_render)->direct_output &&
-      !_egl_gl_create_output_fbo(output, w, h))
-    return false;
-
   pixman_region32_union_rect(&output->damage, &output->damage, 0, 0, w, h);
 
   output->needs_damage_rebuild = true;
@@ -1667,9 +1598,6 @@ bool renderer_destroy_renderable_output_egl(struct vt_renderer_t *r,
           egl_output->gpu_pending);
       glDeleteQueries(16, egl_output->gpu_queries);
     }
-    glDeleteTextures(1, &egl_output->fbo_tex_id);
-    glDeleteFramebuffers(1, &egl_output->fbo_id);
-    glDeleteRenderbuffers(1, &egl_output->rbo_tex_depth);
     output->user_data_render = NULL;
   }
 
@@ -1835,11 +1763,6 @@ void renderer_clear_color_buffer_egl(struct vt_renderer_t *r,
   (void)r;
   VT_PROFILE_SCOPE();
 
-  struct egl_output_state_t *egl_output = output->user_data_render;
-
-  glBindFramebuffer(GL_FRAMEBUFFER,
-                    egl_output->direct_output ? 0 : egl_output->fbo_id);
-
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   glEnable(GL_SCISSOR_TEST);
 
@@ -1991,63 +1914,62 @@ void renderer_begin_frame_egl(struct vt_renderer_t *r,
     }
   }
 
-  if (egl_output->direct_output) {
-    VT_PROFILE_SCOPE_NAMED("EGL damage: prepare direct rendering");
+  {
+    VT_PROFILE_SCOPE_NAMED("EGL damage: prepare back buffer");
     if (egl_output->damage_width != output->width ||
         egl_output->damage_height != output->height) {
       egl_output->damage_count = 0;
       egl_output->damage_width = output->width;
       egl_output->damage_height = output->height;
     }
+
     pixman_region32_fini(&egl_output->frame_damage);
     pixman_region32_init_rects(&egl_output->frame_damage, output->cached_damage,
                                output->n_damage_boxes);
-    pixman_region32_intersect_rect(&egl_output->frame_damage,
-                                   &egl_output->frame_damage, 0, 0,
-                                   output->width, output->height);
-    pixman_region32_t repair;
-    pixman_region32_init(&repair);
-    pixman_region32_copy(&repair, &egl_output->frame_damage);
+
     EGLint               age = 0;
     const pixman_box32_t full = {0, 0, output->width, output->height};
-    if (pixman_region32_contains_rectangle(&repair, &full) == PIXMAN_REGION_IN)
+    if (pixman_region32_contains_rectangle(&egl_output->frame_damage, &full) ==
+        PIXMAN_REGION_IN)
       age = 1;
-    else if (!eglQuerySurface(egl->egl_dsp, surface, EGL_BUFFER_AGE_EXT, &age))
+    else if (egl->has_buffer_age && egl_output->damage_count > 0 &&
+             !eglQuerySurface(egl->egl_dsp, surface, EGL_BUFFER_AGE_EXT, &age))
       age = 0;
+
     if (age <= 0 || (unsigned)(age - 1) > egl_output->damage_count) {
-      pixman_region32_union_rect(&repair, &repair, 0, 0, output->width,
-                                 output->height);
-    } else {
+      output->cached_damage[0] = full;
+      output->n_damage_boxes = 1;
+    } else if (age > 1) {
+      /* keep the scene damage for the swap and repair only the back buffer */
+      pixman_region32_t repair;
+      pixman_region32_init(&repair);
+      pixman_region32_copy(&repair, &egl_output->frame_damage);
       for (int i = 1; i < age; i++) {
         unsigned index = (egl_output->damage_next + EGL_DAMAGE_HISTORY - i) %
                          EGL_DAMAGE_HISTORY;
         pixman_region32_union(&repair, &repair,
                               &egl_output->damage_history[index]);
       }
+
+      int             count = 0;
+      pixman_box32_t *boxes = pixman_region32_rectangles(&repair, &count);
+      if (count > VT_OUTPUT_MAX_DAMAGE_RECTS) {
+        output->cached_damage[0] = *pixman_region32_extents(&repair);
+        output->n_damage_boxes = 1;
+      } else {
+        memcpy(output->cached_damage, boxes, count * sizeof(*boxes));
+        output->n_damage_boxes = count;
+      }
+
+      pixman_region32_fini(&repair);
     }
-    int             count = 0;
-    pixman_box32_t *boxes = pixman_region32_rectangles(&repair, &count);
-    if (count > VT_OUTPUT_MAX_DAMAGE_RECTS) {
-      output->cached_damage[0] = *pixman_region32_extents(&repair);
-      output->n_damage_boxes = 1;
-    } else {
-      memcpy(output->cached_damage, boxes, count * sizeof(*boxes));
-      output->n_damage_boxes = count;
-    }
-    pixman_region32_fini(&repair);
-  } else if (!egl_output->fbo_valid) {
-    /* a new or invalidated texture needs the whole scene before we reuse it */
-    output->cached_damage[0] =
-        (pixman_box32_t){0, 0, output->width, output->height};
-    output->n_damage_boxes = 1;
   }
 
   const struct rn_box_u32_t canvas = {
       .x = 0, .y = 0, .width = output->width, .height = output->height};
   rn_canvas_set_bounds(egl->runara, &canvas);
 
-  glBindFramebuffer(GL_FRAMEBUFFER,
-                    egl_output->direct_output ? 0 : egl_output->fbo_id);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
   /* Buffer layers are imported once, with a current context, before drawing.
    * Replacing or resizing a buffer re-imports it by giving it a new buffer
@@ -2275,6 +2197,8 @@ void renderer_end_scene_egl(struct vt_renderer_t *r,
 void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
                             const pixman_box32_t *damaged, int32_t n_damaged) {
   VT_PROFILE_SCOPE();
+  (void)damaged;
+  (void)n_damaged;
 
   if (!r || !output)
     return;
@@ -2293,80 +2217,8 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
   if (!egl || !egl_output || !output->render_surface)
     return;
 
-  glBindFramebuffer(GL_READ_FRAMEBUFFER,
-                    egl_output->direct_output ? 0 : egl_output->fbo_id);
-  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
   glDisable(GL_STENCIL_TEST);
   glDisable(GL_SCISSOR_TEST);
-
-  if ((egl_output->damage_width != output->width ||
-       egl_output->damage_height != output->height)) {
-    egl_output->damage_count = 0;
-    egl_output->damage_width = output->width;
-    egl_output->damage_height = output->height;
-  }
-
-  pixman_region32_t current;
-  pixman_region32_init(&current);
-  VT_PROFILE_SCOPE_NAMED("EGL damage: build current region");
-  if (egl_output->direct_output) {
-    pixman_region32_copy(&current, &egl_output->frame_damage);
-  } else if (damaged && n_damaged > 0) {
-    pixman_region32_fini(&current);
-    pixman_region32_init_rects(&current, damaged, n_damaged);
-  }
-  pixman_region32_intersect_rect(&current, &current, 0, 0, output->width,
-                                 output->height);
-
-  if (!egl_output->direct_output) {
-    pixman_region32_t repair;
-    pixman_region32_init(&repair);
-    pixman_region32_copy(&repair, &current);
-    EGLint age = 0;
-    {
-      VT_PROFILE_SCOPE_NAMED("EGL damage: query buffer age");
-      const pixman_box32_t full = {0, 0, output->width, output->height};
-      if (pixman_region32_contains_rectangle(&current, &full) ==
-          PIXMAN_REGION_IN) {
-        /* Every pixel will be overwritten; querying an older buffer is wasted
-         * driver work. Age one selects just the current (full) damage below.
-         */
-        age = 1;
-      } else if (egl->has_buffer_age &&
-                 !eglQuerySurface(egl->egl_dsp, output->render_surface,
-                                  EGL_BUFFER_AGE_EXT, &age)) {
-        age = 0;
-      }
-    }
-    {
-      VT_PROFILE_SCOPE_NAMED("EGL damage: union repair history");
-      if (age <= 0 || (unsigned)(age - 1) > egl_output->damage_count) {
-        pixman_region32_union_rect(&repair, &repair, 0, 0, output->width,
-                                   output->height);
-      } else {
-        for (int i = 1; i < age; i++) {
-          unsigned index = (egl_output->damage_next + EGL_DAMAGE_HISTORY - i) %
-                           EGL_DAMAGE_HISTORY;
-          pixman_region32_union(&repair, &repair,
-                                &egl_output->damage_history[index]);
-        }
-      }
-    }
-    {
-      VT_PROFILE_SCOPE_NAMED("EGL damage: submit blits");
-      int             n_rects;
-      pixman_box32_t *rects = pixman_region32_rectangles(&repair, &n_rects);
-      for (int i = 0; i < n_rects; i++) {
-        int x1 = rects[i].x1, x2 = rects[i].x2;
-        int y1 = output->height - rects[i].y2;
-        int y2 = output->height - rects[i].y1;
-        glBlitFramebuffer(x1, y1, x2, y2, x1, y1, x2, y2, GL_COLOR_BUFFER_BIT,
-                          GL_NEAREST);
-      }
-    }
-
-    pixman_region32_fini(&repair);
-  }
 
   if (egl_output->gpu_query_active) {
     glEndQuery(GL_TIME_ELAPSED);
@@ -2378,16 +2230,11 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
   GLenum gl_err = glGetError();
   if (gl_err != GL_NO_ERROR) {
     VT_ERROR(r->comp->log,
-             "glBlitFramebuffer failed for output %p: GL error 0x%x",
+             "Rendering failed for output %p: GL error 0x%x",
              (void *)output, gl_err);
-    egl_output->fbo_valid = false;
     egl_output->damage_count = 0;
-    pixman_region32_fini(&current);
     return;
   }
-
-  if (!egl_output->direct_output)
-    egl_output->fbo_valid = true;
 
   EGLSyncKHR release_sync = EGL_NO_SYNC_KHR;
   {
@@ -2400,7 +2247,6 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
       if (release_sync == EGL_NO_SYNC_KHR) {
         VT_ERROR(r->comp->log, "Failed to create output release fence.");
         egl_output->damage_count = 0;
-        pixman_region32_fini(&current);
         return;
       }
     }
@@ -2411,7 +2257,8 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
                            egl->has_swap_buffers_with_damage_ext);
   if (swap_with_damage) {
     VT_PROFILE_SCOPE_NAMED("EGL damage: allocate and convert swap rectangles");
-    pixman_box32_t *rects = pixman_region32_rectangles(&current, &n_rects);
+    pixman_box32_t *rects =
+        pixman_region32_rectangles(&egl_output->frame_damage, &n_rects);
     swap_rects = n_rects ? calloc(n_rects, 4 * sizeof(EGLint)) : NULL;
     for (int i = 0; swap_rects && i < n_rects; i++) {
       swap_rects[4 * i] = rects[i].x1;
@@ -2443,9 +2290,9 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
   {
     VT_PROFILE_SCOPE_NAMED("EGL damage: save history and cleanup");
     free(swap_rects);
-    if (swapped) {
+    if (swapped && egl->has_buffer_age) {
       pixman_region32_copy(&egl_output->damage_history[egl_output->damage_next],
-                           &current);
+                           &egl_output->frame_damage);
       egl_output->damage_next =
           (egl_output->damage_next + 1) % EGL_DAMAGE_HISTORY;
       if (egl_output->damage_count < EGL_DAMAGE_HISTORY)
@@ -2453,7 +2300,6 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
     } else {
       egl_output->damage_count = 0;
     }
-    pixman_region32_fini(&current);
   }
   if (!swapped) {
     VT_ERROR(r->comp->log,

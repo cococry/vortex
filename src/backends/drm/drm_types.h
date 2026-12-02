@@ -287,6 +287,9 @@ struct vt_drm_output_state_t {
   bool pending_valid;
 
   int pending_out_fence_fd;
+  struct wl_event_source *flip_probe_timer;
+  uint32_t flip_probe_start_ms;
+  int flip_probe_writer_fd;
 
   bool needs_modeset;
   bool flip_inflight;

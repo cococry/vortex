@@ -274,7 +274,17 @@ int32_t _vt_session_drm_udev_dispatch(int fd, uint32_t mask, void *data) {
       }
 
       if (strcmp(action, "change") == 0) {
-        VT_TRACE(session->comp->log, "Device %s changed", name);
+        const char *hotplug = udev_device_get_property_value(udev_dev, "HOTPLUG");
+        const char *connector =
+            udev_device_get_property_value(udev_dev, "CONNECTOR");
+        const char *reset = udev_device_get_property_value(udev_dev, "RESET");
+        const char *amd_reset =
+            udev_device_get_property_value(udev_dev, "AMDGPURESET");
+        VT_TRACE(session->comp->log,
+                 "Device %s changed (HOTPLUG=%s CONNECTOR=%s RESET=%s "
+                 "AMDGPURESET=%s)",
+                 name, hotplug ? hotplug : "-", connector ? connector : "-",
+                 reset ? reset : "-", amd_reset ? amd_reset : "-");
         struct vt_session_drm_event_t ev = {.device_node_name = name};
         vt_util_emit_signal(&session_drm->ev_drm_change_card, &ev);
       } else if (strcmp(action, "remove") == 0) {
