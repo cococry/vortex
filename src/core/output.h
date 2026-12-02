@@ -183,4 +183,7 @@ bool vt_output_resize_background(struct vt_output_t *output);
 
 void vt_output_damage_whole(struct vt_output_t *output);
 
+bool vt_output_damage_intersects(const struct vt_output_t *output,
+                                  const struct vt_box_t *box);
+
 void vt_output_invalidate_layer_plan(struct vt_output_t *output);

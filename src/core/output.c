@@ -250,6 +250,24 @@ void vt_output_damage_whole(struct vt_output_t *output) {
   vt_comp_schedule_repaint(output->backend->comp, output);
 }
 
+bool vt_output_damage_intersects(const struct vt_output_t *output,
+                                  const struct vt_box_t *box) {
+  VT_PROFILE_SCOPE();
+  if (box->width <= 0 || box->height <= 0)
+    return false;
+
+  int64_t right = (int64_t)box->x + box->width;
+  int64_t bottom = (int64_t)box->y + box->height;
+  for (int i = 0; i < output->n_damage_boxes; i++) {
+    const pixman_box32_t *damage = &output->cached_damage[i];
+    if (box->x < damage->x2 && right > damage->x1 && box->y < damage->y2 &&
+        bottom > damage->y1)
+      return true;
+  }
+
+  return false;
+}
+
 void vt_output_invalidate_layer_plan(struct vt_output_t *output) {
   output->layer_plan_generation++;
 }

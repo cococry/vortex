@@ -315,24 +315,6 @@ static void _scene_accumulate_layers(struct vt_scene_t  *scene,
   _scene_node_accumulate_layers(scene, output, scene->root, 0, 0);
 }
 
-/* Damage has already been expanded by the renderer for buffer age, or to the
- * whole target when preservation is unavailable. Boxes are output-local. */
-static bool _scene_damage_intersects(const struct vt_output_t *output,
-                                     const struct vt_box_t    *box) {
-  VT_PROFILE_SCOPE();
-  int64_t right = (int64_t)box->x + box->width;
-  int64_t bottom = (int64_t)box->y + box->height;
-  if (box->width <= 0 || box->height <= 0)
-    return false;
-  for (int i = 0; i < output->n_damage_boxes; i++) {
-    const pixman_box32_t *damage = &output->cached_damage[i];
-    if (box->x < damage->x2 && right > damage->x1 && box->y < damage->y2 &&
-        bottom > damage->y1)
-      return true;
-  }
-  return false;
-}
-
 static bool _scene_clear_is_fallback(struct vt_scene_t  *scene,
                                      struct vt_output_t *output) {
   return scene->renderer->impl.set_clear_color && scene->n_layers &&
@@ -365,7 +347,7 @@ static void _scene_render_layers(struct vt_scene_t  *scene,
     if (i == 0 && _scene_clear_is_fallback(scene, output))
       continue;
 
-    if (!_scene_damage_intersects(output, &layer->dst)) {
+    if (!vt_output_damage_intersects(output, &layer->dst)) {
       if (layer->surface && !wl_list_empty(&layer->surface->frame_callbacks))
         vt_output_track_presented_surface(output, layer->surface);
       continue;
@@ -411,7 +393,7 @@ static void _scene_render_cursor(struct vt_scene_t  *scene,
       const struct vt_box_t box = {cursor_x - output->x, cursor_y - output->y,
                                    cursor->applied.width,
                                    cursor->applied.height};
-      if (_scene_damage_intersects(output, &box))
+      if (vt_output_damage_intersects(output, &box))
         r->impl.draw_surface_simple(r, output, cursor, box.x, box.y);
       else if (!wl_list_empty(&cursor->frame_callbacks))
         vt_output_track_presented_surface(output, cursor);

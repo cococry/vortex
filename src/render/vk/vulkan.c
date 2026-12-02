@@ -50,6 +50,7 @@
 #endif
 
 #define _SUBSYS_NAME "VULKAN"
+#define VK_DAMAGE_HISTORY 8u
 
 struct vk_texture_t {
   struct vt_renderer_t *renderer;
@@ -83,9 +84,16 @@ struct vk_render_target_t {
   bool                  registered;
 };
 
+struct vk_damage_entry_t {
+  pixman_region32_t region;
+  uint64_t          submission;
+};
+
 struct vk_output_t {
   rn_color_t                 clear_color;
   struct vk_render_target_t *targets;
+  struct vk_damage_entry_t    damage[VK_DAMAGE_HISTORY];
+  unsigned                    damage_count, damage_next;
 };
 
 struct vt_vk_backend_state_t {
@@ -97,12 +105,119 @@ struct vt_vk_backend_state_t {
   void                         *native_display;
   bool                          vsync, active, failed;
   struct vt_output_t           *output;
+  VkClearRect                   repair_rects[VT_OUTPUT_MAX_DAMAGE_RECTS];
   struct vk_frame_use_t        *uses;
   size_t                        use_count, use_capacity;
   struct vk_pending_frame_t     pending[RN_VK_FRAMES_IN_FLIGHT];
   struct wl_event_source       *completion_timer;
   uint64_t                      submission;
 };
+
+static struct rn_vk_frame_damage_t
+_vk_repair_damage(struct vt_vk_backend_state_t *vk, VkExtent2D extent,
+                   uint64_t submission);
+static void _vk_save_damage(struct vt_output_t *output, uint64_t submission);
+static struct rn_vk_frame_damage_t _vk_prepare_frame(void *data,
+                                                      VkExtent2D extent,
+                                                      uint64_t submission);
+
+static struct rn_vk_frame_damage_t
+_vk_repair_damage(struct vt_vk_backend_state_t *vk, VkExtent2D extent,
+                   uint64_t submission) {
+  VT_PROFILE_SCOPE();
+  struct vt_output_t *output = vk->output;
+  struct vk_output_t *state = output->user_data_render;
+  pixman_box32_t full = {0, 0, output->width, output->height};
+  pixman_box32_t bounds = *pixman_region32_extents(&output->damage);
+
+  if (!submission || extent.width != output->width ||
+      extent.height != output->height ||
+      (output->n_damage_boxes == 1 && bounds.x1 == 0 && bounds.y1 == 0 &&
+       bounds.x2 == full.x2 && bounds.y2 == full.y2))
+    goto full_redraw;
+
+  unsigned latest = state->damage_next + VK_DAMAGE_HISTORY - 1;
+  unsigned missed = 0;
+  for (; missed < state->damage_count; missed++) {
+    if (state->damage[(latest - missed) % VK_DAMAGE_HISTORY].submission ==
+        submission)
+      break;
+  }
+
+  if (missed == state->damage_count)
+    goto full_redraw;
+
+  if (missed) {
+    /* the image needs the damage from every frame since it was last drawn */
+    pixman_region32_t repair;
+    bool valid = pixman_region32_init_rects(&repair, output->cached_damage,
+                                           output->n_damage_boxes);
+    for (unsigned i = 0; valid && i < missed; i++) {
+      struct vk_damage_entry_t *entry =
+          &state->damage[(latest - i) % VK_DAMAGE_HISTORY];
+      valid = pixman_region32_union(&repair, &repair, &entry->region);
+    }
+
+    if (valid) {
+      int count;
+      const pixman_box32_t *boxes = pixman_region32_rectangles(&repair, &count);
+      bounds = *pixman_region32_extents(&repair);
+      if (count > VT_OUTPUT_MAX_DAMAGE_RECTS) {
+        output->cached_damage[0] = bounds;
+        count = 1;
+      } else {
+        memcpy(output->cached_damage, boxes, count * sizeof(*boxes));
+      }
+
+      output->n_damage_boxes = count;
+    }
+
+    pixman_region32_fini(&repair);
+    if (!valid ||
+        (output->n_damage_boxes == 1 && bounds.x1 == 0 && bounds.y1 == 0 &&
+         bounds.x2 == full.x2 && bounds.y2 == full.y2))
+      goto full_redraw;
+  }
+
+  for (int i = 0; i < output->n_damage_boxes; i++) {
+    const pixman_box32_t *box = &output->cached_damage[i];
+    vk->repair_rects[i] = (VkClearRect){
+        .rect = {{box->x1, box->y1}, {box->x2 - box->x1, box->y2 - box->y1}},
+        .layerCount = 1,
+    };
+  }
+
+  return (struct rn_vk_frame_damage_t){
+      .rects = vk->repair_rects,
+      .count = output->n_damage_boxes,
+      .bounds = {{bounds.x1, bounds.y1},
+                 {bounds.x2 - bounds.x1, bounds.y2 - bounds.y1}},
+  };
+
+full_redraw:
+  output->cached_damage[0] = full;
+  output->n_damage_boxes = 1;
+  return (struct rn_vk_frame_damage_t){0};
+}
+
+static void _vk_save_damage(struct vt_output_t *output, uint64_t submission) {
+  VT_PROFILE_SCOPE();
+  struct vk_output_t *state = output->user_data_render;
+  struct vk_damage_entry_t *entry = &state->damage[state->damage_next];
+
+  /* keep the scene damage, since repairs do not change the scene */
+  if (pixman_region32_n_rects(&output->damage) > VT_OUTPUT_MAX_DAMAGE_RECTS) {
+    pixman_region32_reset(&entry->region, pixman_region32_extents(&output->damage));
+  } else if (!pixman_region32_copy(&entry->region, &output->damage)) {
+    state->damage_count = 0;
+    return;
+  }
+
+  entry->submission = submission;
+  state->damage_next = (state->damage_next + 1) % VK_DAMAGE_HISTORY;
+  if (state->damage_count < VK_DAMAGE_HISTORY)
+    state->damage_count++;
+}
 
 static bool _vk_runara_check(struct vt_renderer_t *r, rn_result_t result,
                              const char *operation) {
@@ -519,6 +634,50 @@ static bool _vk_prepare_use(struct vt_renderer_t   *r,
   return true;
 }
 
+static struct rn_vk_frame_damage_t _vk_prepare_frame(void *data,
+                                                      VkExtent2D extent,
+                                                      uint64_t submission) {
+  VT_PROFILE_SCOPE();
+  struct vt_renderer_t         *r = data;
+  struct vt_vk_backend_state_t *vk = r->user_data;
+  struct vt_output_t           *output = vk->output;
+  struct rn_vk_frame_damage_t   damage = _vk_repair_damage(vk, extent, submission);
+
+  if (!output->n_damage_boxes)
+    return damage;
+
+  struct vt_scene_t *scene = r->comp->scene;
+  for (size_t i = 0; scene && i < scene->n_layers; i++) {
+    struct vt_output_layer_state_t *layer = &scene->layers[i];
+    if (layer->accepted || !vt_output_damage_intersects(output, &layer->dst))
+      continue;
+
+    struct vt_surface_t *surface =
+        layer->type == VT_OUTPUT_LAYER_SURFACE ? layer->surface : NULL;
+    struct vt_buffer_use_t *use =
+        surface ? surface->current_buf_use : layer->use;
+    if (!_vk_prepare_use(r, use, surface))
+      VT_ERROR(r->comp->log, "Failed to prepare Vulkan scene buffer.");
+  }
+
+  if (output->cursor_mode != VT_CURSOR_MODE_HARDWARE) {
+    struct vt_seat_t *seat = r->comp->seat;
+    struct vt_seat_cursor_image_t cursor = vt_seat_get_cursor_image(seat);
+    if (cursor.surf && cursor.surf->mapped) {
+      struct vt_box_t box = {
+          (int32_t)(seat->pointer_x - cursor.hotspot_x) - output->x,
+          (int32_t)(seat->pointer_y - cursor.hotspot_y) - output->y,
+          cursor.surf->applied.width,
+          cursor.surf->applied.height,
+      };
+      if (vt_output_damage_intersects(output, &box))
+        _vk_prepare_use(r, cursor.surf->current_buf_use, cursor.surf);
+    }
+  }
+
+  return damage;
+}
+
 static const char *const *_vk_instance_extensions(void *user, uint32_t *count) {
   VT_PROFILE_SCOPE();
   struct vt_renderer_t    *r = user;
@@ -907,6 +1066,7 @@ static bool _vk_create_renderer(struct vt_renderer_t      *r,
       .instance_extensions = vk->external ? NULL : _vk_instance_extensions,
       .enable_dmabuf_import = true,
       .enable_render_fence_export = vk->external,
+      .prepare_damage = _vk_prepare_frame,
   };
 
   struct rn_init_options_t init = {
@@ -1042,8 +1202,7 @@ bool renderer_setup_renderable_output_vk(struct vt_renderer_t *r,
     }
 
     output->render_surface = state;
-    vt_output_damage_whole(output);
-    return true;
+    goto ready;
 
   external_fail:
     if (state->targets) {
@@ -1075,7 +1234,11 @@ bool renderer_setup_renderable_output_vk(struct vt_renderer_t *r,
   }
 
   output->render_surface = surface;
-  output->user_data_render = state;
+
+ready:
+  for (unsigned i = 0; i < VK_DAMAGE_HISTORY; i++)
+    pixman_region32_init(&state->damage[i].region);
+
   vt_output_damage_whole(output);
   return true;
 }
@@ -1095,6 +1258,8 @@ bool renderer_resize_renderable_output_vk(struct vt_renderer_t *r,
     return false;
 
   /* runara observes framebuffer dimensions and recreates the swapchain */
+  struct vk_output_t *state = output->user_data_render;
+  state->damage_count = 0;
   output->width = w;
   output->height = h;
   output->needs_damage_rebuild = true;
@@ -1112,14 +1277,13 @@ bool renderer_destroy_renderable_output_vk(struct vt_renderer_t *r,
     return true;
 
   struct vt_vk_backend_state_t *vk = r->user_data;
+  struct vk_output_t           *state = output->user_data_render;
 
   if (vk->external) {
     // TODO: remove
     if (!_vk_runara_check(r, rn_vk_wait_for_render(vk->runara),
                           "rn_vk_wait_for_render(targets)"))
       return false;
-
-    struct vk_output_t *state = output->user_data_render;
 
     for (uint32_t i = 0; i < output->n_render_buffers; ++i)
       _vk_target_finish(r, &state->targets[i]);
@@ -1131,7 +1295,10 @@ bool renderer_destroy_renderable_output_vk(struct vt_renderer_t *r,
     return false;
 
   output->render_surface = NULL;
-  free(output->user_data_render);
+  for (unsigned i = 0; i < VK_DAMAGE_HISTORY; i++)
+    pixman_region32_fini(&state->damage[i].region);
+
+  free(state);
   output->user_data_render = NULL;
   return true;
 }
@@ -1226,7 +1393,7 @@ void renderer_set_vsync_vk(struct vt_renderer_t *r, bool vsync) {
     if (output->backend != r->backend || !output->render_surface)
       continue;
 
-    struct vk_output_t state = *(struct vk_output_t *)output->user_data_render;
+    rn_color_t color = ((struct vk_output_t *)output->user_data_render)->clear_color;
 
     if (!renderer_destroy_renderable_output_vk(r, output) ||
         !renderer_setup_renderable_output_vk(r, output)) {
@@ -1234,7 +1401,7 @@ void renderer_set_vsync_vk(struct vt_renderer_t *r, bool vsync) {
       continue;
     }
 
-    *(struct vk_output_t *)output->user_data_render = state;
+    ((struct vk_output_t *)output->user_data_render)->clear_color = color;
   }
 }
 
@@ -1269,11 +1436,8 @@ void renderer_stencil_damage_pass_vk(struct vt_renderer_t *r,
                                      struct vt_output_t   *output) {
   VT_PROFILE_SCOPE();
   (void)r;
-  /* swapchain images have no preserved contents, so composite the entire scene
-   */
-  output->cached_damage[0] =
-      (pixman_box32_t){0, 0, output->width, output->height};
-  output->n_damage_boxes = 1;
+  (void)output;
+  /* runara sets the scissor or stencil mask after acquiring the image */
 }
 
 void renderer_composite_pass_vk(struct vt_renderer_t *r,
@@ -1304,19 +1468,23 @@ void renderer_begin_frame_vk(struct vt_renderer_t *r,
 
   if (vk->external) {
     VT_PROFILE_SCOPE_NAMED("Acquire external render buffer");
+    struct vk_output_t *state = output->user_data_render;
     /* acquire the new render buffer from DRM in external mode */
     output->render_buffer = output->impl->acquire_render_buffer(output);
 
-    if (!output->render_buffer)
+    if (!output->render_buffer) {
+      state->damage_count = 0;
       return;
+    }
 
-    struct vk_output_t *state = output->user_data_render;
-    uint32_t            index = output->render_buffer - output->render_buffers;
+    uint32_t index = output->render_buffer - output->render_buffers;
 
     if (!_vk_runara_check(
             r, rn_vk_target_set(vk->runara, state->targets[index].handle),
-            "rn_vk_target_set"))
+            "rn_vk_target_set")) {
+      state->damage_count = 0;
       return;
+    }
   } else {
     /* in managed mode, we set the current runara surface to render to */
     rn_vk_surface_set_current(vk->runara, output->render_surface);
@@ -1325,30 +1493,6 @@ void renderer_begin_frame_vk(struct vt_renderer_t *r,
   vk->output = output;
   const struct rn_box_u32_t canvas = {0, 0, output->width, output->height};
   rn_canvas_set_bounds(vk->runara, &canvas);
-  /* imports and uploads must precede rn_begin, which opens the render pass */
-  struct vt_scene_t *scene = r->comp->scene;
-
-  for (size_t i = 0; scene && i < scene->n_layers; ++i) {
-    struct vt_output_layer_state_t *layer = &scene->layers[i];
-
-    if (layer->accepted)
-      continue;
-
-    struct vt_surface_t *surface =
-        layer->type == VT_OUTPUT_LAYER_SURFACE ? layer->surface : NULL;
-    struct vt_buffer_use_t *use =
-        surface ? surface->current_buf_use : layer->use;
-
-    if (!_vk_prepare_use(r, use, surface))
-      VT_ERROR(r->comp->log, "Failed to prepare Vulkan scene buffer.");
-  }
-
-  struct vt_seat_cursor_image_t cursor =
-      vt_seat_get_cursor_image(r->comp->seat);
-
-  if (output->cursor_mode != VT_CURSOR_MODE_HARDWARE && cursor.surf &&
-      cursor.surf->mapped)
-    _vk_prepare_use(r, cursor.surf->current_buf_use, cursor.surf);
 }
 
 void renderer_begin_scene_vk(struct vt_renderer_t *r,
@@ -1506,6 +1650,7 @@ void renderer_end_frame_vk(struct vt_renderer_t *r, struct vt_output_t *output,
     return;
 
   if (vk->submission == previous) {
+    ((struct vk_output_t *)output->user_data_render)->damage_count = 0;
     /* No rendering was submitted: finish any prepared DMA-BUF acquisitions. */
     if (!_vk_runara_check(r, rn_vk_wait_for_render(vk->runara),
                           "rn_vk_wait_for_render(unsubmitted)")) {
@@ -1515,6 +1660,7 @@ void renderer_end_frame_vk(struct vt_renderer_t *r, struct vt_output_t *output,
     }
     _vk_frame_uses_finish(vk);
   } else {
+    _vk_save_damage(output, vk->submission);
     struct vk_pending_frame_t *frame =
         &vk->pending[vk->submission % RN_VK_FRAMES_IN_FLIGHT];
     /* Runara waits for a frame slot before recycling its submission fence. */
