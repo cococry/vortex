@@ -29,6 +29,7 @@
 /* Needs to be sorted according to strcmp() for bsearch() */
 enum vt_drm_connector_property_t {
   VT_DRM_CONNECTOR_CRTC_ID = 0,
+  VT_DRM_CONNECTOR_CONTENT_TYPE,
   VT_DRM_CONNECTOR__COUNT
 };
 

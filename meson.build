@@ -298,6 +298,11 @@ protocols = {
     'presentation-time-server-protocol.h',
     'presentation-time-protocol.c',
   ],
+  'content-type': [
+    protocols_dir / 'staging/content-type/content-type-v1.xml',
+    'content-type-v1-server-protocol.h',
+    'content-type-v1-protocol.c',
+  ],
   'alpha-modifier': [
     protocols_dir / 'staging/alpha-modifier/alpha-modifier-v1.xml',
     'alpha-modifier-v1-server-protocol.h',
@@ -525,6 +530,7 @@ vortex_src = files(
   'src/protocols/viewporter.c',
   'src/protocols/single_pixel_buffer.c',
   'src/protocols/alpha_modifier.c',
+  'src/protocols/content_type.c',
   'src/protocols/presentation.c',
   'src/protocols/commit_timing.c',
   'src/protocols/fifo.c',

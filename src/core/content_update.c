@@ -206,6 +206,7 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
   surf->applied.height = cu->height;
   surf->applied.viewport = pending->viewport;
   surf->applied.alpha_factor = pending->alpha_factor;
+  surf->applied.content_type = pending->content_type;
   surf->applied.tearing_async = pending->tearing_async;
 
   if (pending->input_region_changed) {
@@ -277,6 +278,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   cu->viewport_changed = memcmp(&surf->applied.viewport, &cu->state.viewport,
                                  sizeof(surf->applied.viewport)) != 0;
   cu->alpha_changed = surf->applied.alpha_factor != cu->state.alpha_factor;
+  bool content_type_changed = surf->applied.content_type != cu->state.content_type;
   struct vt_box_t old_bounds = {0};
   bool            was_mapped = vt_surface_effectively_mapped(surf);
   if (surf->scene_node)
@@ -370,7 +372,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
     /* A callback-only commit still needs presentation pacing, without
      * inventing pixel damage on unrelated outputs. */
     if (mapped && !pixman_region32_not_empty(&surf->applied.damage) &&
-        !wl_list_empty(&surf->frame_callbacks)) {
+        (content_type_changed || !wl_list_empty(&surf->frame_callbacks))) {
       struct vt_output_t *output =
           vt_scene_node_primary_output(surf->comp, surf->scene_node);
       if (output)

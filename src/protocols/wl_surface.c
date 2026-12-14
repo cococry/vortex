@@ -542,6 +542,9 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
   if (surf->alpha_modifier)
     wl_resource_set_user_data(surf->alpha_modifier, NULL);
 
+  if (surf->content_type)
+    wl_resource_set_user_data(surf->content_type, NULL);
+
   vt_proto_fractional_scale_surface_destroy(surf);
   vt_proto_surface_outputs_forget_surface(surf);
   vt_proto_presentation_discard(&surf->presentation_feedbacks);

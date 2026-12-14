@@ -522,6 +522,12 @@ static drmModeAtomicReq *_atomic_build_req(struct vt_drm_backend_state_t *drm,
     }
   }
 
+  if (commit->content_type_set &&
+      !_atomic_add_prop(drm, req, output->conn_id,
+                        output->conn_props[VT_DRM_CONNECTOR_CONTENT_TYPE],
+                        commit->content_type))
+    goto fail;
+
   if (!_atomic_prepare_liftoff(drm, commit))
     goto fail;
 
@@ -616,7 +622,7 @@ static bool _atomic_commit(struct vt_drm_backend_state_t *drm,
   bool want_async = commit->async && !commit->test_only && !commit->modeset &&
                     !commit->cursor_only;
 
-  const uint32_t max_attempts = want_async ? 2u : 1u;
+  const uint32_t max_attempts = want_async || commit->content_type_set ? 2u : 1u;
 
   for (uint32_t attempt = 0; attempt < max_attempts; attempt++) {
     bool use_async = want_async && attempt == 0;
@@ -639,6 +645,11 @@ static bool _atomic_commit(struct vt_drm_backend_state_t *drm,
         continue;
       }
 
+      if (commit->content_type_set) {
+        commit->content_type_set = false;
+        continue;
+      }
+
       goto fail;
     }
 
@@ -654,6 +665,8 @@ static bool _atomic_commit(struct vt_drm_backend_state_t *drm,
 
     if (ret == 0) {
       commit->async = use_async;
+      if (commit->content_type_set)
+        output->content_type = commit->content_type;
       commit->event_pending = !commit->test_only && !commit->modeset;
 
       commit->out_fence_fd = out_fence_fd;
@@ -679,6 +692,12 @@ static bool _atomic_commit(struct vt_drm_backend_state_t *drm,
                "async atomic commit failed for output=%p: %s; "
                "retrying with normal page flip.",
                (void *)output->base, strerror(commit_errno));
+      continue;
+    }
+
+    if (commit->content_type_set) {
+      commit->content_type_set = false;
+      output->content_type_unsupported = commit_errno == EINVAL || commit_errno == EOPNOTSUPP;
       continue;
     }
 

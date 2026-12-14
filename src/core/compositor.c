@@ -31,6 +31,7 @@
 #include "src/input/wl_seat.h"
 #include "src/protocols/alpha_modifier.h"
 #include "src/protocols/commit_timing.h"
+#include "src/protocols/content_type.h"
 #include "src/protocols/data_control.h"
 #include "src/protocols/cursor_shape.h"
 #include "src/protocols/fifo.h"
@@ -1166,7 +1167,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   if (c->backend->platform == VT_BACKEND_DRM_GBM &&
       (!vt_proto_presentation_init(c) || !vt_proto_commit_timing_init(c) ||
        !vt_proto_fifo_init(c) || !vt_proto_tearing_control_init(c) ||
-       !vt_proto_session_lock_init(c))) {
+       !vt_proto_session_lock_init(c) || !vt_proto_content_type_init(c))) {
     VT_ERROR(c->log, "Cannot initialize presentation timing protocol.");
     return false;
   }

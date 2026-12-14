@@ -147,6 +147,8 @@ struct vt_drm_kms_commit_t {
   bool event_pending;
 
   int out_fence_fd;
+  uint32_t content_type;
+  bool content_type_set;
 
   bool                          cursor_submitted;
   struct vt_drm_cursor_image_t *cursor_image;
@@ -318,6 +320,8 @@ struct vt_drm_output_state_t {
   drmModeModeInfo mode;
   uint32_t        conn_id;
   uint32_t        conn_props[VT_DRM_CONNECTOR__COUNT];
+  uint32_t        content_type;
+  bool            content_type_unsupported;
 
   struct liftoff_output      *liftoff_output;
   struct liftoff_layer       *liftoff_composition_layer;

@@ -28,6 +28,7 @@
 /* Needs to be sorted alphabetically for bsearch() */
 static const char *connector_infos[VT_DRM_CONNECTOR__COUNT] = {
     [VT_DRM_CONNECTOR_CRTC_ID] = "CRTC_ID",
+    [VT_DRM_CONNECTOR_CONTENT_TYPE] = "content type",
 };
 
 /* Needs to be sorted alphabetically for bsearch() */

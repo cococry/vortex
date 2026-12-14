@@ -219,6 +219,7 @@ void vt_surface_pending_state_move(struct vt_surface_state_pending_t *dst,
   dst->buffer_scale_changed = src->buffer_scale_changed;
   dst->viewport = src->viewport;
   dst->alpha_factor = src->alpha_factor;
+  dst->content_type = src->content_type;
   dst->tearing_async = src->tearing_async;
   dst->commit_timestamp_set = src->commit_timestamp_set;
   dst->commit_sec = src->commit_sec;

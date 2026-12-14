@@ -54,6 +54,7 @@ struct vt_surface_state_applied_t {
 
   pixman_region32_t damage;
   uint32_t alpha_factor;
+  uint8_t content_type;
 };
 
 struct vt_surface_state_pending_t {
@@ -93,6 +94,7 @@ struct vt_surface_state_pending_t {
 
   struct vt_buffer_release_t *buffer_release;
   uint32_t alpha_factor;
+  uint8_t content_type;
 };
 
 enum vt_surface_type_t {
@@ -154,6 +156,7 @@ struct vt_surface_t {
   struct wl_resource *commit_timer;
   struct wl_resource *tearing_control;
   struct wl_resource *alpha_modifier;
+  struct wl_resource *content_type;
   struct {
     struct wl_resource     *res;
     struct wl_event_source *fallback;

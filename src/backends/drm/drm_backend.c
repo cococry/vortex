@@ -62,6 +62,7 @@
 #include "core/util.h"
 #include "input/wl_seat.h"
 #include "protocols/linux_dmabuf.h"
+#include "src/protocols/content_type.h"
 #include "src/protocols/presentation.h"
 #include "src/protocols/fifo.h"
 #include "src/protocols/session_lock.h"
@@ -165,6 +166,8 @@ static bool
 _drm_handle_cursor_commit_for_device(struct vt_drm_backend_state_t *drm,
                                      struct vt_output_t            *output);
 
+static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output);
+
 static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output);
 
 static void _drm_update_tearing_cap(struct vt_drm_backend_state_t *drm);
@@ -204,6 +207,38 @@ static struct vt_output_implementation_t drm_output_impl = {
     .acquire_render_buffer = _drm_acquire_render_buffer,
     .move_cursor = _drm_output_move_cursor,
     .update_cursor_image = _drm_output_update_cursor_image};
+
+static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output) {
+  struct vt_output_t *output = drm_output->base;
+  struct vt_scene_t *scene = output->backend->comp->scene;
+  if (!scene || !scene->n_layers)
+    return DRM_MODE_CONTENT_TYPE_NO_DATA;
+
+  /* the connector hint applies to the whole display */
+  struct vt_output_layer_state_t *layer = &scene->layers[scene->n_layers - 1];
+  struct vt_surface_t *surf = layer->surface;
+  if (!surf || layer->dst.x || layer->dst.y ||
+      layer->dst.width != (int32_t)output->width ||
+      layer->dst.height != (int32_t)output->height ||
+      surf->applied.alpha_factor != UINT32_MAX ||
+      !vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_TOPLEVEL))
+    return DRM_MODE_CONTENT_TYPE_NO_DATA;
+
+  const struct vt_xdg_surface_t *xdg = surf->role.data;
+  if (!xdg || !xdg->toplevel || !xdg->toplevel->applied_fullscreen)
+    return DRM_MODE_CONTENT_TYPE_NO_DATA;
+
+  switch (surf->applied.content_type) {
+  case VT_CONTENT_TYPE_PHOTO:
+    return DRM_MODE_CONTENT_TYPE_PHOTO;
+  case VT_CONTENT_TYPE_VIDEO:
+    return DRM_MODE_CONTENT_TYPE_CINEMA;
+  case VT_CONTENT_TYPE_GAME:
+    return DRM_MODE_CONTENT_TYPE_GAME;
+  default:
+    return DRM_MODE_CONTENT_TYPE_NO_DATA;
+  }
+}
 
 static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output) {
   struct vt_output_t *output = drm_output->base;
@@ -3434,6 +3469,14 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
       .async = _drm_frame_allows_tearing(drm_output),
       .out_fence_fd = -1,
   };
+
+  if (drm->impl->atomic && drm_output->conn_props[VT_DRM_CONNECTOR_CONTENT_TYPE] &&
+      !drm_output->content_type_unsupported) {
+    commit.content_type = _drm_frame_content_type(drm_output);
+    commit.content_type_set = commit.modeset || commit.content_type != drm_output->content_type;
+    if (commit.content_type_set)
+      commit.async = false;
+  }
 
   bool was_bootstrapped = drm_output->modeset_bootstrapped;
   if (!drm->impl->commit(drm, &commit)) {
