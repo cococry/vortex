@@ -1538,9 +1538,10 @@ static void _xdg_toplevel_move(struct wl_client   *client,
                                struct wl_resource *seat, uint32_t serial) {
   VT_PROFILE_SCOPE();
   (void)client;
-  (void)resource;
-  (void)seat;
-  (void)serial;
+  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+  struct vt_seat_t *vt_seat = wl_resource_get_user_data(seat);
+  if (top && top->window)
+    vt_window_manager_begin_interaction(top->window->wm, top, vt_seat, serial, 0);
 }
 
 static void _xdg_toplevel_resize(struct wl_client   *client,
@@ -1549,12 +1550,20 @@ static void _xdg_toplevel_resize(struct wl_client   *client,
                                  uint32_t edges) {
   VT_PROFILE_SCOPE();
   (void)client;
-  (void)seat;
-  (void)serial;
   if (!xdg_toplevel_resize_edge_is_valid(edges,
-                                         wl_resource_get_version(resource)))
+                                         wl_resource_get_version(resource))) {
     wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_RESIZE_EDGE,
                            "invalid resize edge");
+    return;
+  }
+
+  if (edges == XDG_TOPLEVEL_RESIZE_EDGE_NONE)
+    return;
+
+  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+  struct vt_seat_t *vt_seat = wl_resource_get_user_data(seat);
+  if (top && top->window)
+    vt_window_manager_begin_interaction(top->window->wm, top, vt_seat, serial, edges);
 }
 
 static void _xdg_toplevel_set_max_size(struct wl_client   *client,

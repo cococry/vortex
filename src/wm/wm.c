@@ -69,7 +69,7 @@ static void _wm_update_interaction(struct vt_window_manager_t *wm);
 
 static bool _wm_start_interaction(struct vt_window_manager_t *wm,
                                   struct vt_xdg_toplevel_t   *top,
-                                  uint32_t                    button);
+                                  uint32_t button, uint32_t edges);
 
 static void _wm_clear_interaction(struct vt_window_manager_t *wm);
 
@@ -285,10 +285,15 @@ static void _wm_update_interaction(struct vt_window_manager_t *wm) {
 
   int64_t width = grab->start.width;
   int64_t height = grab->start.height;
-  width += resize->edges & VT_WINDOW_RESIZE_LEFT ? -dx : dx;
-  height += resize->edges & VT_WINDOW_RESIZE_TOP ? -dy : dy;
-  width = _wm_resize_dimension(width, top->min_width, top->max_width);
-  height = _wm_resize_dimension(height, top->min_height, top->max_height);
+  if (resize->edges & (VT_WINDOW_RESIZE_LEFT | VT_WINDOW_RESIZE_RIGHT)) {
+    width += resize->edges & VT_WINDOW_RESIZE_LEFT ? -dx : dx;
+    width = _wm_resize_dimension(width, top->min_width, top->max_width);
+  }
+
+  if (resize->edges & (VT_WINDOW_RESIZE_TOP | VT_WINDOW_RESIZE_BOTTOM)) {
+    height += resize->edges & VT_WINDOW_RESIZE_TOP ? -dy : dy;
+    height = _wm_resize_dimension(height, top->min_height, top->max_height);
+  }
 
   if (!grab->sent_width && width == grab->start.width &&
       height == grab->start.height)
@@ -301,7 +306,7 @@ static void _wm_update_interaction(struct vt_window_manager_t *wm) {
 
 static bool _wm_start_interaction(struct vt_window_manager_t *wm,
                                   struct vt_xdg_toplevel_t   *top,
-                                  uint32_t                    button) {
+                                  uint32_t button, uint32_t edges) {
   if (top->fullscreen || top->maximized || top->applied_fullscreen ||
       top->applied_maximized || top->have_restore_geom ||
       vt_surface_has_role(wm->keyboard_focus, VT_SURFACE_ROLE_XDG_POPUP) ||
@@ -334,7 +339,7 @@ static bool _wm_start_interaction(struct vt_window_manager_t *wm,
   vt_seat_set_pointer_focus(seat, NULL, 0, 0);
   vt_window_manager_focus_window(wm, win);
   vt_window_manager_raise_window(wm, win);
-  if (button == BTN_RIGHT) {
+  if (edges) {
     const struct vt_output_t *output =
         vt_scene_node_primary_output(wm->comp, win->node);
     float refresh =
@@ -342,11 +347,11 @@ static bool _wm_start_interaction(struct vt_window_manager_t *wm,
     wm->interaction.resize_interval_msec = (uint32_t)ceilf(1000.0f / refresh);
     wm->interaction.resize = (struct vt_window_resize_t){
         .generation = win->geometry_generation,
-        .edges = VT_WINDOW_RESIZE_RIGHT | VT_WINDOW_RESIZE_BOTTOM,
+        .edges = edges,
         .width = start.width,
         .height = start.height,
-        .anchor_x = (int64_t)start.x,
-        .anchor_y = (int64_t)start.y,
+        .anchor_x = (int64_t)start.x + (edges & VT_WINDOW_RESIZE_LEFT ? start.width : 0),
+        .anchor_y = (int64_t)start.y + (edges & VT_WINDOW_RESIZE_TOP ? start.height : 0),
     };
   }
 
@@ -431,7 +436,9 @@ static void _wm_handle_pointer_button(struct wl_listener *listener,
       input->kb_state && input->mods.alt &&
       (xkb_state_serialize_mods(input->kb_state, XKB_STATE_MODS_DEPRESSED) &
        input->mods.alt) &&
-      _wm_start_interaction(wm, top, event->button)) {
+      _wm_start_interaction(wm, top, event->button, event->button == BTN_RIGHT
+                                ? VT_WINDOW_RESIZE_RIGHT | VT_WINDOW_RESIZE_BOTTOM
+                                : 0)) {
     event->handled = true;
     return;
   }
@@ -625,6 +632,29 @@ void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
     _wm_raise_transient_family(top, NULL);
   else
     vt_scene_node_raise_to_top(win->node);
+}
+
+void vt_window_manager_begin_interaction(struct vt_window_manager_t *wm,
+                                          struct vt_xdg_toplevel_t *top,
+                                          struct vt_seat_t *seat, uint32_t serial,
+                                          uint32_t edges) {
+  if (!top || !seat || seat != wm->comp->seat || !seat->pointer_inside ||
+      wm->layout != VT_WINDOW_LAYOUT_FLOATING || wm->interaction.window ||
+      seat->drag.origin || seat->implicit_grab.serial != serial ||
+      !seat->implicit_grab.origin ||
+      _wm_toplevel_at_surface(seat->implicit_grab.origin) != top ||
+      _wm_modal_target(wm, top->window) != top->window)
+    return;
+
+  struct wl_resource *origin = seat->implicit_grab.origin->res;
+  if (!origin || wl_resource_get_client(origin) !=
+                     wl_resource_get_client(top->xdg_toplevel_res))
+    return;
+
+  if (_wm_start_interaction(wm, top, seat->implicit_grab.button, edges)) {
+    seat->implicit_grab.origin = NULL;
+    vt_seat_set_pointer_focus(seat, NULL, 0, 0);
+  }
 }
 
 bool vt_window_manager_apply_resize(struct vt_window_t              *win,

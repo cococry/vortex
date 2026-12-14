@@ -29,6 +29,8 @@
 
 struct vt_compositor_t;
 struct vt_scene_node_t;
+struct vt_seat_t;
+struct vt_xdg_toplevel_t;
 struct vt_surface_t;
 
 enum vt_window_layout_mode_t {
@@ -126,6 +128,11 @@ void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm);
 /* raises a window */
 void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t         *win);
+
+void vt_window_manager_begin_interaction(struct vt_window_manager_t *wm,
+                                          struct vt_xdg_toplevel_t *top,
+                                          struct vt_seat_t *seat, uint32_t serial,
+                                          uint32_t edges);
 
 bool vt_window_manager_apply_resize(struct vt_window_t              *win,
                                     const struct vt_window_resize_t *resize,
