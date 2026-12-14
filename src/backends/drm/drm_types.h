@@ -312,7 +312,6 @@ struct vt_drm_output_state_t {
   struct vt_drm_framebuffer_t      render_fbs[3];
   unsigned                         render_next;
   bool                             connector_seen;
-  bool                             allow_tearing;
 
   struct gbm_surface *gbm_surf;
 

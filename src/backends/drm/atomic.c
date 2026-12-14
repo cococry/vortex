@@ -653,6 +653,7 @@ static bool _atomic_commit(struct vt_drm_backend_state_t *drm,
       drmModeDestroyPropertyBlob(drm->drm_fd, mode_blob);
 
     if (ret == 0) {
+      commit->async = use_async;
       commit->event_pending = !commit->test_only && !commit->modeset;
 
       commit->out_fence_fd = out_fence_fd;

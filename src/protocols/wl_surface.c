@@ -537,6 +537,8 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
   vt_proto_viewporter_surface_destroy(surf);
   vt_proto_commit_timing_surface_destroy(surf);
   vt_proto_fifo_surface_destroy(surf);
+  if (surf->tearing_control)
+    wl_resource_set_user_data(surf->tearing_control, NULL);
   vt_proto_fractional_scale_surface_destroy(surf);
   vt_proto_surface_outputs_forget_surface(surf);
   vt_proto_presentation_discard(&surf->presentation_feedbacks);

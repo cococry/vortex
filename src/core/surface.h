@@ -50,6 +50,7 @@ struct vt_surface_state_applied_t {
 
   int32_t width;
   int32_t height;
+  bool tearing_async;
 
   pixman_region32_t damage;
 };
@@ -87,6 +88,7 @@ struct vt_surface_state_pending_t {
   uint32_t commit_nsec;
   bool     commit_timestamp_set;
   bool     fifo_set_barrier, fifo_wait_barrier;
+  bool     tearing_async;
 
   struct vt_buffer_release_t *buffer_release;
 };
@@ -148,6 +150,7 @@ struct vt_surface_t {
 
   struct wl_resource *viewport;
   struct wl_resource *commit_timer;
+  struct wl_resource *tearing_control;
   struct {
     struct wl_resource     *res;
     struct wl_event_source *fallback;

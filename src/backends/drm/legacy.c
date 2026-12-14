@@ -178,6 +178,7 @@ static bool _legacy_commit(struct vt_drm_backend_state_t *drm,
       return false;
     }
 
+    commit->async = false;
     VT_TRACE(drm->comp->log,
              "Legacy async page flip rejected for connector %" PRIu32
              "; fell back to normal page flip.",

@@ -68,6 +68,7 @@
 #include "protocols/linux_explicit_sync.h"
 #include "protocols/wl_output.h"
 #include "protocols/wl_shm.h"
+#include "protocols/xdg_shell.h"
 #include "render/dmabuf.h"
 #include "render/dmabuf_attr.h"
 #include "render/drm_format.h"
@@ -163,6 +164,8 @@ static bool
 _drm_handle_cursor_commit_for_device(struct vt_drm_backend_state_t *drm,
                                      struct vt_output_t            *output);
 
+static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output);
+
 static void _drm_update_tearing_cap(struct vt_drm_backend_state_t *drm);
 
 static bool _drm_verify_caps(struct vt_drm_backend_state_t *drm);
@@ -200,6 +203,27 @@ static struct vt_output_implementation_t drm_output_impl = {
     .acquire_render_buffer = _drm_acquire_render_buffer,
     .move_cursor = _drm_output_move_cursor,
     .update_cursor_image = _drm_output_update_cursor_image};
+
+static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output) {
+  struct vt_output_t *output = drm_output->base;
+  if (!drm_output->drm_backend->caps[VT_DRM_CAP_TEARING_PAGE_FLIPS] ||
+      drm_output->needs_modeset || output->cursor_dirty ||
+      !wl_list_empty(&output->fifo_pending) ||
+      drm_output->pending_layers.size != sizeof(struct vt_drm_layer_state_t))
+    return false;
+
+  /* keep async flips to a single fullscreen client buffer */
+  struct vt_drm_layer_state_t *layer = drm_output->pending_layers.data;
+  if (layer->role != VT_DRM_LAYER_DIRECT || !layer->surface ||
+      !layer->surface->applied.tearing_async || layer->dst.x || layer->dst.y ||
+      layer->dst.width != (int32_t)output->width ||
+      layer->dst.height != (int32_t)output->height ||
+      !vt_surface_has_role(layer->surface, VT_SURFACE_ROLE_XDG_TOPLEVEL))
+    return false;
+
+  struct vt_xdg_surface_t *xdg = layer->surface->role.data;
+  return xdg && xdg->toplevel && xdg->toplevel->applied_fullscreen;
+}
 
 static const char *_drm_probe_fence_state(int fd, struct sync_file_info *info) {
   if (fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, info) != 0)
@@ -3404,9 +3428,7 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
       .modeset = drm_output->needs_modeset,
       .test_only = false,
       .cursor_only = false,
-      .async = drm_output->allow_tearing &&
-               drm->caps[VT_DRM_CAP_TEARING_PAGE_FLIPS] &&
-               !drm_output->needs_modeset,
+      .async = _drm_frame_allows_tearing(drm_output),
       .out_fence_fd = -1,
   };
 

@@ -205,6 +205,7 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
   surf->applied.width = cu->width;
   surf->applied.height = cu->height;
   surf->applied.viewport = pending->viewport;
+  surf->applied.tearing_async = pending->tearing_async;
 
   if (pending->input_region_changed) {
     pixman_region32_copy(&surf->applied.input_region, &pending->input_region);

@@ -45,6 +45,7 @@
 #include "src/protocols/relative_pointer.h"
 #include "src/protocols/single_pixel_buffer.h"
 #include "src/protocols/surface_outputs.h"
+#include "src/protocols/tearing_control.h"
 #include "src/protocols/text_input.h"
 #include "src/protocols/viewporter.h"
 #include "src/protocols/wl_data_device.h"
@@ -1134,7 +1135,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
 
   if (c->backend->platform == VT_BACKEND_DRM_GBM &&
       (!vt_proto_presentation_init(c) || !vt_proto_commit_timing_init(c) ||
-       !vt_proto_fifo_init(c))) {
+       !vt_proto_fifo_init(c) || !vt_proto_tearing_control_init(c))) {
     VT_ERROR(c->log, "Cannot initialize presentation timing protocol.");
     return false;
   }

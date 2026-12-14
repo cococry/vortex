@@ -273,6 +273,11 @@ protocols = {
     'fractional-scale-v1-server-protocol.h',
     'fractional-scale-v1-protocol.c',
   ],
+  'tearing-control': [
+    protocols_dir / 'staging/tearing-control/tearing-control-v1.xml',
+    'tearing-control-v1-server-protocol.h',
+    'tearing-control-v1-protocol.c',
+  ],
   'fifo': [
     protocols_dir / 'staging/fifo/fifo-v1.xml',
     'fifo-v1-server-protocol.h',
@@ -495,6 +500,7 @@ vortex_src = files(
   'src/protocols/presentation.c',
   'src/protocols/commit_timing.c',
   'src/protocols/fifo.c',
+  'src/protocols/tearing_control.c',
   'src/protocols/fractional_scale.c',
   'src/protocols/text_input.c',
   'src/protocols/surface_outputs.c',
