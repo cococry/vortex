@@ -33,6 +33,7 @@
 #include "src/protocols/idle_inhibit.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/pointer_constraints.h"
+#include "src/protocols/pointer_warp.h"
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/relative_pointer.h"
 #include "src/protocols/surface_outputs.h"
@@ -1085,7 +1086,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
 
   if (c->backend->platform == VT_BACKEND_DRM_GBM &&
       (!vt_proto_relative_pointer_init(c) ||
-       !vt_proto_pointer_constraints_init(c))) {
+       !vt_proto_pointer_constraints_init(c) || !vt_proto_pointer_warp_init(c))) {
     VT_ERROR(c->log, "Cannot initialize native pointer protocols.");
     return false;
   }

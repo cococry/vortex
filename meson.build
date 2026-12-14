@@ -263,6 +263,11 @@ protocols = {
     'primary-selection-unstable-v1-server-protocol.h',
     'primary-selection-unstable-v1-protocol.c',
   ],
+  'pointer-warp': [
+    protocols_dir / 'staging/pointer-warp/pointer-warp-v1.xml',
+    'pointer-warp-v1-server-protocol.h',
+    'pointer-warp-v1-protocol.c',
+  ],
   'pointer-constraints': [
     protocols_dir / 'unstable/pointer-constraints/pointer-constraints-unstable-v1.xml',
     'pointer-constraints-unstable-v1-server-protocol.h',
@@ -444,6 +449,7 @@ vortex_src = files(
   'src/protocols/idle_inhibit.c',
   'src/protocols/relative_pointer.c',
   'src/protocols/pointer_constraints.c',
+  'src/protocols/pointer_warp.c',
   'src/protocols/primary_selection.c',
   'src/protocols/wl_data_device.c',
   'src/protocols/wl_subcompositor.c',
