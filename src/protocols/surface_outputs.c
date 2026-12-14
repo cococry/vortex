@@ -21,6 +21,7 @@
  */
 
 #include "surface_outputs.h"
+#include "fractional_scale.h"
 #include "src/core/core_types.h"
 #include "src/core/scene.h"
 #include "src/core/surface.h"
@@ -153,6 +154,9 @@ static void _surface_outputs_update(struct vt_surface_t *surf) {
     _surface_outputs_send_membership(entry, true);
   }
 
+  if (best_area)
+    vt_proto_fractional_scale_set_preferred(surf, (uint32_t)preferred_scale * 120);
+
   if (best_area && preferred_scale != surf->preferred_buffer_scale) {
     surf->preferred_buffer_scale = preferred_scale;
     if (wl_resource_get_version(surf->res) >=
@@ -176,6 +180,7 @@ static void _surface_outputs_dispatch(void *data) {
 void vt_proto_surface_outputs_track(struct vt_surface_t *surf) {
   wl_list_insert(&surf->comp->surface_outputs_tracked, &surf->outputs_tracked_link);
   surf->preferred_buffer_scale = 1;
+  vt_proto_fractional_scale_set_preferred(surf, 120);
 
   int version = wl_resource_get_version(surf->res);
   if (version >= WL_SURFACE_PREFERRED_BUFFER_SCALE_SINCE_VERSION)

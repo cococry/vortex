@@ -167,6 +167,8 @@ struct vt_surface_t {
   struct wl_list link;
   struct wl_list output_memberships, outputs_tracked_link, outputs_dirty_link;
   int32_t preferred_buffer_scale;
+  uint32_t preferred_scale_120;
+  struct wl_resource *fractional_scale;
 
   bool damaged;
   bool mapped;

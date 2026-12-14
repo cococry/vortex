@@ -263,6 +263,11 @@ protocols = {
     'primary-selection-unstable-v1-server-protocol.h',
     'primary-selection-unstable-v1-protocol.c',
   ],
+  'fractional-scale': [
+    protocols_dir / 'staging/fractional-scale/fractional-scale-v1.xml',
+    'fractional-scale-v1-server-protocol.h',
+    'fractional-scale-v1-protocol.c',
+  ],
   'viewporter': [
     protocols_dir / 'stable/viewporter/viewporter.xml',
     'viewporter-server-protocol.h',
@@ -445,6 +450,7 @@ vortex_src = files(
   'src/protocols/linux_drm_syncobj.c',
   'src/protocols/wl_surface.c',
   'src/protocols/viewporter.c',
+  'src/protocols/fractional_scale.c',
   'src/protocols/surface_outputs.c',
   'src/protocols/surface_release.c',
   'src/protocols/vt_background.c',

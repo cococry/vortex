@@ -30,6 +30,7 @@
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
 #include "src/protocols/cursor_shape.h"
+#include "src/protocols/fractional_scale.h"
 #include "src/protocols/idle_inhibit.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/pointer_constraints.h"
@@ -838,6 +839,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_viewporter_init(c)) {
     VT_ERROR(c->log, "Cannot initialize viewporter protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_fractional_scale_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize fractional scale protocol.");
     goto error;
   }
 
