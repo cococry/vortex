@@ -1170,9 +1170,13 @@ bool vt_scene_frame_surface_visible(struct vt_scene_t *scene,
     pixman_box32_t rect = {dst->x, dst->y, dst->x + dst->width,
                            dst->y + dst->height};
     if (above == surf) {
-      visible = pixman_region32_contains_rectangle(&covered, &rect) != PIXMAN_REGION_IN;
+      visible = surf->applied.alpha_factor != 0 &&
+                pixman_region32_contains_rectangle(&covered, &rect) != PIXMAN_REGION_IN;
       break;
     }
+
+    if (above->applied.alpha_factor != UINT32_MAX)
+      continue;
 
     struct vt_shm_attr_t shm = {0};
     struct vt_dmabuf_attr_t dmabuf = {0};

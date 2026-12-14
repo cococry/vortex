@@ -53,6 +53,7 @@ struct vt_surface_state_applied_t {
   bool tearing_async;
 
   pixman_region32_t damage;
+  uint32_t alpha_factor;
 };
 
 struct vt_surface_state_pending_t {
@@ -91,6 +92,7 @@ struct vt_surface_state_pending_t {
   bool     tearing_async;
 
   struct vt_buffer_release_t *buffer_release;
+  uint32_t alpha_factor;
 };
 
 enum vt_surface_type_t {
@@ -151,6 +153,7 @@ struct vt_surface_t {
   struct wl_resource *viewport;
   struct wl_resource *commit_timer;
   struct wl_resource *tearing_control;
+  struct wl_resource *alpha_modifier;
   struct {
     struct wl_resource     *res;
     struct wl_event_source *fallback;
@@ -238,6 +241,10 @@ void vt_surface_set_pending_buffer_release(struct vt_surface_t        *surf,
                                            struct vt_buffer_release_t *release);
 
 void vt_surface_frame_done(struct vt_surface_t *surf, uint32_t frame_time_msec);
+
+static inline float vt_surface_alpha(const struct vt_surface_t *surf) {
+  return surf->applied.alpha_factor * (1.0f / UINT32_MAX);
+}
 
 bool vt_surface_has_buffer_mapping(const struct vt_surface_t *surf);
 

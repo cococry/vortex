@@ -1779,7 +1779,7 @@ bool renderer_begin_frame_egl(struct vt_renderer_t     *r,
 
 static bool _egl_draw_texture(struct vt_renderer_t *r,
                               struct vt_egl_buffer_t *egl_buf, const float uv[4],
-                              bool swap_uv_axes, struct vt_box_t *dst_box) {
+                              bool swap_uv_axes, float alpha, struct vt_box_t *dst_box) {
   VT_PROFILE_SCOPE();
   if (egl_buf->tex.id == 0)
     return false;
@@ -1793,19 +1793,19 @@ static bool _egl_draw_texture(struct vt_renderer_t *r,
                                      .y = dst_box->y,
                                      .width = dst_box->width,
                                      .height = dst_box->height},
-                  (rn_color_t){1.0f, 1.0f, 1.0f, 1.0f});
+                  (rn_color_t){1.0f, 1.0f, 1.0f, alpha});
 
   return true;
 }
 
 static bool _egl_draw_buffer(struct vt_renderer_t *r, struct vt_buffer_t *buf,
-                             const float uv[4], bool swap_uv_axes,
+                             const float uv[4], bool swap_uv_axes, float alpha,
                              struct vt_box_t *dst_box) {
   VT_PROFILE_SCOPE();
   struct vt_buffer_attachment_t *attachment =
       vt_buffer_find_attachment(buf, r, &egl_buffer_attachment_impl);
   return attachment &&
-         _egl_draw_texture(r, attachment->data, uv, swap_uv_axes, dst_box);
+         _egl_draw_texture(r, attachment->data, uv, swap_uv_axes, alpha, dst_box);
 }
 
 void renderer_draw_buffer_egl(struct vt_renderer_t   *r,
@@ -1832,7 +1832,7 @@ void renderer_draw_buffer_egl(struct vt_renderer_t   *r,
                  (float)src_box->y / use->buf->height,
                  (float)(src_box->x + src_box->width) / use->buf->width,
                  (float)(src_box->y + src_box->height) / use->buf->height};
-  if (_egl_draw_texture(r, buffer, uv, false, dst_box))
+  if (_egl_draw_texture(r, buffer, uv, false, 1.0f, dst_box))
     _egl_track_rendered_buffer_use(output, use);
 }
 
@@ -1881,6 +1881,7 @@ void renderer_draw_surface_egl(struct vt_renderer_t *r,
 
   float uv[4];
   bool swap_uv_axes = vt_surface_texture_uv(surface, src_box, uv);
+  float alpha = vt_surface_alpha(surface);
   struct vt_shm_attr_t shm = {0};
   if (vt_buffer_get_shm(buf, &shm)) {
     /* shm buffers get a per-surface texture that retains the shm buffer, beause
@@ -1894,7 +1895,7 @@ void renderer_draw_surface_egl(struct vt_renderer_t *r,
       return;
     texture->valid = true;
     pixman_region32_clear(&surface->applied.damage);
-    if (!_egl_draw_texture(r, &texture->buffer, uv, swap_uv_axes, dst_box))
+    if (!_egl_draw_texture(r, &texture->buffer, uv, swap_uv_axes, alpha, dst_box))
       return;
   } else {
     /* a later SHM commit must not reuse pixels from before this dmabuf, so we
@@ -1914,7 +1915,7 @@ void renderer_draw_surface_egl(struct vt_renderer_t *r,
       return;
     }
     pixman_region32_clear(&surface->applied.damage);
-    if (!_egl_draw_buffer(r, buf, uv, swap_uv_axes, dst_box))
+    if (!_egl_draw_buffer(r, buf, uv, swap_uv_axes, alpha, dst_box))
       return;
   }
 

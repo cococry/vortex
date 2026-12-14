@@ -205,6 +205,7 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
   surf->applied.width = cu->width;
   surf->applied.height = cu->height;
   surf->applied.viewport = pending->viewport;
+  surf->applied.alpha_factor = pending->alpha_factor;
   surf->applied.tearing_async = pending->tearing_async;
 
   if (pending->input_region_changed) {
@@ -275,6 +276,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
 
   cu->viewport_changed = memcmp(&surf->applied.viewport, &cu->state.viewport,
                                  sizeof(surf->applied.viewport)) != 0;
+  cu->alpha_changed = surf->applied.alpha_factor != cu->state.alpha_factor;
   struct vt_box_t old_bounds = {0};
   bool            was_mapped = vt_surface_effectively_mapped(surf);
   if (surf->scene_node)
@@ -349,7 +351,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
       vt_proto_surface_outputs_schedule(surf);
 
     if (geometry_changed || cu->viewport_changed || cu->state.buffer_transform_changed ||
-        cu->state.buffer_scale_changed)
+        cu->state.buffer_scale_changed || cu->alpha_changed)
       vt_scene_invalidate_layer_plans(surf->comp);
 
     if (was_mapped != mapped || geometry_changed || cu->viewport_changed ||
@@ -359,8 +361,11 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
       if (mapped)
         vt_scene_node_damage_whole(surf->comp, surf->scene_node);
     } else if (mapped) {
-      vt_scene_node_damage_buffer(surf->comp, surf->scene_node,
-                                  &surf->applied.damage);
+      if (cu->alpha_changed)
+        vt_scene_damage_box(surf->comp, &bounds);
+      else
+        vt_scene_node_damage_buffer(surf->comp, surf->scene_node,
+                                    &surf->applied.damage);
     }
     /* A callback-only commit still needs presentation pacing, without
      * inventing pixel damage on unrelated outputs. */

@@ -29,6 +29,7 @@
 
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
+#include "src/protocols/alpha_modifier.h"
 #include "src/protocols/commit_timing.h"
 #include "src/protocols/data_control.h"
 #include "src/protocols/cursor_shape.h"
@@ -856,6 +857,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_viewporter_init(c)) {
     VT_ERROR(c->log, "Cannot initialize viewporter protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_alpha_modifier_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize alpha modifier protocol.");
     goto error;
   }
 

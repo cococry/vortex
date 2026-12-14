@@ -298,6 +298,11 @@ protocols = {
     'presentation-time-server-protocol.h',
     'presentation-time-protocol.c',
   ],
+  'alpha-modifier': [
+    protocols_dir / 'staging/alpha-modifier/alpha-modifier-v1.xml',
+    'alpha-modifier-v1-server-protocol.h',
+    'alpha-modifier-v1-protocol.c',
+  ],
   'single-pixel-buffer': [
     protocols_dir / 'staging/single-pixel-buffer/single-pixel-buffer-v1.xml',
     'single-pixel-buffer-v1-server-protocol.h',
@@ -514,6 +519,7 @@ vortex_src = files(
   'src/protocols/wl_surface.c',
   'src/protocols/viewporter.c',
   'src/protocols/single_pixel_buffer.c',
+  'src/protocols/alpha_modifier.c',
   'src/protocols/presentation.c',
   'src/protocols/commit_timing.c',
   'src/protocols/fifo.c',

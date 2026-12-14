@@ -2716,7 +2716,8 @@ static bool _drm_output_update_cursor_image(struct vt_output_t     *output,
   next_image->refcount = 1;
 
   struct vt_surface_t *surf = vt_seat_get_cursor_image(drm->comp->seat).surf;
-  if ((surf && vt_surface_has_buffer_mapping(surf)) ||
+  if ((surf && (vt_surface_has_buffer_mapping(surf) ||
+                surf->applied.alpha_factor != UINT32_MAX)) ||
       !_drm_import_cursor_image(drm_output, use, next_image)) {
     /* clean up every partially created resource */
     drm_cursor_image_unref(&next_image);
@@ -4228,7 +4229,8 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
 
     if (drm->no_direct_scanout ||
         output->cursor_mode != VT_CURSOR_MODE_HARDWARE ||
-        (layer->surface && vt_surface_has_buffer_mapping(layer->surface)))
+        (layer->surface && (vt_surface_has_buffer_mapping(layer->surface) ||
+                            layer->surface->applied.alpha_factor != UINT32_MAX)))
       goto composited;
 
     /* test (cached) if the layer's format/modifier pair is elibable for direct
