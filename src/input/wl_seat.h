@@ -143,6 +143,14 @@ struct vt_seat_t {
   } drag;
   bool drag_escape_pressed, shortcut_toggle_pressed;
 
+  struct {
+    struct wl_list          objects;
+    struct vt_text_input_t *active;
+    struct xkb_compose_state *compose;
+    uint32_t                consumed[(KEY_CNT + 31) / 32];
+    bool                    compose_attempted;
+  } text_input;
+
   struct vt_seat_focus_t kb_focus, ptr_focus;
 
   struct vt_compositor_t *comp;

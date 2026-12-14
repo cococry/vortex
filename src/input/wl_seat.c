@@ -32,6 +32,7 @@
 #include "src/protocols/pointer_constraints.h"
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/surface_outputs.h"
+#include "src/protocols/text_input.h"
 #include "src/protocols/wl_data_device.h"
 
 #include <float.h>
@@ -494,6 +495,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   wl_list_init(&seat->idle.waiting);
   wl_list_init(&seat->idle.idled);
   wl_list_init(&seat->idle.inhibited);
+  wl_list_init(&seat->text_input.objects);
 
   seat->serial = 1;
 
@@ -589,6 +591,9 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
 
   if (!vt_proto_keyboard_shortcuts_inhibit_active(seat) &&
       _wl_handle_global_keybind(seat, keycode, state, mod_states.depressed))
+    return;
+
+  if (vt_proto_text_input_key(seat, keycode, state))
     return;
 
   VT_TRACE(seat->comp->log,
@@ -1298,6 +1303,7 @@ void vt_seat_set_keyboard_focus(struct vt_seat_t    *seat,
     _send_kb_enter(seat, surf);
 
   vt_proto_keyboard_shortcuts_inhibit_focus(seat, old);
+  vt_proto_text_input_focus(seat, surf);
 }
 
 void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,
@@ -1383,6 +1389,7 @@ bool vt_seat_terminate(struct vt_seat_t *seat) {
   if (seat->idle.recheck)
     wl_event_source_remove(seat->idle.recheck);
 
+  vt_proto_text_input_finish(seat);
   vt_seat_root_cursor_finish(seat);
 
   return true;

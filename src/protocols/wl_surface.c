@@ -37,6 +37,7 @@
 #include "src/protocols/keyboard_shortcuts_inhibit.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/surface_release.h"
+#include "src/protocols/text_input.h"
 #include "src/protocols/viewporter.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_subcompositor.h"
@@ -236,6 +237,7 @@ void _wl_surface_commit(struct wl_client   *client,
     return;
   }
 
+  vt_proto_text_input_surface_commit(surf);
   VT_TRACE(surf->comp->log, "surface.commit Finsihed commit.");
 }
 

@@ -263,6 +263,11 @@ protocols = {
     'primary-selection-unstable-v1-server-protocol.h',
     'primary-selection-unstable-v1-protocol.c',
   ],
+  'text-input-v3': [
+    protocols_dir / 'unstable/text-input/text-input-unstable-v3.xml',
+    'text-input-unstable-v3-server-protocol.h',
+    'text-input-unstable-v3-protocol.c',
+  ],
   'fractional-scale': [
     protocols_dir / 'staging/fractional-scale/fractional-scale-v1.xml',
     'fractional-scale-v1-server-protocol.h',
@@ -462,6 +467,7 @@ vortex_src = files(
   'src/protocols/viewporter.c',
   'src/protocols/presentation.c',
   'src/protocols/fractional_scale.c',
+  'src/protocols/text_input.c',
   'src/protocols/surface_outputs.c',
   'src/protocols/surface_release.c',
   'src/protocols/vt_background.c',
