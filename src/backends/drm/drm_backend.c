@@ -353,7 +353,7 @@ _drm_update_layer_plan_output(struct vt_drm_output_state_t *drm_output) {
   state.format = output->format;
   state.refresh = output->refresh_rate;
   state.transform = output->transform;
-  state.scale = output->current_scale;
+  state.scale = output->scale_120;
   state.cursor_mode = output->cursor_mode;
   state.no_direct_scanout = drm_output->drm_backend->no_direct_scanout;
   state.render_buffers = output->render_buffers;
@@ -2596,6 +2596,8 @@ static bool _drm_scan_connectors(struct vt_drm_backend_state_t *drm) {
       return false;
 
     drm_output->renderable_setup = true;
+    if (output->scale_120 != 120)
+      output->cursor_mode = VT_CURSOR_MODE_SOFTWARE;
 
     if (output->backend->on_output_change)
       output->backend->on_output_change(output->backend, output);

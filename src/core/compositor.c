@@ -481,6 +481,11 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
         }
         c->n_virtual_outputs = (int)n_virtual_outputs;
         VT_TRACE(c->log, "Virtual outputs set to %d", c->n_virtual_outputs);
+      } else if (!strcmp(flag, "--output-scale")) {
+        if (i + 1 >= argc || !vt_output_configure_scale(c, argv[++i])) {
+          VT_ERROR(c->log, "Invalid output scale. Use --output-scale 1.25 or --output-scale NAME=1.25.");
+          exit(1);
+        }
       } else if (_flag_cmp(flag, "-expt", "--exclude-protocol")) {
         if (i + 1 >= argc) {
           VT_ERROR(c->log, "Missing value for %s", flag);
@@ -544,6 +549,8 @@ void _vt_comp_log_help(void) {
   printf("%-35s %s\n", "-q, --quiet", "Run in quiet mode (no logging)");
   printf("%-35s %s\n", "-vo, --virtual-outputs [val]",
          "Specify the number of virtual outputs (windows) in nested mode");
+  printf("%-35s %s\n", "--output-scale [NAME=]SCALE",
+         "Set output scale globally or for a named output (0.5 to 8)");
   printf("%-35s %s\n", "-expt, --exclude-protocol [val]",
          "Specifies optional protocols to exlcude. Valid options are: "
          "'linux-dmabuf', 'linux-dmabuf-explicit-sync");
@@ -1014,14 +1021,14 @@ static void _handle_output_changed_backend(struct vt_backend_t *backend,
     VT_ERROR(backend->comp->log, "Failed to resize output background buffer.");
   if (output->background.owner)
     vt_background_v1_send_configure(output->background.owner->resource,
-                                    output->width, output->height);
+                                    output->logical_width, output->logical_height);
 
   if (backend->comp->scene->root) {
     uint32_t            root_w = 0, root_h = 0;
     struct vt_output_t *output;
     wl_list_for_each(output, &backend->comp->outputs, link_global) {
-      root_w += output->width;
-      root_h += output->height;
+      root_w += output->logical_width;
+      root_h += output->logical_height;
     }
 
     backend->comp->scene->root->rect_w = root_w;
@@ -1042,6 +1049,8 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   vt_util_arena_init(&c->frame_arena, 1024 * 1024 * 2);
 
   wl_list_init(&c->outputs);
+  wl_list_init(&c->output_scale_configs);
+  c->default_output_scale = 120;
 
   c->log.stream = stdout;
   c->log.verbose = false;
@@ -1183,8 +1192,8 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   struct vt_output_t *output;
   wl_list_for_each(output, &c->outputs, link_global) {
     vt_comp_schedule_repaint(c, output);
-    root_w += output->width;
-    root_h += output->height;
+    root_w += output->logical_width;
+    root_h += output->logical_height;
   }
 
   struct vt_scene_node_t *root_node =

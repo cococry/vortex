@@ -789,10 +789,10 @@ static bool _xdg_toplevel_configure(struct vt_xdg_toplevel_t *top,
   if ((top->fullscreen || top->maximized) && output) {
     cfg->state.positioned = true;
     cfg->state.geom = (struct vt_xdg_window_geom_t){
-        output->x, output->y, output->width, output->height};
+        output->x, output->y, output->logical_width, output->logical_height};
     cfg->state.output_geom = cfg->state.geom;
-    width = output->width;
-    height = output->height;
+    width = output->logical_width;
+    height = output->logical_height;
   } else if (top->have_restore_geom) {
     cfg->state.positioned = true;
     cfg->state.geom = top->restore_geom;
@@ -846,8 +846,8 @@ static bool _xdg_toplevel_configure(struct vt_xdg_toplevel_t *top,
       .size = count * sizeof(*values), .alloc = sizeof(values), .data = values};
   if (version >= XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION)
     xdg_toplevel_send_configure_bounds(top->xdg_toplevel_res,
-                                       output ? output->width : 0,
-                                       output ? output->height : 0);
+                                       output ? output->logical_width : 0,
+                                       output ? output->logical_height : 0);
 
   vt_proto_xdg_decoration_send_configure(top);
   xdg_toplevel_send_configure(top->xdg_toplevel_res, width, height, &states);
@@ -1999,8 +1999,8 @@ static bool _popup_resolve_pos(struct vt_xdg_popup_t       *popup,
   struct vt_xdg_window_geom_t constraint = {
       .x = output->x - rect->x,
       .y = output->y - rect->y,
-      .w = output->width,
-      .h = output->height,
+      .w = output->logical_width,
+      .h = output->logical_height,
   };
 
   if (pos->parent_configure) {
@@ -2499,8 +2499,8 @@ bool vt_proto_xdg_toplevel_set_state_activated(struct vt_xdg_toplevel_t *top,
     return true;
 
   if (top->fullscreen && top->fullscreen_output) {
-    return _xdg_toplevel_configure(top, top->fullscreen_output->width,
-                                   top->fullscreen_output->height);
+    return _xdg_toplevel_configure(top, top->fullscreen_output->logical_width,
+                                   top->fullscreen_output->logical_height);
   }
 
   return _xdg_toplevel_configure(top, 0, 0);

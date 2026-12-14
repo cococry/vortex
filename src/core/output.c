@@ -35,9 +35,16 @@
 #include "src/core/buffer.h"
 #include "src/render/renderer.h"
 #include <drm/drm_fourcc.h>
+#include <math.h>
+#include <string.h>
 #include <runara/runara.h>
 
-static int32_t output_x_ptr = 0;
+struct vt_output_scale_config_t {
+  const char *name;
+  size_t name_len;
+  uint32_t scale_120;
+  struct wl_list link;
+};
 
 #define _SUBSYS_NAME "OUTPUT"
 
@@ -175,17 +182,95 @@ fail:
   return false;
 }
 
+bool vt_output_configure_scale(struct vt_compositor_t *comp, const char *value) {
+  const char *separator = strchr(value, '=');
+  const char *number = separator ? separator + 1 : value;
+  char *end;
+  double scale = strtod(number, &end);
+  if (end == number || *end || !isfinite(scale) || scale < 0.5 || scale > 8.0 ||
+      separator == value)
+    return false;
+
+  uint32_t scale_120 = lround(scale * 120.0);
+  if (!separator) {
+    comp->default_output_scale = scale_120;
+    return true;
+  }
+
+  struct vt_output_scale_config_t *config = VT_ALLOC(comp, sizeof(*config));
+  if (!config)
+    return false;
+
+  config->name = value;
+  config->name_len = separator - value;
+  config->scale_120 = scale_120;
+  wl_list_insert(&comp->output_scale_configs, &config->link);
+  return true;
+}
+
+void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width, uint32_t height) {
+  struct vt_compositor_t *comp = output->backend->comp;
+  if (!output->scale_120) {
+    output->scale_120 = comp->default_output_scale;
+    struct vt_output_scale_config_t *config;
+    wl_list_for_each(config, &comp->output_scale_configs, link) {
+      if (output->physical.name && strlen(output->physical.name) == config->name_len &&
+          !strncmp(output->physical.name, config->name, config->name_len)) {
+        output->scale_120 = config->scale_120;
+        break;
+      }
+    }
+  }
+
+  uint32_t scale = output->scale_120;
+  output->width = width;
+  output->height = height;
+  output->current_scale = (scale + 119) / 120;
+  output->logical_width = VT_MAX(1, ((uint64_t)width * 120 + scale / 2) / scale);
+  output->logical_height = VT_MAX(1, ((uint64_t)height * 120 + scale / 2) / scale);
+  output->pixels_per_logical_x = (double)width / output->logical_width;
+  output->pixels_per_logical_y = (double)height / output->logical_height;
+}
+
+struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output, struct vt_box_t box) {
+  if (output->scale_120 == 120)
+    return box;
+
+  int32_t x1 = lround(box.x * output->pixels_per_logical_x);
+  int32_t y1 = lround(box.y * output->pixels_per_logical_y);
+  int32_t x2 = lround(((double)box.x + box.width) * output->pixels_per_logical_x);
+  int32_t y2 = lround(((double)box.y + box.height) * output->pixels_per_logical_y);
+  return (struct vt_box_t){x1, y1, x2 - x1, y2 - y1};
+}
+
+void vt_output_damage_logical(struct vt_output_t *output, struct vt_box_t box) {
+  if (output->scale_120 == 120) {
+    pixman_region32_union_rect(&output->damage, &output->damage, box.x, box.y,
+                               box.width, box.height);
+    return;
+  }
+
+  /* round damage out so a small changed region still covers its edge pixels */
+  int32_t x1 = floor(box.x * output->pixels_per_logical_x);
+  int32_t y1 = floor(box.y * output->pixels_per_logical_y);
+  int32_t x2 = ceil(((double)box.x + box.width) * output->pixels_per_logical_x);
+  int32_t y2 = ceil(((double)box.y + box.height) * output->pixels_per_logical_y);
+  pixman_region32_union_rect(&output->damage, &output->damage, x1, y1, x2 - x1, y2 - y1);
+}
+
 bool vt_output_init_geom(struct vt_output_t *output, uint32_t width,
                          uint32_t height) {
   assert(output && output->backend && output->backend->comp);
 
-  output->width = width;
-  output->height = height;
+  vt_output_set_dimensions(output, width, height);
 
-  output->x = output_x_ptr;
+  output->x = 0;
   output->y = 0;
-
-  output_x_ptr += width;
+  struct vt_output_t *other;
+  wl_list_for_each(other, &output->backend->comp->outputs, link_global) {
+    if (other != output)
+      output->x = VT_MAX(output->x, other->x + other->logical_width);
+  }
 
   if (!_init_output_bg(output))
     return false;

@@ -148,4 +148,5 @@ void vt_scene_invalidate_layer_plans(struct vt_compositor_t *comp);
 bool vt_scene_surface_visible(struct vt_surface_t *surf);
 
 bool vt_scene_frame_surface_visible(struct vt_scene_t *scene,
-                                    struct vt_surface_t *surf);
+                                    struct vt_surface_t *surf,
+                                    const struct vt_output_t *output);

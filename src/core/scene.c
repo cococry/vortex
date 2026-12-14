@@ -123,8 +123,8 @@ static bool _scene_node_on_output(struct vt_scene_node_t *node,
   int32_t node_right = box->x + box->width;
   int32_t node_bottom = box->y + box->height;
 
-  int32_t output_right = output->x + output->width;
-  int32_t output_bottom = output->y + output->height;
+  int32_t output_right = output->x + output->logical_width;
+  int32_t output_bottom = output->y + output->logical_height;
 
   if (node_right <= output->x) {
     return false;
@@ -162,8 +162,8 @@ bool _scene_node_push_surface_layer(struct vt_scene_t      *scene,
 
   int32_t output_left = output->x;
   int32_t output_top = output->y;
-  int32_t output_right = output->x + output->width;
-  int32_t output_bottom = output->y + output->height;
+  int32_t output_right = output->x + output->logical_width;
+  int32_t output_bottom = output->y + output->logical_height;
 
   int32_t clipped_left = VT_MAX(left, output_left);
   int32_t clipped_top = VT_MAX(top, output_top);
@@ -187,12 +187,12 @@ bool _scene_node_push_surface_layer(struct vt_scene_t      *scene,
       .height = clipped_bottom - clipped_top,
   };
 
-  layer->dst = (struct vt_box_t){
+  layer->dst = vt_output_to_pixels(output, (struct vt_box_t){
       .x = clipped_left - output->x,
       .y = clipped_top - output->y,
       .width = clipped_right - clipped_left,
       .height = clipped_bottom - clipped_top,
-  };
+  });
 
   return true;
 }
@@ -408,20 +408,25 @@ static void _scene_render_cursor(struct vt_scene_t  *scene,
     int32_t cursor_right = cursor_x + cursor->applied.width;
     int32_t cursor_bottom = cursor_y + cursor->applied.height;
 
-    int32_t output_right = output->x + output->width;
-    int32_t output_bottom = output->y + output->height;
+    int32_t output_right = output->x + output->logical_width;
+    int32_t output_bottom = output->y + output->logical_height;
 
     if (cursor && cursor->mapped && cursor_right > output->x &&
         cursor_x < output_right && cursor_bottom > output->y &&
         cursor_y < output_bottom) {
-      const struct vt_box_t box = {cursor_x - output->x, cursor_y - output->y,
-                                   cursor->applied.width,
-                                   cursor->applied.height};
-      if (vt_output_damage_intersects(output, &box))
-        r->impl.draw_surface_simple(r, output, cursor, box.x, box.y);
-      else if (!wl_list_empty(&cursor->frame_callbacks) ||
-               !wl_list_empty(&cursor->presentation_feedbacks))
+      struct vt_box_t src = {.width = cursor->applied.width,
+                             .height = cursor->applied.height};
+      struct vt_box_t box = vt_output_to_pixels(output, (struct vt_box_t){
+          cursor_x - output->x, cursor_y - output->y, src.width, src.height});
+      if (vt_output_damage_intersects(output, &box)) {
+        if (output->scale_120 == 120)
+          r->impl.draw_surface_simple(r, output, cursor, box.x, box.y);
+        else
+          r->impl.draw_surface(r, output, cursor, &src, &box);
+      } else if (!wl_list_empty(&cursor->frame_callbacks) ||
+                 !wl_list_empty(&cursor->presentation_feedbacks)) {
         vt_output_track_presented_surface(output, cursor);
+      }
     }
   }
 }
@@ -592,13 +597,13 @@ void vt_scene_damage_box(struct vt_compositor_t *comp,
     int32_t x1 = VT_MAX(box->x, output->x);
     int32_t y1 = VT_MAX(box->y, output->y);
     int32_t x2 = VT_MIN((int64_t)box->x + box->width,
-                        (int64_t)output->x + output->width);
+                        (int64_t)output->x + output->logical_width);
     int32_t y2 = VT_MIN((int64_t)box->y + box->height,
-                        (int64_t)output->y + output->height);
+                        (int64_t)output->y + output->logical_height);
     if (x2 <= x1 || y2 <= y1)
       continue;
-    pixman_region32_union_rect(&output->damage, &output->damage, x1 - output->x,
-                               y1 - output->y, x2 - x1, y2 - y1);
+    vt_output_damage_logical(output, (struct vt_box_t){x1 - output->x, y1 - output->y,
+                                                        x2 - x1, y2 - y1});
     vt_comp_schedule_repaint(comp, output);
   }
 }
@@ -1031,8 +1036,8 @@ struct vt_surface_t *vt_scene_surface_at_except(struct vt_scene_t *scene, double
   if (comp->session_lock.active) {
     struct vt_output_t *output;
     wl_list_for_each(output, &comp->outputs, link_global) {
-      if (x < output->x || y < output->y || x >= (double)output->x + output->width ||
-          y >= (double)output->y + output->height)
+      if (x < output->x || y < output->y || x >= (double)output->x + output->logical_width ||
+          y >= (double)output->y + output->logical_height)
         continue;
 
       struct vt_surface_t *surf = vt_proto_session_lock_output_surface(output);
@@ -1153,10 +1158,10 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
 
     // signed math: rects may start left/above an output
     int32_t x2 =
-        VT_MIN(rect->x + rect->width, output->x + (int32_t)output->width);
+        VT_MIN(rect->x + rect->width, output->x + output->logical_width);
 
     int32_t y2 =
-        VT_MIN(rect->y + rect->height, output->y + (int32_t)output->height);
+        VT_MIN(rect->y + rect->height, output->y + output->logical_height);
 
     if (x2 <= x1 || y2 <= y1)
       continue;
@@ -1184,7 +1189,8 @@ void vt_scene_invalidate_layer_plans(struct vt_compositor_t *comp) {
 }
 
 bool vt_scene_frame_surface_visible(struct vt_scene_t *scene,
-                                    struct vt_surface_t *surf) {
+                                    struct vt_surface_t *surf,
+                                    const struct vt_output_t *output) {
   pixman_region32_t covered, opaque;
   pixman_region32_init(&covered);
   pixman_region32_init(&opaque);
@@ -1225,8 +1231,25 @@ bool vt_scene_frame_surface_visible(struct vt_scene_t *scene,
       const struct vt_box_t *src = &layer->src;
       pixman_region32_intersect_rect(&opaque, &above->applied.opaque_region,
                                      src->x, src->y, src->width, src->height);
-      pixman_region32_translate(&opaque, dst->x - src->x, dst->y - src->y);
-      pixman_region32_union(&covered, &covered, &opaque);
+      if (output->scale_120 == 120) {
+        pixman_region32_translate(&opaque, dst->x - src->x, dst->y - src->y);
+        pixman_region32_union(&covered, &covered, &opaque);
+        continue;
+      }
+
+      /* count only physical pixels fully inside the scaled opaque region */
+      int count;
+      const pixman_box32_t *rects = pixman_region32_rectangles(&opaque, &count);
+      double scale_x = (double)dst->width / src->width;
+      double scale_y = (double)dst->height / src->height;
+      for (int j = 0; j < count; j++) {
+        int32_t x1 = dst->x + ceil((rects[j].x1 - src->x) * scale_x);
+        int32_t y1 = dst->y + ceil((rects[j].y1 - src->y) * scale_y);
+        int32_t x2 = dst->x + floor((rects[j].x2 - src->x) * scale_x);
+        int32_t y2 = dst->y + floor((rects[j].y2 - src->y) * scale_y);
+        if (x2 > x1 && y2 > y1)
+          pixman_region32_union_rect(&covered, &covered, x1, y1, x2 - x1, y2 - y1);
+      }
     }
   }
 
@@ -1250,7 +1273,7 @@ bool vt_scene_surface_visible(struct vt_surface_t *surf) {
       continue;
 
     _scene_accumulate_layers(&scene, output);
-    if (vt_scene_frame_surface_visible(&scene, surf)) {
+    if (vt_scene_frame_surface_visible(&scene, surf, output)) {
       visible = true;
       break;
     }

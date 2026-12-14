@@ -171,6 +171,8 @@ struct vt_compositor_t {
   const char *_cmd_line_backend_path;
 
   struct wl_list outputs;
+  struct wl_list output_scale_configs;
+  uint32_t default_output_scale;
 
   struct vt_session_t       *session;
   struct vt_seat_t          *seat;

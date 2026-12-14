@@ -356,8 +356,7 @@ static void _output_handle_render_resize(struct vt_output_t *output, int32_t w,
       !r->impl.resize_renderable_output(r, output, w, h))
     return;
 
-  output->width = w;
-  output->height = h;
+  vt_output_set_dimensions(output, w, h);
   output->resize_pending = true;
 
   struct vt_output_mode_t *mode =
@@ -370,7 +369,7 @@ static void _output_handle_render_resize(struct vt_output_t *output, int32_t w,
   wl_list_for_each(other, &backend->comp->outputs, link_global) {
     bool changed = other == output || other->x != x;
     other->x = x;
-    x += other->width;
+    x += other->logical_width;
 
     if (!changed)
       continue;
@@ -721,16 +720,6 @@ static bool _wl_backend_create_output(struct vt_backend_t *backend,
   output->id = wl_list_length(&backend->comp->outputs);
   output->refresh_rate = 60;
 
-  if (!vt_output_init_geom(output, _WL_DEFAULT_OUTPUT_WIDTH,
-                           _WL_DEFAULT_OUTPUT_HEIGHT))
-    return false;
-
-  output->resize_pending = true;
-
-  VT_TRACE(backend->comp->log,
-           "Created virtual nested output %s. [x: %d, y: %d, w: %u, h: %u]",
-           name, output->x, output->y, output->width, output->height);
-
   output->physical.make = strdup("Vortex");
   output->physical.model = strdup("Vortex Nested Output");
   snprintf(name, sizeof(name), "VORTEX-WL-%u", output->id);
@@ -743,7 +732,15 @@ static bool _wl_backend_create_output(struct vt_backend_t *backend,
   output->physical.subpixel = WL_OUTPUT_SUBPIXEL_UNKNOWN;
   output->physical.transform = WL_OUTPUT_TRANSFORM_NORMAL;
 
-  output->current_scale = 1;
+  if (!vt_output_init_geom(output, _WL_DEFAULT_OUTPUT_WIDTH,
+                           _WL_DEFAULT_OUTPUT_HEIGHT))
+    return false;
+
+  output->resize_pending = true;
+
+  VT_TRACE(backend->comp->log,
+           "Created virtual nested output %s. [x: %d, y: %d, w: %u, h: %u]",
+           name, output->x, output->y, output->width, output->height);
 
   if (!vt_proto_wl_output_init(output)) {
     VT_ERROR(backend->comp->log,

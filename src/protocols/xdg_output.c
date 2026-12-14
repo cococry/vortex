@@ -92,8 +92,8 @@ static void _xdg_output_send_geometry(struct vt_xdg_output_t *xdg,
                                       const struct vt_output_t *output,
                                       bool initial) {
   bool position_changed = initial || xdg->x != output->x || xdg->y != output->y;
-  bool size_changed = initial || xdg->width != (int32_t)output->width ||
-                      xdg->height != (int32_t)output->height;
+  bool size_changed = initial || xdg->width != (int32_t)output->logical_width ||
+                      xdg->height != (int32_t)output->logical_height;
 
   if (position_changed) {
     xdg->x = output->x;
@@ -102,8 +102,8 @@ static void _xdg_output_send_geometry(struct vt_xdg_output_t *xdg,
   }
 
   if (size_changed) {
-    xdg->width = output->width;
-    xdg->height = output->height;
+    xdg->width = output->logical_width;
+    xdg->height = output->logical_height;
     zxdg_output_v1_send_logical_size(xdg->res, xdg->width, xdg->height);
   }
 

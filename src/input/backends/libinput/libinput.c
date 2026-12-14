@@ -239,22 +239,22 @@ bool _vt_li_input_handle_pointer_motion_event(
         if (!target)
           target = output;
         if (li->comp->seat->pointer_x >= output->x &&
-            li->comp->seat->pointer_x < output->x + output->width &&
+            li->comp->seat->pointer_x < output->x + output->logical_width &&
             li->comp->seat->pointer_y >= output->y &&
-            li->comp->seat->pointer_y < output->y + output->height) {
+            li->comp->seat->pointer_y < output->y + output->logical_height) {
           target = output;
           break;
         }
       }
     }
-    if (!target || !target->width || !target->height) {
+    if (!target || !target->logical_width || !target->logical_height) {
       VT_WARN(li->comp->log, "Cannot retrieve output dimensions.");
       return false;
     }
     posx = target->x + libinput_event_pointer_get_absolute_x_transformed(
-                           ptrev, target->width);
+                           ptrev, target->logical_width);
     posy = target->y + libinput_event_pointer_get_absolute_y_transformed(
-                           ptrev, target->height);
+                           ptrev, target->logical_height);
   } else { // relative motion
     double dx = libinput_event_pointer_get_dx(ptrev);
     double dy = libinput_event_pointer_get_dy(ptrev);

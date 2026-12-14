@@ -205,8 +205,8 @@ static void _session_lock_configure(struct vt_session_lock_surface_t *surface) {
     return;
   }
 
-  configure->width = surface->output->width;
-  configure->height = surface->output->height;
+  configure->width = surface->output->logical_width;
+  configure->height = surface->output->logical_height;
   configure->serial = wl_display_next_serial(surface->surf->comp->wl.dsp);
   wl_list_insert(surface->configures.prev, &configure->link);
   ext_session_lock_surface_v1_send_configure(surface->res, configure->serial,
@@ -458,8 +458,8 @@ bool vt_proto_session_lock_init(struct vt_compositor_t *comp) {
 struct vt_surface_t *vt_proto_session_lock_output_surface(struct vt_output_t *output) {
   struct vt_session_lock_surface_t *surface = output->lock_surface;
   if (!surface || !surface->surf || !surface->surf->mapped ||
-      surface->surf->applied.width != (int32_t)output->width ||
-      surface->surf->applied.height != (int32_t)output->height)
+      surface->surf->applied.width != (int32_t)output->logical_width ||
+      surface->surf->applied.height != (int32_t)output->logical_height)
     return NULL;
 
   return surface->surf;

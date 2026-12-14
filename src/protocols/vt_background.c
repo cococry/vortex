@@ -133,7 +133,7 @@ static void get_background(struct wl_client *client, struct wl_resource *shell,
   wl_resource_set_implementation(res, &background_impl, bg,
                                  background_resource_destroy);
 
-  vt_background_v1_send_configure(res, output->width, output->height);
+  vt_background_v1_send_configure(res, output->logical_width, output->logical_height);
 }
 
 static const struct vt_background_shell_v1_interface shell_impl = {

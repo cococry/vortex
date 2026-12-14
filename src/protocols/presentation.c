@@ -134,7 +134,7 @@ void vt_proto_presentation_submit(struct vt_output_t *output) {
 
     if (!vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR) &&
         (vt_scene_node_primary_output(comp, surf->scene_node) != output ||
-         !vt_scene_frame_surface_visible(comp->scene, surf)))
+         !vt_scene_frame_surface_visible(comp->scene, surf, output)))
       continue;
 
     wl_list_insert_list(output->presentation_feedbacks.prev,

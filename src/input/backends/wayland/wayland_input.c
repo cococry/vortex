@@ -50,7 +50,7 @@ struct vt_input_backend_wl_t {
 
   struct vt_pointer_axis_event_t pending_axis;
   bool                           axis_pending;
-  int32_t                        pointer_offset_x, pointer_offset_y;
+  struct vt_output_t *pointer_output;
 };
 
 static void _wl_relative_motion(void *data,
@@ -279,9 +279,12 @@ void _wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
   struct vt_input_backend_wl_t *wl = data;
   (void)wl_pointer;
 
-  vt_seat_handle_pointer_motion(
-      wl->comp->seat, wl->pointer_offset_x + wl_fixed_to_double(surface_x),
-      wl->pointer_offset_y + wl_fixed_to_double(surface_y), time);
+  struct vt_output_t *output = wl->pointer_output;
+  if (output && output->user_data) {
+    double x = output->x + wl_fixed_to_double(surface_x) / output->pixels_per_logical_x;
+    double y = output->y + wl_fixed_to_double(surface_y) / output->pixels_per_logical_y;
+    vt_seat_handle_pointer_motion(wl->comp->seat, x, y, time);
+  }
 }
 
 void _wl_pointer_button(void *data, struct wl_pointer *wl_pointer,
@@ -301,20 +304,16 @@ void _wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
                        wl_fixed_t surface_x, wl_fixed_t surface_y) {
   VT_PROFILE_SCOPE();
   struct vt_input_backend_wl_t *wl = data;
-  wl->pointer_offset_x = 0;
-  wl->pointer_offset_y = 0;
+  wl->pointer_output = NULL;
   struct vt_output_t *output;
   wl_list_for_each(output, &wl->comp->outputs, link_global) {
     if (output->native_window == surface) {
-      wl->pointer_offset_x = output->x;
-      wl->pointer_offset_y = output->y;
+      wl->pointer_output = output;
       break;
     }
   }
 
-  vt_seat_handle_pointer_motion(
-      wl->comp->seat, wl->pointer_offset_x + wl_fixed_to_double(surface_x),
-      wl->pointer_offset_y + wl_fixed_to_double(surface_y), 0);
+  _wl_pointer_motion(data, wl_pointer, 0, surface_x, surface_y);
   // The parent compositor's enter serial is required for set_cursor.
   wl_pointer_set_cursor(wl_pointer, serial, NULL, 0, 0);
 }
@@ -337,6 +336,7 @@ void _wl_pointer_leave(void *data, struct wl_pointer *wl_pointer,
   (void)surface;
 
   _wl_pointer_flush_axis(wl);
+  wl->pointer_output = NULL;
   vt_seat_handle_pointer_leave(wl->comp->seat);
 }
 

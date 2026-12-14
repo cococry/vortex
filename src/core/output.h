@@ -97,7 +97,10 @@ struct vt_output_t {
   uint32_t                          n_render_buffers;
 
   uint32_t width, height;
+  int32_t  logical_width, logical_height;
   int32_t  x, y;
+  uint32_t scale_120;
+  double pixels_per_logical_x, pixels_per_logical_y;
   float    refresh_rate;
   uint32_t format, id;
 
@@ -175,6 +178,14 @@ struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,
                                    struct vt_output_implementation_t *impl);
 
 void vt_output_fini(struct vt_output_t *output);
+
+bool vt_output_configure_scale(struct vt_compositor_t *comp, const char *value);
+
+void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width, uint32_t height);
+
+struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output, struct vt_box_t box);
+
+void vt_output_damage_logical(struct vt_output_t *output, struct vt_box_t box);
 
 bool vt_output_init_geom(struct vt_output_t *output, uint32_t width,
                          uint32_t height);

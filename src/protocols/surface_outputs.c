@@ -71,9 +71,9 @@ static uint64_t _surface_outputs_overlap(const struct vt_box_t *box,
   int64_t left = VT_MAX(box->x, output->x);
   int64_t top = VT_MAX(box->y, output->y);
   int64_t right = VT_MIN((int64_t)box->x + box->width,
-                         (int64_t)output->x + output->width);
+                         (int64_t)output->x + output->logical_width);
   int64_t bottom = VT_MIN((int64_t)box->y + box->height,
-                          (int64_t)output->y + output->height);
+                          (int64_t)output->y + output->logical_height);
   if (right <= left || bottom <= top)
     return 0;
 
@@ -118,6 +118,7 @@ static void _surface_outputs_update(struct vt_surface_t *surf) {
     return;
 
   int32_t preferred_scale = 1;
+  uint32_t preferred_scale_120 = 120;
   uint64_t best_area = 0;
   struct vt_output_t *output;
   wl_list_for_each(output, &surf->comp->outputs, link_global) {
@@ -128,6 +129,7 @@ static void _surface_outputs_update(struct vt_surface_t *surf) {
     if (area > best_area) {
       best_area = area;
       preferred_scale = VT_MAX(1, output->current_scale);
+      preferred_scale_120 = output->scale_120;
     }
 
     bool had_entry = false;
@@ -155,7 +157,7 @@ static void _surface_outputs_update(struct vt_surface_t *surf) {
   }
 
   if (best_area)
-    vt_proto_fractional_scale_set_preferred(surf, (uint32_t)preferred_scale * 120);
+    vt_proto_fractional_scale_set_preferred(surf, preferred_scale_120);
 
   if (best_area && preferred_scale != surf->preferred_buffer_scale) {
     surf->preferred_buffer_scale = preferred_scale;

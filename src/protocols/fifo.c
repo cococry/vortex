@@ -180,7 +180,7 @@ void vt_proto_fifo_apply(struct vt_surface_t *surf) {
     const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
     int32_t x = VT_MAX(box->x, output->x) - output->x;
     int32_t y = VT_MAX(box->y, output->y) - output->y;
-    pixman_region32_union_rect(&output->damage, &output->damage, x, y, 1, 1);
+    vt_output_damage_logical(output, (struct vt_box_t){x, y, 1, 1});
     vt_comp_schedule_repaint(surf->comp, output);
   }
 }

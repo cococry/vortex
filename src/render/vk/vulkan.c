@@ -541,12 +541,12 @@ static void _vk_prepare_frame(void *data) {
     struct vt_seat_t             *seat = r->comp->seat;
     struct vt_seat_cursor_image_t cursor = vt_seat_get_cursor_image(seat);
     if (cursor.surf && cursor.surf->mapped) {
-      struct vt_box_t box = {
+      struct vt_box_t box = vt_output_to_pixels(output, (struct vt_box_t){
           (int32_t)(seat->pointer_x - cursor.hotspot_x) - output->x,
           (int32_t)(seat->pointer_y - cursor.hotspot_y) - output->y,
           cursor.surf->applied.width,
           cursor.surf->applied.height,
-      };
+      });
       if (vt_output_damage_intersects(output, &box))
         _vk_prepare_use(r, cursor.surf->current_buf_use, cursor.surf);
     }

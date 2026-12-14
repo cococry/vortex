@@ -171,7 +171,7 @@ static bool _x11_update_cursor_image(struct vt_output_t     *output,
     /* X cursors follow the host pointer. Unsupported surface geometry or
      * fenced/GPU-only buffers keep using the compositor's cursor path. */
     native = surface && !vt_surface_has_buffer_mapping(surface) &&
-             output->current_scale == 1 &&
+             output->scale_120 == 120 &&
              output->transform == WL_OUTPUT_TRANSFORM_NORMAL &&
              !use->acquire_source && use->acquire_fence_fd < 0 &&
              vt_buffer_get_shm(use->buf, &shm) && shm.data && shm.width > 0 &&
@@ -358,8 +358,9 @@ static void _x11_parent_dispatch_event(struct x11_backend *x, XEvent *event) {
       vt_comp_schedule_repaint(c, output);
       break;
     case EnterNotify:
-      vt_seat_handle_pointer_motion(c->seat, output->x + event->xcrossing.x,
-                                    output->y + event->xcrossing.y,
+      vt_seat_handle_pointer_motion(c->seat,
+                                    output->x + event->xcrossing.x / output->pixels_per_logical_x,
+                                    output->y + event->xcrossing.y / output->pixels_per_logical_y,
                                     event->xcrossing.time);
       break;
     case LeaveNotify:
@@ -367,8 +368,9 @@ static void _x11_parent_dispatch_event(struct x11_backend *x, XEvent *event) {
         vt_seat_handle_pointer_leave(c->seat);
       break;
     case MotionNotify:
-      vt_seat_handle_pointer_motion(c->seat, output->x + event->xmotion.x,
-                                    output->y + event->xmotion.y,
+      vt_seat_handle_pointer_motion(c->seat,
+                                    output->x + event->xmotion.x / output->pixels_per_logical_x,
+                                    output->y + event->xmotion.y / output->pixels_per_logical_y,
                                     event->xmotion.time);
       break;
     case ButtonPress:
@@ -746,8 +748,7 @@ static bool backend_prepare_output_frame_x11(struct vt_backend_t *backend,
       if (!r->impl.resize_renderable_output(r, output, w, h))
         return false;
 
-      output->width = w;
-      output->height = h;
+      vt_output_set_dimensions(output, w, h);
 
       /* update the synthetic physical mode of the virtual output */
       struct vt_output_mode_t *mode =
@@ -762,7 +763,7 @@ static bool backend_prepare_output_frame_x11(struct vt_backend_t *backend,
         /* update x of other outputs according to new width of this output
          * (outputs are logically ordered like the linked list is) */
         other->x = x;
-        x += other->width;
+        x += other->logical_width;
 
         /* damage the output, call the change callback */
         vt_output_damage_whole(other);

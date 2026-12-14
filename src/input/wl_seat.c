@@ -509,7 +509,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
    * the virtual desktop (which could be an empty gap). */
   struct vt_output_t *first = NULL, *output;
   wl_list_for_each(output, &seat->comp->outputs, link_global) {
-    if (!output->width || !output->height)
+    if (!output->logical_width || !output->logical_height)
       continue;
     if (!first || output->y < first->y ||
         (output->y == first->y && output->x < first->x))
@@ -527,12 +527,12 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   /* Place the initial arrow's upper-left at the scene edge: the pointer
    * position itself refers to the hotspot, not the image's upper-left. */
   if (first) {
-    seat->pointer_x += seat->cursor.root_hotspot_x < (int32_t)first->width
+    seat->pointer_x += seat->cursor.root_hotspot_x < (int32_t)first->logical_width
                            ? seat->cursor.root_hotspot_x
-                           : (int32_t)first->width - 1;
-    seat->pointer_y += seat->cursor.root_hotspot_y < (int32_t)first->height
+                           : (int32_t)first->logical_width - 1;
+    seat->pointer_y += seat->cursor.root_hotspot_y < (int32_t)first->logical_height
                            ? seat->cursor.root_hotspot_y
-                           : (int32_t)first->height - 1;
+                           : (int32_t)first->logical_height - 1;
   }
 
   /* Outputs already exist when the seat is initialized. */
@@ -828,8 +828,7 @@ static void _seat_damage_software_cursor_box(struct vt_seat_t      *seat,
     int32_t x = box->x - output->x;
     int32_t y = box->y - output->y;
 
-    pixman_region32_union_rect(&output->damage, &output->damage, x, y,
-                               box->width, box->height);
+    vt_output_damage_logical(output, (struct vt_box_t){x, y, box->width, box->height});
 
     output->needs_repaint = true;
     vt_comp_schedule_repaint(seat->comp, output);
@@ -846,12 +845,12 @@ static bool _seat_constrain_pointer(struct vt_seat_t *seat, double *x,
   double              left = 0, top = 0, right = 0, bottom = 0;
   struct vt_output_t *output;
   wl_list_for_each(output, &seat->comp->outputs, link_global) {
-    if (!output->width || !output->height)
+    if (!output->logical_width || !output->logical_height)
       continue;
 
     double ox = output->x, oy = output->y;
-    double oright = ox + output->width;
-    double obottom = oy + output->height;
+    double oright = ox + output->logical_width;
+    double obottom = oy + output->logical_height;
     if (!have_output) {
       left = ox;
       top = oy;
@@ -889,13 +888,13 @@ static bool _seat_constrain_pointer(struct vt_seat_t *seat, double *x,
   double best_distance = DBL_MAX;
   double best_x = *x, best_y = *y;
   wl_list_for_each(output, &seat->comp->outputs, link_global) {
-    if (!output->width || !output->height)
+    if (!output->logical_width || !output->logical_height)
       continue;
 
     double lo_x = output->x > min_x ? output->x : min_x;
     double lo_y = output->y > min_y ? output->y : min_y;
-    double hi_x = output->x + output->width - 1.0 / 256.0;
-    double hi_y = output->y + output->height - 1.0 / 256.0;
+    double hi_x = output->x + output->logical_width - 1.0 / 256.0;
+    double hi_y = output->y + output->logical_height - 1.0 / 256.0;
     if (hi_x > max_x)
       hi_x = max_x;
     if (hi_y > max_y)

@@ -291,9 +291,9 @@ bool vt_util_box_intersects_output(const struct vt_box_t    *box,
                                    const struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
   return box->x + (int32_t)box->width > output->x &&
-         box->x < output->x + (int32_t)output->width &&
+         box->x < output->x + (int32_t)output->logical_width &&
          box->y + (int32_t)box->height > output->y &&
-         box->y < output->y + (int32_t)output->height;
+         box->y < output->y + (int32_t)output->logical_height;
 }
 struct vt_box_t vt_util_transform_box(struct vt_box_t box, uint32_t transform,
                                       int32_t width, int32_t height) {
