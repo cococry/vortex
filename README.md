@@ -1,11 +1,4 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="https://github.com/cococry/vortex/blob/main/assets/logo-light.png?raw=true">
-    <source media="(prefers-color-scheme: dark)" srcset="https://github.com/cococry/vortex/blob/main/assets/logo.png?raw=true">
-    <img src="https://github.com/cococry/vortex/blob/main/assets/logo.png?raw=true" width="48" align="absmiddle" alt="Logo">
-  </picture>
-  vortex
-</h1>
+# vortex
 
 <code>vortex</code> is an independent wayland compositor written in C.
 
