@@ -1,6 +1,5 @@
 [wrap-git]
-directory = runara-vortex
-diff_files = runara-texture-transform.patch
+directory = runara
 url = https://github.com/cococry/runara 
 revision = 5.1.0
 depth = 1
