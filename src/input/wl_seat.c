@@ -478,6 +478,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
 
   wl_list_init(&seat->keyboards);
   wl_list_init(&seat->pointers);
+  wl_list_init(&seat->relative_pointers);
   wl_list_init(&seat->keybinds);
   wl_signal_init(&seat->pointer_button);
   wl_signal_init(&seat->pointer_position);

@@ -99,6 +99,7 @@ struct vt_seat_t {
   struct wl_global *global;
   struct wl_list    keyboards;
   struct wl_list    pointers;
+  struct wl_list    relative_pointers;
   struct wl_list    drag_resources;
 
   struct {

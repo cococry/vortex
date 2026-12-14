@@ -258,6 +258,11 @@ protocols = {
     'linux-drm-syncobj-v1-server-protocol.h',
     'linux-drm-syncobj-v1-protocol.c',
   ],
+  'relative-pointer': [
+    protocols_dir / 'unstable/relative-pointer/relative-pointer-unstable-v1.xml',
+    'relative-pointer-unstable-v1-server-protocol.h',
+    'relative-pointer-unstable-v1-protocol.c',
+  ],
   'ext-idle-notify': [
     protocols_dir / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
     'ext-idle-notify-v1-server-protocol.h',
@@ -325,6 +330,17 @@ foreach name, protocol : protocols
     ],
   )
 endforeach
+
+# ============================================================
+# Client header for forwarding motion from a nested Wayland host
+if build_wayland
+  protocol_sources += custom_target(
+    'relative-pointer-client-header',
+    input: protocols['relative-pointer'][0],
+    output: 'relative-pointer-unstable-v1-client-protocol.h',
+    command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+  )
+endif
 
 # ============================================================
 # Configuration
@@ -402,6 +418,7 @@ vortex_src = files(
   'src/protocols/wl_fixes.c',
   'src/protocols/cursor_shape.c',
   'src/protocols/idle_notify.c',
+  'src/protocols/relative_pointer.c',
   'src/protocols/wl_data_device.c',
   'src/protocols/wl_subcompositor.c',
   'src/protocols/wl_shm.c',

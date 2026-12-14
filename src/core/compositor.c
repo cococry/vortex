@@ -31,6 +31,7 @@
 #include "src/input/wl_seat.h"
 #include "src/protocols/cursor_shape.h"
 #include "src/protocols/idle_notify.h"
+#include "src/protocols/relative_pointer.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_fixes.h"
 #include "src/protocols/wl_subcompositor.h"
@@ -1033,6 +1034,12 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
       VT_ERROR(c->log, "Failed to initialize input backend.");
       return false;
     }
+  }
+
+  if (c->backend->platform == VT_BACKEND_DRM_GBM &&
+      !vt_proto_relative_pointer_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize relative pointer protocol.");
+    return false;
   }
 
   if (!vt_seat_init(c->seat)) {

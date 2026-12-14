@@ -24,6 +24,9 @@
 #include "src/core/profiling.h"
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
+#include "relative-pointer-unstable-v1-client-protocol.h"
+#include "src/protocols/idle_notify.h"
+#include "src/protocols/relative_pointer.h"
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -39,6 +42,9 @@ struct vt_input_backend_wl_t {
   struct wl_keyboard     *wl_keyboard;
   struct wl_pointer      *wl_pointer;
   struct wl_touch        *wl_touch;
+  struct wl_registry     *registry;
+  struct zwp_relative_pointer_manager_v1 *relative_manager;
+  struct zwp_relative_pointer_v1         *relative_pointer;
   struct xkb_context     *kb_context;
   struct vt_compositor_t *comp;
 
@@ -46,6 +52,19 @@ struct vt_input_backend_wl_t {
   bool                           axis_pending;
   int32_t                        pointer_offset_x, pointer_offset_y;
 };
+
+static void _wl_relative_motion(void *data,
+                                struct zwp_relative_pointer_v1 *relative,
+                                uint32_t time_hi, uint32_t time_lo, wl_fixed_t dx,
+                                wl_fixed_t dy, wl_fixed_t raw_dx,
+                                wl_fixed_t raw_dy);
+
+static void _wl_relative_registry_global(void *data, struct wl_registry *registry,
+                                         uint32_t name, const char *interface,
+                                         uint32_t version);
+
+static void _wl_relative_registry_remove(void *data, struct wl_registry *registry,
+                                         uint32_t name);
 
 static void _wl_keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard,
                                 uint32_t format, int fd, uint32_t size);
@@ -102,6 +121,46 @@ static void _wl_pointer_axis_relative_direction(void              *data,
                                                 struct wl_pointer *wl_pointer,
                                                 uint32_t           axis,
                                                 uint32_t           direction);
+
+static void _wl_relative_motion(void *data,
+                                struct zwp_relative_pointer_v1 *relative,
+                                uint32_t time_hi, uint32_t time_lo, wl_fixed_t dx,
+                                wl_fixed_t dy, wl_fixed_t raw_dx,
+                                wl_fixed_t raw_dy) {
+  (void)relative;
+  struct vt_input_backend_wl_t *wl = data;
+  vt_proto_idle_notify_activity(wl->comp->seat);
+  vt_proto_relative_pointer_motion(wl->comp->seat,
+                                    ((uint64_t)time_hi << 32) | time_lo,
+                                    dx, dy, raw_dx, raw_dy);
+}
+
+static void _wl_relative_registry_global(void *data, struct wl_registry *registry,
+                                         uint32_t name, const char *interface,
+                                         uint32_t version) {
+  (void)version;
+  struct vt_input_backend_wl_t *wl = data;
+  if (!wl->relative_manager &&
+      !strcmp(interface, zwp_relative_pointer_manager_v1_interface.name))
+    wl->relative_manager = wl_registry_bind(
+        registry, name, &zwp_relative_pointer_manager_v1_interface, 1);
+}
+
+static void _wl_relative_registry_remove(void *data, struct wl_registry *registry,
+                                         uint32_t name) {
+  (void)data;
+  (void)registry;
+  (void)name;
+}
+
+static const struct wl_registry_listener relative_registry_listener = {
+    .global = _wl_relative_registry_global,
+    .global_remove = _wl_relative_registry_remove,
+};
+
+static const struct zwp_relative_pointer_v1_listener relative_pointer_listener = {
+    .relative_motion = _wl_relative_motion,
+};
 
 void _wl_keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard,
                          uint32_t format, int fd, uint32_t size) {
@@ -415,9 +474,22 @@ bool input_backend_init_wl(struct vt_input_backend_t *backend,
   // before it lands would get a NULL keymap
   struct wl_display *parent =
       wl_proxy_get_display((struct wl_proxy *)wl->wl_seat);
+  wl->registry = wl_display_get_registry(parent);
+  wl_registry_add_listener(wl->registry, &relative_registry_listener, wl);
+
   if (wl_display_roundtrip(parent) < 0 || !backend->keymap) {
     VT_ERROR(backend->comp->log, "No keymap received from parent seat.");
     return false;
+  }
+
+  if (wl->relative_manager) {
+    wl->relative_pointer = zwp_relative_pointer_manager_v1_get_relative_pointer(
+        wl->relative_manager, wl->wl_pointer);
+    if (!wl->relative_pointer || !vt_proto_relative_pointer_init(backend->comp))
+      return false;
+
+    zwp_relative_pointer_v1_add_listener(wl->relative_pointer,
+                                         &relative_pointer_listener, wl);
   }
 
   VT_TRACE(backend->comp->log, "Initialized Wayland nested keyboard backend.");
@@ -428,6 +500,15 @@ bool input_backend_terminate_wl(struct vt_input_backend_t *backend) {
   if (!backend || !backend->user_data)
     return false;
   struct vt_input_backend_wl_t *wl = backend->user_data;
+  if (wl->relative_pointer)
+    zwp_relative_pointer_v1_destroy(wl->relative_pointer);
+
+  if (wl->relative_manager)
+    zwp_relative_pointer_manager_v1_destroy(wl->relative_manager);
+
+  if (wl->registry)
+    wl_registry_destroy(wl->registry);
+
   if (wl->wl_keyboard) {
     wl_keyboard_destroy(wl->wl_keyboard);
     wl->wl_keyboard = NULL;

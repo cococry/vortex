@@ -28,6 +28,7 @@
 #include "src/core/util.h"
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
+#include "src/protocols/relative_pointer.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <libinput.h>
@@ -201,8 +202,17 @@ bool _vt_li_input_handle_pointer_motion_event(
   } else { // relative motion
     double dx = libinput_event_pointer_get_dx(ptrev);
     double dy = libinput_event_pointer_get_dy(ptrev);
-    posx = li->comp->seat->pointer_x + dx;
-    posy = li->comp->seat->pointer_y + dy;
+    struct vt_seat_t *seat = li->comp->seat;
+    posx = seat->pointer_x + dx;
+    posy = seat->pointer_y + dy;
+
+    if (!wl_list_empty(&seat->relative_pointers) && seat->ptr_focus.client) {
+      vt_proto_relative_pointer_motion(
+          seat, libinput_event_pointer_get_time_usec(ptrev),
+          wl_fixed_from_double(dx), wl_fixed_from_double(dy),
+          wl_fixed_from_double(libinput_event_pointer_get_dx_unaccelerated(ptrev)),
+          wl_fixed_from_double(libinput_event_pointer_get_dy_unaccelerated(ptrev)));
+    }
   }
 
   VT_TRACE(li->comp->log, "Handled pointer motion event: %lfx%lf", posx, posy)
