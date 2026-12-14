@@ -295,6 +295,13 @@ static bool _atomic_prepare_liftoff(struct vt_drm_backend_state_t *drm,
     }
   }
 
+  /* liftoff omits the composition layer when there are no layers to blend */
+  bool only_composed_frame =
+      have_composition && commit->layers.size == sizeof(*layer);
+  liftoff_output_set_composition_layer(
+      output->liftoff_output,
+      only_composed_frame ? NULL : output->liftoff_composition_layer);
+
   return true;
 }
 
@@ -533,14 +540,24 @@ static drmModeAtomicReq *_atomic_build_req(struct vt_drm_backend_state_t *drm,
   if (!_atomic_prepare_liftoff(drm, commit))
     goto fail;
 
-  bool cached = output->layer_plan_valid && output->layer_plan_req &&
+  bool cached = !commit->modeset && output->layer_plan_valid &&
+                output->layer_plan_req &&
                 output->tested_layer_plan_generation ==
                     output->base->layer_plan_generation &&
                 output->layer_plan_req_generation ==
                     output->base->layer_plan_generation &&
                 output->layer_plan_req_flags == flags;
 
-  if (cached) {
+  if (commit->modeset) {
+    /* liftoff needs the new connector and CRTC state in its plane tests */
+    int ret = liftoff_output_apply(output->liftoff_output, req, flags, NULL);
+    if (ret < 0) {
+      VT_TRACE(drm->comp->log,
+               "modeset Liftoff request failed for output=%p: %s",
+               (void *)output->base, strerror(-ret));
+      goto fail;
+    }
+  } else if (cached) {
     if (!_atomic_add_cached_planes(drm, commit, req))
       goto fail;
   } else {

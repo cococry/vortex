@@ -2611,11 +2611,14 @@ static bool _drm_scan_connectors(struct vt_drm_backend_state_t *drm) {
       continue;
     }
 
-    if (!vt_output_init_geom(output, (uint32_t)output->width,
-                             (uint32_t)output->height))
-      return false;
-
     drm_output->renderable_setup = true;
+    if (!vt_output_init_geom(output, (uint32_t)output->width,
+                             (uint32_t)output->height)) {
+      drmModeFreeConnector(conn);
+      _drm_destroy_output_for_device(drm, output);
+      continue;
+    }
+
     if (output->scale_120 != 120)
       output->cursor_mode = VT_CURSOR_MODE_SOFTWARE;
 
@@ -4432,6 +4435,8 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
       goto done_req;
     }
 
+    liftoff_output_set_composition_layer(drm_output->liftoff_output,
+                                         drm_output->liftoff_composition_layer);
     int ret =
         liftoff_output_apply(drm_output->liftoff_output, req, flags, NULL);
 

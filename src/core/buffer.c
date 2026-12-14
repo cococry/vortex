@@ -40,9 +40,28 @@
 
 #define _SUBSYS_NAME "BUFFERS"
 
+struct vt_single_pixel_buffer_t {
+  uint32_t argb;
+  uint32_t format;
+};
+
 static void _buffer_destroy(struct vt_buffer_t *buf);
 static void
 _buffer_remove_attachment(struct vt_buffer_attachment_t *attachment);
+
+static void _single_pixel_data_destroy(struct vt_buffer_t *buf,
+                                       const void *owner, void *data);
+
+static bool _single_pixel_get_shm(struct vt_buffer_t *buf,
+                                  struct vt_shm_attr_t *attr);
+
+static const struct vt_buffer_attachment_implementation_t pixel_data_impl = {
+    .destroy = _single_pixel_data_destroy,
+};
+
+static const struct vt_buffer_implementation_t pixel_buffer_impl = {
+    .get_shm = _single_pixel_get_shm,
+};
 
 static void
 _buffer_remove_attachment(struct vt_buffer_attachment_t *attachment) {
@@ -84,6 +103,33 @@ static void _buffer_destroy(struct vt_buffer_t *buf) {
   free(buf);
 }
 
+static void _single_pixel_data_destroy(struct vt_buffer_t *buf,
+                                       const void *owner, void *data) {
+  (void)buf;
+  (void)owner;
+  free(data);
+}
+
+static bool _single_pixel_get_shm(struct vt_buffer_t *buf,
+                                  struct vt_shm_attr_t *attr) {
+  struct vt_buffer_attachment_t *attachment =
+      vt_buffer_find_attachment(buf, NULL, &pixel_data_impl);
+  if (!attachment)
+    return false;
+
+  struct vt_single_pixel_buffer_t *pixel = attachment->data;
+  *attr = (struct vt_shm_attr_t){
+      .data = &pixel->argb,
+      .size = sizeof(pixel->argb),
+      .width = 1,
+      .height = 1,
+      .stride = sizeof(pixel->argb),
+      .format = pixel->format,
+  };
+
+  return true;
+}
+
 struct vt_buffer_t *
 vt_buffer_create(struct vt_compositor_t *comp, uint32_t width, uint32_t height,
                  const struct vt_buffer_implementation_t *impl) {
@@ -109,6 +155,24 @@ vt_buffer_create(struct vt_compositor_t *comp, uint32_t width, uint32_t height,
 
   wl_list_init(&buf->attachments);
 
+  return buf;
+}
+
+struct vt_buffer_t *vt_buffer_create_single_pixel(struct vt_compositor_t *comp,
+                                                   uint32_t argb, bool opaque) {
+  struct vt_buffer_t *buf = vt_buffer_create(comp, 1, 1, &pixel_buffer_impl);
+  if (!buf)
+    return NULL;
+
+  struct vt_single_pixel_buffer_t *pixel = malloc(sizeof(*pixel));
+  if (!pixel || !vt_buffer_add_attachment(buf, NULL, pixel, &pixel_data_impl)) {
+    free(pixel);
+    vt_buffer_unref(&buf);
+    return NULL;
+  }
+
+  pixel->argb = argb;
+  pixel->format = opaque ? WL_SHM_FORMAT_XRGB8888 : WL_SHM_FORMAT_ARGB8888;
   return buf;
 }
 

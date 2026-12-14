@@ -57,16 +57,22 @@ _allocate_background_buffer(struct vt_output_t *output) {
   uint32_t             format = DRM_FORMAT_XRGB8888;
   uint64_t             modifier = DRM_FORMAT_MOD_LINEAR;
 
-  /* we allocate the background buffer with the layout that is both ideal for
-   * scanout and able to be sampled in case of potential composition fallback.
-   */
-  if (backend->impl.get_ideal_format_for_output &&
-      !backend->impl.get_ideal_format_for_output(backend, output, &format,
-                                                 &modifier))
-    return NULL;
+  /* keep a scanout-ready background where the backend can allocate one */
+  if (!backend->impl.get_ideal_format_for_output ||
+      backend->impl.get_ideal_format_for_output(backend, output, &format,
+                                                 &modifier)) {
+    struct vt_buffer_t *buf = backend->impl.allocate_buffer(
+        backend, output->width, output->height, format, modifier);
+    if (buf) {
+      if (backend->impl.clear_buffer(backend, buf, 0x181818))
+        return buf;
 
-  return backend->impl.allocate_buffer(backend, output->width, output->height,
-                                       format, modifier);
+      vt_buffer_unref(&buf);
+    }
+  }
+
+  /* the scene scales this pixel to cover the output */
+  return vt_buffer_create_single_pixel(backend->comp, 0xff181818, true);
 }
 
 struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,
@@ -106,7 +112,10 @@ void vt_output_fini(struct vt_output_t *output) {
     wl_resource_destroy(output->background.owner->resource);
     output->background.owner = NULL;
   }
-  vt_buffer_use_unref(&output->background.use_fallback);
+
+  if (output->background.use_fallback)
+    vt_buffer_use_unref(&output->background.use_fallback);
+
   if (output->background.node) {
     vt_scene_node_destroy(output->backend->comp, output->background.node);
     output->background.node = NULL;
@@ -146,10 +155,6 @@ bool _init_output_bg(struct vt_output_t *output) {
   if (!fallback_buf)
     goto fail;
 
-  if (!output->backend->impl.clear_buffer(output->backend, fallback_buf,
-                                          0x181818))
-    goto fail;
-
   fallback_use = vt_buffer_use_create_take(output->backend->comp, output,
                                            &fallback_buf, NULL, NULL);
   if (!fallback_use)
@@ -172,12 +177,11 @@ fail:
   VT_ERROR(output->backend->comp->log,
            "Failed to initialize output background for output %s (%ix%i)",
            output->physical.name, output->width, output->height);
-  if (bg_node)
-    vt_scene_node_destroy(output->backend->comp, bg_node);
-  if (fallback_buf) {
-    /* destroys the buffer */
+  if (fallback_use)
+    vt_buffer_use_unref(&fallback_use);
+
+  if (fallback_buf)
     vt_buffer_unref(&fallback_buf);
-  }
 
   return false;
 }
@@ -318,7 +322,7 @@ void vt_output_set_background(struct vt_output_t     *output,
 
 bool vt_output_resize_background(struct vt_output_t *output) {
   struct vt_buffer_use_t *old = output->background.use_fallback;
-  if (!old ||
+  if (!old || (old->buf->width == 1 && old->buf->height == 1) ||
       (old->buf->width == output->width && old->buf->height == output->height))
     return true;
 
@@ -326,10 +330,6 @@ bool vt_output_resize_background(struct vt_output_t *output) {
   struct vt_buffer_t  *buf = _allocate_background_buffer(output);
   if (!buf)
     return false;
-  if (!backend->impl.clear_buffer(backend, buf, 0x181818)) {
-    vt_buffer_unref(&buf);
-    return false;
-  }
   struct vt_buffer_use_t *use =
       vt_buffer_use_create_take(backend->comp, output, &buf, NULL, NULL);
   if (!use) {
