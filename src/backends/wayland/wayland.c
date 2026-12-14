@@ -478,7 +478,7 @@ static void _wl_output_frame_done(struct vt_output_t *output, uint32_t time) {
 
 static int _wl_output_frame_timer(void *data) {
   VT_PROFILE_SCOPE();
-  struct vt_output_t *output = data;
+  struct vt_output_t     *output = data;
   wayland_output_state_t *wl_output =
       BACKEND_DATA(output, wayland_output_state_t);
   wl_output->frame_timer_pending = false;
@@ -489,7 +489,7 @@ static int _wl_output_frame_timer(void *data) {
 static void _wl_parent_frame_done(void *data, struct wl_callback *wl_callback,
                                   uint32_t time) {
   VT_PROFILE_SCOPE();
-  struct vt_output_t *output = data;
+  struct vt_output_t     *output = data;
   wayland_output_state_t *wl_output =
       BACKEND_DATA(output, wayland_output_state_t);
   wl_callback_destroy(wl_callback);
@@ -1096,7 +1096,7 @@ static bool backend_handle_frame_wl(struct vt_backend_t *backend,
     return false;
 
   wayland_backend_state_t *wl = BACKEND_DATA(backend, wayland_backend_state_t);
-  wayland_output_state_t *wl_output =
+  wayland_output_state_t  *wl_output =
       BACKEND_DATA(output, wayland_output_state_t);
 
   if (!output->frame_rendered) {
@@ -1108,7 +1108,8 @@ static bool backend_handle_frame_wl(struct vt_backend_t *backend,
     int32_t delay =
         output->refresh_rate > 0 ? 1000.0f / output->refresh_rate : 17;
     if (!wl_output->frame_timer ||
-        wl_event_source_timer_update(wl_output->frame_timer, VT_MAX(1, delay)) < 0)
+        wl_event_source_timer_update(wl_output->frame_timer, VT_MAX(1, delay)) <
+            0)
       return false;
 
     wl_output->frame_timer_pending = true;

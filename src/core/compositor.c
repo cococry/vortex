@@ -136,7 +136,8 @@ void _vt_comp_commit_handler(void *data) {
       return;
     }
 
-    /* Count only rendered frames, excluding attempts deferred by backend pacing. */
+    /* Count only rendered frames, excluding attempts deferred by backend
+     * pacing. */
     VT_PROFILE_COMPARE("compare.frame");
     if (!_vt_comp_render_output(c, output)) {
       return;

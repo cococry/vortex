@@ -878,9 +878,9 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
   if (!seat)
     return;
 
-  uint32_t *consumed = button < KEY_CNT ? &seat->consumed_buttons[button / 32]
-                                        : NULL;
-  uint32_t mask = UINT32_C(1) << (button % 32);
+  uint32_t *consumed =
+      button < KEY_CNT ? &seat->consumed_buttons[button / 32] : NULL;
+  uint32_t                              mask = UINT32_C(1) << (button % 32);
   struct vt_seat_pointer_button_event_t event = {
       .surface = seat->ptr_focus.surf,
       .button = button,

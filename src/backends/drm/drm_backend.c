@@ -85,19 +85,19 @@
 #include <libliftoff.h>
 #include <linux/input-event-codes.h>
 
-#define _SUBSYS_NAME "DRM"
+#define _SUBSYS_NAME               "DRM"
 #define VT_DRM_FLIP_PROBE_DELAY_MS 250
 
 static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
                                    unsigned int usec, void *data);
 static const char *_drm_probe_fence_state(int fd, struct sync_file_info *info);
-static void _drm_finish_flip_probe(struct vt_drm_output_state_t *output);
-static int _drm_probe_pending_flip(void *data);
-static void _drm_release_all_layers(struct vt_output_t *output);
-static bool _drm_scanout_fence_ready(struct vt_surface_t    *surface,
-                                     struct vt_buffer_use_t *use);
-static void _drm_layers_finish(struct vt_drm_output_state_t *drm_output,
-                               struct wl_array *layers, int release_fence_fd);
+static void        _drm_finish_flip_probe(struct vt_drm_output_state_t *output);
+static int         _drm_probe_pending_flip(void *data);
+static void        _drm_release_all_layers(struct vt_output_t *output);
+static bool        _drm_scanout_fence_ready(struct vt_surface_t    *surface,
+                                            struct vt_buffer_use_t *use);
+static void        _drm_layers_finish(struct vt_drm_output_state_t *drm_output,
+                                      struct wl_array *layers, int release_fence_fd);
 static void
 _drm_invalidate_device_layer_plans(struct vt_drm_backend_state_t *drm);
 static void
@@ -217,7 +217,7 @@ static void _drm_finish_flip_probe(struct vt_drm_output_state_t *output) {
 
 static int _drm_probe_pending_flip(void *data) {
   struct vt_drm_output_state_t *output = data;
-  struct vt_drm_layer_state_t *layer;
+  struct vt_drm_layer_state_t  *layer;
 
   if (!output->flip_inflight || !output->pending_valid)
     return 0;
@@ -241,7 +241,7 @@ static int _drm_probe_pending_flip(void *data) {
     }
 
     struct sync_file_info writer_info = {0}, kms_info = {0};
-    const char *writer =
+    const char           *writer =
         _drm_probe_fence_state(output->flip_probe_writer_fd, &writer_info);
     const char *kms =
         _drm_probe_fence_state(output->pending_out_fence_fd, &kms_info);
@@ -657,10 +657,10 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
         (uint32_t)vt_util_get_time_msec() - drm_output->flip_probe_start_ms;
     if (elapsed >= VT_DRM_FLIP_PROBE_DELAY_MS) {
       struct sync_file_info writer_info = {0}, kms_info = {0};
-      const char *writer = _drm_probe_fence_state(
+      const char           *writer = _drm_probe_fence_state(
           drm_output->flip_probe_writer_fd, &writer_info);
-      const char *kms = _drm_probe_fence_state(
-          drm_output->pending_out_fence_fd, &kms_info);
+      const char *kms =
+          _drm_probe_fence_state(drm_output->pending_out_fence_fd, &kms_info);
       VT_WARN(output->backend->comp->log,
               "GL/DRM received late page flip after %u ms on CRTC %u: "
               "GBM writer=%s(%d) KMS out-fence=%s(%d).",
@@ -2380,9 +2380,8 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
   }
 
   if (drm_output->gbm_surf && getenv("VT_GL_DRM_FLIP_PROBE")) {
-    drm_output->flip_probe_timer =
-        wl_event_loop_add_timer(comp->wl.evloop, _drm_probe_pending_flip,
-                                drm_output);
+    drm_output->flip_probe_timer = wl_event_loop_add_timer(
+        comp->wl.evloop, _drm_probe_pending_flip, drm_output);
     if (!drm_output->flip_probe_timer)
       VT_WARN(comp->log, "Failed to create GL/DRM flip probe for CRTC %u.",
               drm_output->crtc->id);

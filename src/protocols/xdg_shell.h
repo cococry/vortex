@@ -63,9 +63,9 @@ struct vt_xdg_toplevel_t {
   struct wl_list            childs;
   struct wl_list            link;
 
-  bool activated;
-  bool fullscreen;
-  bool maximized;
+  bool                      activated;
+  bool                      fullscreen;
+  bool                      maximized;
   struct vt_window_resize_t resize;
 
   struct vt_output_t         *fullscreen_output;

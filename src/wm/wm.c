@@ -215,7 +215,7 @@ static void _wm_send_resize(struct vt_window_manager_t *wm, bool resizing) {
 static void _wm_schedule_resize(struct vt_window_manager_t *wm) {
   struct vt_window_interaction_t *grab = &wm->interaction;
   if (grab->resize_scheduled || (grab->resize.width == grab->sent_width &&
-                                grab->resize.height == grab->sent_height))
+                                 grab->resize.height == grab->sent_height))
     return;
 
   /* let the client catch up if it already has two sizes to work through */
@@ -227,12 +227,12 @@ static void _wm_schedule_resize(struct vt_window_manager_t *wm) {
     uint32_t now = vt_util_get_time_msec();
     uint32_t elapsed = now - grab->last_resize_msec;
     if (elapsed < grab->resize_interval_msec) {
-      grab->resize_scheduled = wl_event_source_timer_update(
-          wm->resize_timer, grab->resize_interval_msec - elapsed) == 0;
+      grab->resize_scheduled =
+          wl_event_source_timer_update(
+              wm->resize_timer, grab->resize_interval_msec - elapsed) == 0;
       if (grab->resize_scheduled || pending)
         return;
     }
-
   }
 
   _wm_send_resize(wm, true);

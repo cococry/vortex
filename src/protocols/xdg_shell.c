@@ -386,7 +386,6 @@ static void _xdg_wm_base_destroy(struct wl_client   *client,
                              "xdg surfaces still exist");
       return;
     }
-
   }
 
   /* we can drop the base once its surfaces are gone */
@@ -486,7 +485,7 @@ _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
     top->xdg_surf->unmap_applied = false;
 
   struct vt_surface_t *surf = top->xdg_surf ? top->xdg_surf->surf : NULL;
-  bool was_mapped = surf && surf->mapped;
+  bool                 was_mapped = surf && surf->mapped;
   _xdg_surface_unmap(surf);
   if (!was_mapped)
     _xdg_toplevel_mapping_changed(surf, false);
@@ -660,7 +659,6 @@ static bool _xdg_surface_commit(struct vt_surface_t        *surf,
 
       xdg->initial_configure_sent = true;
     }
-
   }
 
   return true;
@@ -846,7 +844,6 @@ static void _xdg_wm_base_get_xdg_surface(struct wl_client   *client,
                              "surface already has an xdg surface");
       return;
     }
-
   }
 
   if ((surf->role.impl &&
@@ -1183,8 +1180,8 @@ static void _xdg_surface_get_toplevel(struct wl_client   *client,
   }
 
   struct vt_surface_t *surf = xdg_surf->surf;
-  toplevel->window = vt_window_manager_create_window(&surf->comp->wm,
-                                                     surf->scene_node);
+  toplevel->window =
+      vt_window_manager_create_window(&surf->comp->wm, surf->scene_node);
   if (!toplevel->window) {
     wl_resource_destroy(res);
     free(toplevel);
@@ -1375,7 +1372,6 @@ static void _xdg_surface_ack_configure(struct wl_client   *client,
       found = cfg;
       break;
     }
-
   }
 
   if (!found) {
@@ -1396,7 +1392,6 @@ static void _xdg_surface_ack_configure(struct wl_client   *client,
     if (done)
       break;
   }
-
 }
 
 static void _xdg_surface_set_window_geometry(struct wl_client   *client,
@@ -1734,7 +1729,6 @@ static int _xdg_anchor_dir_x(uint32_t anchor) {
   default:
     return 0;
   }
-
 }
 
 static int _xdg_anchor_dir_y(uint32_t anchor) {
@@ -1753,7 +1747,6 @@ static int _xdg_anchor_dir_y(uint32_t anchor) {
   default:
     return 0;
   }
-
 }
 
 static int _xdg_gravity_dir_x(uint32_t gravity) {
@@ -1772,7 +1765,6 @@ static int _xdg_gravity_dir_x(uint32_t gravity) {
   default:
     return 0;
   }
-
 }
 
 static int _xdg_gravity_dir_y(uint32_t gravity) {
@@ -1791,7 +1783,6 @@ static int _xdg_gravity_dir_y(uint32_t gravity) {
   default:
     return 0;
   }
-
 }
 
 static int64_t _xdg_positioner_axis(int64_t anchor_pos, int64_t anchor_size,
@@ -1966,7 +1957,6 @@ static bool _xdg_positioner_calculate_geometry(
       if (!_xdg_resize_axis(&y, &height, top, bottom))
         return false;
     }
-
   }
 
   if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX ||
@@ -2026,7 +2016,6 @@ static bool _popup_resolve_pos(struct vt_xdg_popup_t       *popup,
         break;
       }
     }
-
   }
 
   return _xdg_positioner_calculate_geometry(pos, &constraint, out_geom);
@@ -2175,7 +2164,6 @@ static void _xdg_surface_extend_bounds(struct vt_surface_t *surf, int64_t x,
       _xdg_surface_extend_bounds(sub->surf, x + sub->scene_node->x,
                                  y + sub->scene_node->y, bounds);
   }
-
 }
 
 static bool _xdg_surface_apply(struct vt_surface_t        *surf,
@@ -2231,12 +2219,11 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
       geom = (struct vt_xdg_window_geom_t){
           bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]};
     }
-
   }
 
   int32_t dx = xdg->geom.x - geom.x;
   int32_t dy = xdg->geom.y - geom.y;
-  bool geometry_changed = memcmp(&geom, &xdg->geom, sizeof(geom)) != 0;
+  bool    geometry_changed = memcmp(&geom, &xdg->geom, sizeof(geom)) != 0;
   if (geometry_changed) {
     xdg->geom = geom;
     vt_scene_node_set_position(xdg->geom_node, geom.x, geom.y);
@@ -2249,11 +2236,11 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
   if (cu->xdg.have_configure && cu->xdg.configure.resize.generation &&
       xdg->toplevel) {
     const struct vt_window_resize_t *resize = &cu->xdg.configure.resize;
-    struct vt_box_t committed = {
-        .x = geom.x,
-        .y = geom.y,
-        .width = geom.w ? (int32_t)geom.w : surf->applied.width,
-        .height = geom.h ? (int32_t)geom.h : surf->applied.height,
+    struct vt_box_t                  committed = {
+                         .x = geom.x,
+                         .y = geom.y,
+                         .width = geom.w ? (int32_t)geom.w : surf->applied.width,
+                         .height = geom.h ? (int32_t)geom.h : surf->applied.height,
     };
     resize_positioned = vt_window_manager_apply_resize(xdg->toplevel->window,
                                                        resize, &committed);
@@ -2316,7 +2303,6 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
 
       vt_scene_node_set_position(surf->scene_node, x, y);
     }
-
   }
 
   if (geometry_changed || cu->xdg.have_configure)
@@ -2495,7 +2481,6 @@ void vt_proto_xdg_surface_position_changed(struct vt_surface_t *surf) {
 
     vt_proto_xdg_surface_position_changed(popup->xdg_surf->surf);
   }
-
 }
 
 void vt_proto_xdg_shell_output_changed(struct vt_compositor_t *comp,
@@ -2529,5 +2514,4 @@ void vt_proto_xdg_shell_output_changed(struct vt_compositor_t *comp,
     if (xdg->popup && xdg->popup->reactive && xdg->initial_configure_sent)
       _xdg_popup_configure(xdg->popup, false, 0);
   }
-
 }

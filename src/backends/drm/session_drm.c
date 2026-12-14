@@ -274,7 +274,8 @@ int32_t _vt_session_drm_udev_dispatch(int fd, uint32_t mask, void *data) {
       }
 
       if (strcmp(action, "change") == 0) {
-        const char *hotplug = udev_device_get_property_value(udev_dev, "HOTPLUG");
+        const char *hotplug =
+            udev_device_get_property_value(udev_dev, "HOTPLUG");
         const char *connector =
             udev_device_get_property_value(udev_dev, "CONNECTOR");
         const char *reset = udev_device_get_property_value(udev_dev, "RESET");

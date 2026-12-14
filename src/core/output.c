@@ -250,14 +250,14 @@ void vt_output_damage_whole(struct vt_output_t *output) {
 }
 
 bool vt_output_damage_intersects(const struct vt_output_t *output,
-                                  const struct vt_box_t *box) {
+                                 const struct vt_box_t    *box) {
   VT_PROFILE_SCOPE();
   if (box->width <= 0 || box->height <= 0)
     return false;
 
-  return rn_damage_intersects(output->backend->comp->renderer->runara,
-                              (struct rn_rect_t){box->x, box->y, box->width,
-                                                 box->height});
+  return rn_damage_intersects(
+      output->backend->comp->renderer->runara,
+      (struct rn_rect_t){box->x, box->y, box->width, box->height});
 }
 
 void vt_output_invalidate_layer_plan(struct vt_output_t *output) {

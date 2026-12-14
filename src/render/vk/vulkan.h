@@ -70,9 +70,9 @@ void renderer_set_clear_color_vk(struct vt_renderer_t *r,
 void renderer_clear_color_buffer_vk(struct vt_renderer_t *r,
                                     struct vt_output_t   *output);
 
-bool renderer_begin_frame_vk(struct vt_renderer_t *r,
-                              struct vt_output_t   *output,
-                              const struct rn_damage_t *damage);
+bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
+                             struct vt_output_t       *output,
+                             const struct rn_damage_t *damage);
 
 void renderer_draw_buffer_vk(struct vt_renderer_t   *r,
                              struct vt_output_t     *output,

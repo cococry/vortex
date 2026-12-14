@@ -24,15 +24,15 @@
 #include "core/buffer.h"
 #include "pixman.h"
 #include "src/core/compositor.h"
-#include <runara/runara.h>
 #include "src/core/core_types.h"
 #include "src/core/profiling.h"
-#include "src/protocols/xdg_shell.h"
 #include "src/core/surface.h"
 #include "src/core/util.h"
 #include "src/protocols/wl_subcompositor.h"
+#include "src/protocols/xdg_shell.h"
 #include "src/render/renderer.h"
 #include <math.h>
+#include <runara/runara.h>
 #include <string.h>
 #include <wayland-util.h>
 
@@ -251,9 +251,9 @@ static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
       fill->type = VT_OUTPUT_LAYER_BUFFER;
       fill->use = output->background.use_fallback;
       fill->src = (struct vt_box_t){.width = fill->use->buf->width,
-                                   .height = fill->use->buf->height};
-      fill->dst = (struct vt_box_t){.width = output->width,
-                                   .height = output->height};
+                                    .height = fill->use->buf->height};
+      fill->dst =
+          (struct vt_box_t){.width = output->width, .height = output->height};
     }
   }
 

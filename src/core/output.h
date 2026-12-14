@@ -107,8 +107,8 @@ struct vt_output_t {
 
   pixman_region32_t damage;
 
-  bool           had_scanout_layers;
-  uint64_t       layer_plan_generation;
+  bool     had_scanout_layers;
+  uint64_t layer_plan_generation;
 
   struct {
     struct wl_global *global;
@@ -183,6 +183,6 @@ bool vt_output_resize_background(struct vt_output_t *output);
 void vt_output_damage_whole(struct vt_output_t *output);
 
 bool vt_output_damage_intersects(const struct vt_output_t *output,
-                                  const struct vt_box_t *box);
+                                 const struct vt_box_t    *box);
 
 void vt_output_invalidate_layer_plan(struct vt_output_t *output);

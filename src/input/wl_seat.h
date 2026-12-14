@@ -174,7 +174,6 @@ void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,
 
 void vt_seat_bind_global_keybinds(struct vt_seat_t *seat);
 
-
 bool vt_seat_terminate(struct vt_seat_t *seat);
 
 void vt_seat_refresh_keymap(struct vt_seat_t *seat);

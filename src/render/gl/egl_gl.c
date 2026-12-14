@@ -324,9 +324,9 @@ bool _egl_gl_import_buffer_shm(struct vt_renderer_t *r, struct vt_shm_attr_t *a,
   egl_buf->tex.height = (uint32_t)height;
 
   if (!egl_buf->rn_img_registered) {
-    rn_result_t result = rn_image_from_gl_texture(
-        r->runara, egl_buf->tex.id, egl_buf->tex.width, egl_buf->tex.height,
-        &egl_buf->rn_img);
+    rn_result_t result =
+        rn_image_from_gl_texture(r->runara, egl_buf->tex.id, egl_buf->tex.width,
+                                 egl_buf->tex.height, &egl_buf->rn_img);
 
     if (result != RN_OK) {
       VT_ERROR(r->comp->log,
@@ -571,9 +571,14 @@ bool _egl_gl_import_buffer_dmabuf(struct vt_renderer_t    *r,
 bool _egl_pick_config_from_format(struct vt_compositor_t     *c,
                                   struct egl_backend_state_t *egl,
                                   uint32_t                    format) {
-  const EGLint attrs[] = {EGL_STENCIL_SIZE, 8, EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-                          EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE};
-  EGLint num = 0;
+  const EGLint attrs[] = {EGL_STENCIL_SIZE,
+                          8,
+                          EGL_SURFACE_TYPE,
+                          EGL_WINDOW_BIT,
+                          EGL_RENDERABLE_TYPE,
+                          EGL_OPENGL_BIT,
+                          EGL_NONE};
+  EGLint       num = 0;
   if (!eglChooseConfig(egl->egl_dsp, attrs, NULL, 0, &num) || num <= 0) {
     VT_ERROR(c->log, "no OpenGL window configs with an 8-bit stencil for DRM");
     return false;
@@ -903,7 +908,8 @@ static void _egl_buffer_attachment_destroy(struct vt_buffer_t *buf,
   VT_TRACE(r->comp->log, "Deleted OpenGL texture for buffer %p", (void *)buf);
 
   if (egl_buf->egl_img != EGL_NO_IMAGE_KHR) {
-    struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
+    struct egl_backend_state_t *egl =
+        BACKEND_DATA(r, struct egl_backend_state_t);
     eglDestroyImageKHR_ptr(egl->egl_dsp, (EGLImageKHR)egl_buf->egl_img);
     egl_buf->egl_img = EGL_NO_IMAGE_KHR;
   }
@@ -1374,7 +1380,7 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
   struct wl_egl_window *egl_window = NULL;
   if (r->backend->platform == VT_BACKEND_WAYLAND) {
     egl_window = wl_egl_window_create(output->native_window, output->width,
-                                       output->height);
+                                      output->height);
     if (!egl_window) {
       VT_ERROR(r->comp->log, "Failed to create a Wayland EGL window.");
       goto fail_window;
@@ -1705,8 +1711,8 @@ void renderer_clear_color_buffer_egl(struct vt_renderer_t *r,
              rn_result_to_str(result));
 }
 
-bool renderer_begin_frame_egl(struct vt_renderer_t *r,
-                              struct vt_output_t   *output,
+bool renderer_begin_frame_egl(struct vt_renderer_t     *r,
+                              struct vt_output_t       *output,
                               const struct rn_damage_t *damage) {
   VT_PROFILE_SCOPE();
   if (!r || !r->runara || !output || !output->render_surface ||
@@ -1735,11 +1741,13 @@ bool renderer_begin_frame_egl(struct vt_renderer_t *r,
   rn_canvas_set_bounds(r->runara, &canvas);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-  /* gbm needs a new front buffer whenever the drm backend composites an output */
+  /* gbm needs a new front buffer whenever the drm backend composites an output
+   */
   if (!damage->count && r->backend->platform == VT_BACKEND_DRM_GBM)
     damage = NULL;
 
-  rn_result_t result = rn_damage_target_set(r->runara, egl_output->damage_target);
+  rn_result_t result =
+      rn_damage_target_set(r->runara, egl_output->damage_target);
   if (result == RN_OK)
     result = rn_set_frame_damage(r->runara, damage);
 
@@ -1835,7 +1843,8 @@ void renderer_draw_buffer_egl(struct vt_renderer_t   *r,
 
   if (!buffer->rn_img_registered &&
       !renderer_import_buffer_egl(r, use->buf, NULL)) {
-    VT_ERROR(r->comp->log, "Failed to import buffer layer %p.", (void *)use->buf);
+    VT_ERROR(r->comp->log, "Failed to import buffer layer %p.",
+             (void *)use->buf);
     return;
   }
 
@@ -1976,12 +1985,13 @@ void renderer_draw_rect_egl(struct vt_renderer_t *r, float x, float y, float w,
                _hex_to_rn_color(col));
 }
 
-bool renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output) {
+bool renderer_end_frame_egl(struct vt_renderer_t *r,
+                            struct vt_output_t   *output) {
   VT_PROFILE_SCOPE();
   struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
-  struct egl_output_state_t *egl_output = output->user_data_render;
+  struct egl_output_state_t  *egl_output = output->user_data_render;
 
-  bool skipped = rn_frame_skipped(r->runara);
+  bool        skipped = rn_frame_skipped(r->runara);
   rn_result_t result = rn_end(r->runara);
   if (egl_output->gpu_query_active) {
     glEndQuery(GL_TIME_ELAPSED);
@@ -1991,7 +2001,8 @@ bool renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output)
   }
 
   EGLSyncKHR release_sync = EGL_NO_SYNC_KHR;
-  if (r->comp->have_proto_dmabuf_explicit_sync && egl->has_explicit_sync_support &&
+  if (r->comp->have_proto_dmabuf_explicit_sync &&
+      egl->has_explicit_sync_support &&
       _output_needs_release_fence(egl_output)) {
     /* a fence after the swap also covers the texture reads from this frame */
     release_sync = eglCreateSyncKHR_ptr(
@@ -2059,4 +2070,5 @@ bool renderer_destroy_egl(struct vt_renderer_t *r) {
 
   r->user_data = NULL;
 
-  return true;}
+  return true;
+}

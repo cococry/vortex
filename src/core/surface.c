@@ -401,7 +401,8 @@ bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
       surf, &surf->pending, effectively_sync ? VT_CU_SYNC : VT_CU_DESYNC);
 
   if (!cu) {
-    VT_ERROR(surf->comp->log, "Failed to allocate content update for surface %p", (void*)surf);
+    VT_ERROR(surf->comp->log,
+             "Failed to allocate content update for surface %p", (void *)surf);
     return false;
   }
 

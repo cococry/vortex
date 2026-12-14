@@ -84,8 +84,8 @@ void renderer_set_clear_color_egl(struct vt_renderer_t *r,
 void renderer_clear_color_buffer_egl(struct vt_renderer_t *r,
                                      struct vt_output_t   *output);
 
-bool renderer_begin_frame_egl(struct vt_renderer_t *r,
-                              struct vt_output_t   *output,
+bool renderer_begin_frame_egl(struct vt_renderer_t     *r,
+                              struct vt_output_t       *output,
                               const struct rn_damage_t *damage);
 
 void renderer_draw_buffer_egl(struct vt_renderer_t   *r,
@@ -108,6 +108,7 @@ void renderer_draw_surface_simple_egl(struct vt_renderer_t *r,
 void renderer_draw_rect_egl(struct vt_renderer_t *r, float x, float y, float w,
                             float h, uint32_t col);
 
-bool renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output);
+bool renderer_end_frame_egl(struct vt_renderer_t *r,
+                            struct vt_output_t   *output);
 
 bool renderer_destroy_egl(struct vt_renderer_t *r);
