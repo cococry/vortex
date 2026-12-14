@@ -100,6 +100,7 @@ struct vt_seat_t {
   struct wl_list    keyboards;
   struct wl_list    pointers;
   struct wl_list    relative_pointers;
+  struct wl_list    gesture_objects, active_gestures;
   struct vt_pointer_constraint_t *pointer_constraint;
   struct wl_list    drag_resources;
 

@@ -29,6 +29,8 @@
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
 #include "src/protocols/relative_pointer.h"
+#include "src/protocols/idle_notify.h"
+#include "src/protocols/pointer_gestures.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <libinput.h>
@@ -42,8 +44,13 @@
 
 struct vt_input_backend_li_t {
   struct libinput        *input;
+  struct libinput_device *gesture_device;
   struct vt_compositor_t *comp;
 };
+
+static void _vt_li_handle_gesture(struct vt_input_backend_li_t *li,
+                                   struct libinput_event *event,
+                                   enum libinput_event_type type);
 
 static int32_t _vt_li_open_restricted(const char *path, int32_t flags,
                                       void *user_data);
@@ -67,6 +74,51 @@ _vt_li_key_state_to_vt_key_state(enum libinput_key_state state);
 static const struct libinput_interface input_interface = {
     .close_restricted = _vt_li_close_restricted,
     .open_restricted = _vt_li_open_restricted};
+
+static void _vt_li_handle_gesture(struct vt_input_backend_li_t *li,
+                                   struct libinput_event *event,
+                                   enum libinput_event_type type) {
+  struct vt_seat_t *seat = li->comp->seat;
+  struct libinput_event_gesture *gesture = libinput_event_get_gesture_event(event);
+  struct libinput_device *device = libinput_event_get_device(event);
+  uint32_t time = libinput_event_gesture_get_time(gesture);
+  vt_proto_idle_notify_activity(seat);
+
+  if (type == LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN ||
+      type == LIBINPUT_EVENT_GESTURE_PINCH_BEGIN ||
+      type == LIBINPUT_EVENT_GESTURE_HOLD_BEGIN) {
+    if (li->gesture_device && li->gesture_device != device)
+      return;
+
+    li->gesture_device = device;
+    enum vt_pointer_gesture_t kind = VT_POINTER_GESTURE_SWIPE;
+    if (type == LIBINPUT_EVENT_GESTURE_PINCH_BEGIN)
+      kind = VT_POINTER_GESTURE_PINCH;
+    else if (type == LIBINPUT_EVENT_GESTURE_HOLD_BEGIN)
+      kind = VT_POINTER_GESTURE_HOLD;
+
+    vt_proto_pointer_gestures_begin(seat, kind, time,
+                                    libinput_event_gesture_get_finger_count(gesture));
+    return;
+  }
+
+  if (device != li->gesture_device)
+    return;
+
+  if (type == LIBINPUT_EVENT_GESTURE_SWIPE_UPDATE ||
+      type == LIBINPUT_EVENT_GESTURE_PINCH_UPDATE) {
+    bool pinch = type == LIBINPUT_EVENT_GESTURE_PINCH_UPDATE;
+    vt_proto_pointer_gestures_update(
+        seat, time, libinput_event_gesture_get_dx(gesture),
+        libinput_event_gesture_get_dy(gesture),
+        pinch ? libinput_event_gesture_get_scale(gesture) : 1,
+        pinch ? libinput_event_gesture_get_angle_delta(gesture) : 0);
+  } else {
+    vt_proto_pointer_gestures_end(seat, time,
+                                  libinput_event_gesture_get_cancelled(gesture));
+    li->gesture_device = NULL;
+  }
+}
 
 int32_t _vt_li_open_restricted(const char *path, int32_t flags,
                                void *user_data) {
@@ -134,7 +186,11 @@ int32_t _vt_li_input_dispatch(int fd, uint32_t mask, void *data) {
               li, libinput_event_get_pointer_event(event))) {
         VT_ERROR(li->comp->log, "Failed to handle pointer scroll.\n");
       }
+    } else if (type >= LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN &&
+               type <= LIBINPUT_EVENT_GESTURE_HOLD_END) {
+      _vt_li_handle_gesture(li, event, type);
     }
+
     libinput_event_destroy(event);
   }
   return 0;

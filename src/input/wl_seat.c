@@ -30,6 +30,7 @@
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/keyboard_shortcuts_inhibit.h"
 #include "src/protocols/pointer_constraints.h"
+#include "src/protocols/pointer_gestures.h"
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/text_input.h"
@@ -484,6 +485,8 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   wl_list_init(&seat->keyboards);
   wl_list_init(&seat->pointers);
   wl_list_init(&seat->relative_pointers);
+  wl_list_init(&seat->gesture_objects);
+  wl_list_init(&seat->active_gestures);
   wl_list_init(&seat->keybinds);
   wl_signal_init(&seat->pointer_button);
   wl_signal_init(&seat->pointer_position);
@@ -1319,6 +1322,9 @@ void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,
 
   if (old == surf)
     return;
+
+  if (!wl_list_empty(&seat->active_gestures))
+    vt_proto_pointer_gestures_end(seat, vt_util_get_time_msec(), true);
 
   struct wl_client *old_client = seat->ptr_focus.client;
 
