@@ -18,7 +18,7 @@ while components like the desktop shell are intentionally abstracted away from i
 Make sure you have the required dependencies installed (debian packages shown):
 
 ```bash
-sudo apt install meson ninja-build libwayland-dev wayland-protocols libdrm-dev libgbm-dev libegl-dev libgl-dev libwayland-egl-backend-dev libinput-dev libudev-dev libxcursor-dev xcursor-themes libxkbcommon-dev libpixman-1-dev libseat-dev libliftoff-dev libcglm-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libxcb-present-dev
+sudo apt install meson ninja-build libwayland-dev wayland-protocols libdrm-dev libgbm-dev libegl-dev libgl-dev libwayland-egl-backend-dev libinput-dev libudev-dev libxcursor-dev xcursor-themes libxkbcommon-dev libpixman-1-dev libseat-dev libliftoff-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libxcb-present-dev
 ```
 
 For Vulkan rendering support, additionally install:

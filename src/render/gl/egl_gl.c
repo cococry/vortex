@@ -23,7 +23,6 @@
 #include "src/core/profiling.h"
 #include <EGL/eglplatform.h>
 #include <assert.h>
-#include <cglm/types-struct.h>
 #include <drm/drm_fourcc.h>
 #include <limits.h>
 #include <poll.h>
