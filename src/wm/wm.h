@@ -129,6 +129,8 @@ void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm);
 void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t         *win);
 
+void vt_window_manager_position_window(struct vt_window_t *win, int64_t x, int64_t y);
+
 void vt_window_manager_begin_interaction(struct vt_window_manager_t *wm,
                                           struct vt_xdg_toplevel_t *top,
                                           struct vt_seat_t *seat, uint32_t serial,

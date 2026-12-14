@@ -61,6 +61,7 @@
 #include "src/protocols/xdg_foreign.h"
 #include "src/protocols/xdg_output.h"
 #include "src/protocols/xdg_shell.h"
+#include "src/protocols/xdg_toplevel_drag.h"
 #include "src/render/renderer.h"
 
 #include <dirent.h>
@@ -885,6 +886,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_xdg_activation_init(c)) {
     VT_ERROR(c->log, "Cannot initialize XDG activation protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_xdg_toplevel_drag_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize XDG toplevel drag protocol.");
     goto error;
   }
 

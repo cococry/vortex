@@ -40,7 +40,10 @@ struct vt_data_offer_t {
   bool                                   action_sent, in_ask, finished;
 };
 
+struct vt_xdg_toplevel_drag_t;
+
 struct vt_data_source_t {
+  struct vt_xdg_toplevel_drag_t          *toplevel_drag;
   struct wl_resource                    *resource;
   struct wl_signal                       destroy_signal;
   struct wl_array                        mime_types;

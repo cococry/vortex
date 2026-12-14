@@ -125,6 +125,9 @@ void vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output);
 struct vt_surface_t *vt_scene_surface_at(struct vt_scene_t *scene, double x,
                                          double y);
 
+struct vt_surface_t *vt_scene_surface_at_except(struct vt_scene_t *scene, double x,
+                                                double y, struct vt_scene_node_t *excluded);
+
 void vt_scene_node_set_position(struct vt_scene_node_t *node, int32_t x,
                                 int32_t y);
 

@@ -55,8 +55,6 @@ static void _wm_focus_recent_window(struct vt_window_manager_t *wm);
 
 static struct vt_surface_t *_wm_focus_parent(struct vt_surface_t *surf);
 
-static void _wm_position_window(struct vt_window_t *win, int64_t x, int64_t y);
-
 static int32_t _wm_resize_dimension(int64_t size, int32_t min, int32_t max);
 
 static void _wm_send_resize(struct vt_window_manager_t *wm, bool resizing);
@@ -195,18 +193,6 @@ static struct vt_surface_t *_wm_focus_parent(struct vt_surface_t *surf) {
   return top->parent->xdg_surf->surf;
 }
 
-static void _wm_position_window(struct vt_window_t *win, int64_t x, int64_t y) {
-  const struct vt_box_t *parent =
-      vt_scene_node_get_global_bounds(win->node->parent);
-  if (parent) {
-    x -= parent->x;
-    y -= parent->y;
-  }
-
-  vt_scene_node_set_position(win->node, VT_MAX(INT32_MIN, VT_MIN(x, INT32_MAX)),
-                             VT_MAX(INT32_MIN, VT_MIN(y, INT32_MAX)));
-}
-
 static int32_t _wm_resize_dimension(int64_t size, int32_t min, int32_t max) {
   min = VT_MAX(1, min);
   max = max ? VT_MAX(min, max) : INT32_MAX;
@@ -278,7 +264,7 @@ static void _wm_update_interaction(struct vt_window_manager_t *wm) {
   struct vt_window_resize_t *resize = &grab->resize;
   if (!resize->edges) {
     const struct vt_xdg_window_geom_t *geom = &top->xdg_surf->geom;
-    _wm_position_window(grab->window, grab->start.x + dx - geom->x,
+    vt_window_manager_position_window(grab->window, grab->start.x + dx - geom->x,
                         grab->start.y + dy - geom->y);
     return;
   }
@@ -634,6 +620,18 @@ void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
     vt_scene_node_raise_to_top(win->node);
 }
 
+void vt_window_manager_position_window(struct vt_window_t *win, int64_t x, int64_t y) {
+  const struct vt_box_t *parent =
+      vt_scene_node_get_global_bounds(win->node->parent);
+  if (parent) {
+    x -= parent->x;
+    y -= parent->y;
+  }
+
+  vt_scene_node_set_position(win->node, VT_MAX(INT32_MIN, VT_MIN(x, INT32_MAX)),
+                             VT_MAX(INT32_MIN, VT_MIN(y, INT32_MAX)));
+}
+
 void vt_window_manager_begin_interaction(struct vt_window_manager_t *wm,
                                           struct vt_xdg_toplevel_t *top,
                                           struct vt_seat_t *seat, uint32_t serial,
@@ -672,7 +670,7 @@ bool vt_window_manager_apply_resize(struct vt_window_t              *win,
   if (resize->edges & VT_WINDOW_RESIZE_TOP)
     y -= geometry->height;
 
-  _wm_position_window(win, x, y);
+  vt_window_manager_position_window(win, x, y);
 
   struct vt_window_interaction_t *grab = &win->wm->interaction;
   uint32_t applied = resize->revision - grab->applied_resize_revision;

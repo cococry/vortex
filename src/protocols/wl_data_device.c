@@ -24,6 +24,7 @@
 #include "wl_data_device.h"
 #include "data_control.h"
 #include "primary_selection.h"
+#include "xdg_toplevel_drag.h"
 #include "src/core/content_update.h"
 #include "src/core/scene.h"
 #include "src/core/surface.h"
@@ -237,9 +238,18 @@ static void _drag_end(struct vt_seat_t *seat, bool drop) {
     }
   }
 
+  bool placed = vt_proto_xdg_toplevel_drag_end(source, valid || (drop && seat->pointer_inside));
   _drag_clear_focus(seat, valid);
-  if (!valid && source)
-    source->cancel(source);
+  if (!valid && source) {
+    uint32_t version = wl_resource_get_version(source->resource);
+    if (placed && version >= WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION) {
+      /* the window can be dropped on the desktop without a data receiver */
+      wl_data_source_send_dnd_drop_performed(source->resource);
+      wl_data_source_send_dnd_finished(source->resource);
+    } else {
+      source->cancel(source);
+    }
+  }
 
   if (seat->drag.icon) {
     vt_scene_node_damage_whole(seat->comp, seat->drag.icon->scene_node);
@@ -312,6 +322,7 @@ static void _create_data_source(struct wl_client   *client,
   source->send = _client_source_send;
   source->cancel = _client_source_cancel;
   source->offer = NULL;
+  source->toplevel_drag = NULL;
   source->accepted = false;
   source->seat = NULL;
   source->actions_set = false;
@@ -434,9 +445,9 @@ static void _data_device_set_selection(struct wl_client *client,
     return;
   }
 
-  if (source && source->actions_set) {
+  if (source && (source->actions_set || source->toplevel_drag)) {
     wl_resource_post_error(source_resource, WL_DATA_SOURCE_ERROR_INVALID_SOURCE,
-                           "a clipboard source cannot have drag actions");
+                           "a clipboard source cannot be reserved for a drag");
     return;
   }
 
@@ -677,6 +688,7 @@ static void _selection_send_to_focus(struct vt_seat_t *seat) {
 }
 
 void vt_data_source_destroy(struct vt_data_source_t *source) {
+  vt_proto_xdg_toplevel_drag_source_destroy(source);
   if (source->seat && source->seat->selection.source == source) {
     source->seat->selection.source = NULL;
     _selection_send_to_focus(source->seat);
@@ -759,8 +771,10 @@ void vt_proto_wl_data_device_focus_changed(struct vt_seat_t *seat) {
 
 void vt_proto_wl_data_device_drag_motion(struct vt_seat_t *seat, uint32_t time) {
   _drag_icon_position(seat);
+  struct vt_scene_node_t *excluded = vt_proto_xdg_toplevel_drag_move(seat);
   struct vt_surface_t *target = seat->pointer_inside
-      ? vt_scene_surface_at(seat->comp->scene, seat->pointer_x, seat->pointer_y)
+      ? vt_scene_surface_at_except(seat->comp->scene, seat->pointer_x,
+                                   seat->pointer_y, excluded)
       : NULL;
   if (target && !target->res)
     target = NULL;

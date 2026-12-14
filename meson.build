@@ -363,6 +363,11 @@ protocols = {
     'ext-foreign-toplevel-list-v1-server-protocol.h',
     'ext-foreign-toplevel-list-v1-protocol.c',
   ],
+  'xdg-toplevel-drag': [
+    protocols_dir / 'staging/xdg-toplevel-drag/xdg-toplevel-drag-v1.xml',
+    'xdg-toplevel-drag-v1-server-protocol.h',
+    'xdg-toplevel-drag-v1-protocol.c',
+  ],
   'xdg-activation': [
     protocols_dir / 'staging/xdg-activation/xdg-activation-v1.xml',
     'xdg-activation-v1-server-protocol.h',
@@ -499,6 +504,7 @@ vortex_src = files(
   'src/protocols/xdg_decoration.c',
   'src/protocols/xdg_dialog.c',
   'src/protocols/xdg_activation.c',
+  'src/protocols/xdg_toplevel_drag.c',
   'src/protocols/foreign_toplevel_list.c',
   'src/protocols/security_context.c',
   'src/protocols/xdg_foreign.c',

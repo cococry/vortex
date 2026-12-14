@@ -926,9 +926,10 @@ static bool _surface_accepts_input(struct vt_surface_t *surf, double sx,
 static struct vt_surface_t *_scene_pick_surface(struct vt_scene_node_t *node,
                                                 double parent_x,
                                                 double parent_y, double px,
-                                                double py) {
+                                                double py,
+                                                struct vt_scene_node_t *excluded) {
   VT_PROFILE_SCOPE();
-  if (!node)
+  if (!node || node == excluded)
     return NULL;
 
   double x = parent_x + node->x;
@@ -947,7 +948,7 @@ static struct vt_surface_t *_scene_pick_surface(struct vt_scene_node_t *node,
       continue;
     }
 
-    struct vt_surface_t *surf = _scene_pick_surface(child, x, y, px, py);
+    struct vt_surface_t *surf = _scene_pick_surface(child, x, y, px, py, excluded);
 
     if (surf)
       return surf;
@@ -960,7 +961,7 @@ static struct vt_surface_t *_scene_pick_surface(struct vt_scene_node_t *node,
       if (sub->below_parent)
         continue;
       struct vt_surface_t *picked =
-          _scene_pick_surface(sub->scene_node, x, y, px, py);
+          _scene_pick_surface(sub->scene_node, x, y, px, py, excluded);
       if (picked)
         return picked;
     }
@@ -993,7 +994,7 @@ below:
     if (!sub->below_parent)
       continue;
     struct vt_surface_t *picked =
-        _scene_pick_surface(sub->scene_node, x, y, px, py);
+        _scene_pick_surface(sub->scene_node, x, y, px, py, excluded);
     if (picked)
       return picked;
   }
@@ -1002,11 +1003,16 @@ below:
 
 struct vt_surface_t *vt_scene_surface_at(struct vt_scene_t *scene, double x,
                                          double y) {
+  return vt_scene_surface_at_except(scene, x, y, NULL);
+}
+
+struct vt_surface_t *vt_scene_surface_at_except(struct vt_scene_t *scene, double x,
+                                                double y, struct vt_scene_node_t *excluded) {
   VT_PROFILE_SCOPE();
   if (!scene || !isfinite(x) || !isfinite(y))
     return NULL;
 
-  return _scene_pick_surface(scene->root, 0, 0, x, y);
+  return _scene_pick_surface(scene->root, 0, 0, x, y, excluded);
 }
 
 void vt_scene_node_set_position(struct vt_scene_node_t *node, int32_t x,

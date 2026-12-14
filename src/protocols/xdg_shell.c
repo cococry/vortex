@@ -24,6 +24,8 @@
 
 #include "xdg_shell.h"
 #include "foreign_toplevel_list.h"
+#include "xdg_toplevel_drag.h"
+#include "wl_data_device.h"
 #include "xdg_decoration.h"
 #include "xdg_dialog.h"
 #include "xdg_foreign.h"
@@ -491,6 +493,7 @@ _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
   struct vt_surface_t *surf = top->xdg_surf ? top->xdg_surf->surf : NULL;
   bool                 was_mapped = surf && surf->mapped;
   vt_proto_xdg_foreign_toplevel_fini(top);
+  vt_proto_xdg_toplevel_drag_detach(top);
   _xdg_surface_unmap(surf);
   if (!was_mapped)
     _xdg_toplevel_mapping_changed(surf, false);
@@ -691,6 +694,14 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
   if (xdg->toplevel && surf->mapped == mapped &&
       (mapped || xdg->toplevel->list_id))
     vt_proto_foreign_toplevel_list_map(xdg->toplevel, mapped);
+
+  if (xdg->toplevel && xdg->toplevel->drag) {
+    if (!mapped) {
+      vt_proto_xdg_toplevel_drag_detach(xdg->toplevel);
+    } else if (surf->comp->seat->drag.origin) {
+      vt_proto_wl_data_device_drag_motion(surf->comp->seat, vt_util_get_time_msec());
+    }
+  }
 
   if (mapped || xdg->unmap_applied) {
     xdg->unmap_applied = false;
@@ -2338,8 +2349,10 @@ static void _xdg_surface_handle_surface_destroy(struct wl_listener *listener,
   (void)data;
   struct vt_xdg_surface_t *xdg =
       wl_container_of(listener, xdg, surface_destroy);
-  if (xdg->toplevel)
+  if (xdg->toplevel) {
     vt_proto_xdg_foreign_toplevel_fini(xdg->toplevel);
+    vt_proto_xdg_toplevel_drag_detach(xdg->toplevel);
+  }
 
   _xdg_surface_unmap(xdg->surf);
   _xdg_toplevel_release_window(xdg->toplevel);

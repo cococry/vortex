@@ -38,6 +38,7 @@ struct vt_xdg_window_geom_t {
 };
 
 struct vt_xdg_positioner_t;
+struct vt_xdg_toplevel_drag_t;
 struct vt_window_t;
 
 struct vt_xdg_configure_state_t {
@@ -58,6 +59,7 @@ struct vt_xdg_toplevel_t {
   struct wl_resource *xdg_toplevel_res;
   struct vt_window_t *window;
   struct wl_resource *dialog;
+  struct vt_xdg_toplevel_drag_t *drag;
   bool                modal;
 
   struct {
