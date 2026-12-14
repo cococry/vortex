@@ -81,12 +81,6 @@ struct egl_surface_texture_t {
   __vt_gbm_fourcc_code('X', 'R', '2',                                          \
                        '4') /* [31:0] x:R:G:B 8:8:8:8 little endian */
 
-// Damage swapping
-static PFNEGLSWAPBUFFERSWITHDAMAGEEXTPROC eglSwapBuffersWithDamageEXT_ptr =
-    NULL;
-static PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC eglSwapBuffersWithDamageKHR_ptr =
-    NULL;
-
 // DMABUFs
 typedef void(APIENTRYP vt_gl_egl_image_target_texture_2d_proc)(GLenum target,
                                                                void  *image);
@@ -121,27 +115,16 @@ struct egl_backend_state_t {
   bool     clear_color_valid;
   uint32_t clear_color;
 
-  bool has_buffer_age;
-  bool has_swap_buffers_with_damage_khr;
-  bool has_swap_buffers_with_damage_ext;
-
   // acquire fences seen at draw time, and how many had not signaled yet
   uint64_t fenced_draws, fence_pending_draws;
-
-  struct rn_state_t *runara;
 
   struct wl_list surface_textures;
 
   struct wl_array formats;
 };
 
-#define EGL_DAMAGE_HISTORY 8
-
 struct egl_output_state_t {
-  pixman_region32_t damage_history[EGL_DAMAGE_HISTORY];
-  unsigned          damage_count, damage_next;
-  uint32_t          damage_width, damage_height;
-  pixman_region32_t frame_damage;
+  struct rn_damage_target_t *damage_target;
 
   /* Optional diagnostic timing; never blocks waiting for query results. */
   GLuint         gpu_queries[16];
@@ -164,10 +147,9 @@ static bool _egl_pick_config_from_format(struct vt_compositor_t     *c,
 static bool _egl_pick_config(struct vt_compositor_t     *comp,
                              struct egl_backend_state_t *egl,
                              struct vt_backend_t        *backend);
-static bool _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
+static void _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
                                                struct vt_output_t   *output,
-                                               EGLSyncKHR            end_sync,
-                                               bool                  flushed);
+                                               EGLSyncKHR            end_sync);
 static bool _egl_create_renderer(struct vt_renderer_t      *renderer,
                                  enum vt_backend_platform_t platform,
                                  void *native_handle, bool log_error);
@@ -344,7 +326,7 @@ bool _egl_gl_import_buffer_shm(struct vt_renderer_t *r, struct vt_shm_attr_t *a,
 
   if (!egl_buf->rn_img_registered) {
     rn_result_t result = rn_image_from_gl_texture(
-        egl->runara, egl_buf->tex.id, egl_buf->tex.width, egl_buf->tex.height,
+        r->runara, egl_buf->tex.id, egl_buf->tex.width, egl_buf->tex.height,
         &egl_buf->rn_img);
 
     if (result != RN_OK) {
@@ -554,7 +536,7 @@ bool _egl_gl_import_buffer_dmabuf(struct vt_renderer_t    *r,
 
   struct rn_image_t new_rn_image = {0};
   rn_result_t       result =
-      rn_image_from_gl_texture(egl->runara, new_texture, (uint32_t)a->width,
+      rn_image_from_gl_texture(r->runara, new_texture, (uint32_t)a->width,
                                (uint32_t)a->height, &new_rn_image);
   if (result != RN_OK) {
     VT_ERROR(r->comp->log,
@@ -568,7 +550,7 @@ bool _egl_gl_import_buffer_dmabuf(struct vt_renderer_t    *r,
   /* we commit only after the EGLImage, the texture and Runara handle all exist.
    */
   if (egl_buf->rn_img_registered)
-    rn_texture_release(egl->runara, &egl_buf->rn_img);
+    rn_texture_release(r->runara, &egl_buf->rn_img);
   if (egl_buf->tex.id)
     glDeleteTextures(1, &egl_buf->tex.id);
   if (egl_buf->egl_img != EGL_NO_IMAGE_KHR)
@@ -765,24 +747,17 @@ static bool _output_needs_release_fence(struct egl_output_state_t *egl_output) {
   return false;
 }
 
-bool _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
-                                        struct vt_output_t   *output,
-                                        EGLSyncKHR end_sync, bool flushed) {
+static void _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
+                                               struct vt_output_t   *output,
+                                               EGLSyncKHR            end_sync) {
   VT_PROFILE_SCOPE();
-  if (!renderer || !output)
-    return false;
-
   struct egl_backend_state_t *egl =
-      BACKEND_DATA(output->backend->comp->renderer, struct egl_backend_state_t);
+      BACKEND_DATA(renderer, struct egl_backend_state_t);
 
   struct egl_output_state_t *egl_output = output->user_data_render;
   int                        fence_fd = -1;
   if (end_sync != EGL_NO_SYNC_KHR) {
-    /* A successful window swap already flushed this context. */
-    if (!flushed) {
-      VT_PROFILE_SCOPE_NAMED("EGL release fence: fallback flush");
-      glFlush();
-    }
+    glFlush();
 
     {
       VT_PROFILE_SCOPE_NAMED("EGL release fence: export FD");
@@ -794,13 +769,8 @@ bool _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
     }
 
     if (fence_fd < 0) {
-
-      log_fatal(renderer->comp->log,
-                "A catastrophic scenario happend: "
-                "We were able to create an EGL Sync and now need a fence buti "
-                "for some reason eglDupNativeFenceFDANDROID() "
-                "failed. you're cooked.");
-      return false;
+      VT_ERROR(renderer->comp->log, "Failed to export EGL release fence.");
+      glFinish();
     }
   }
 
@@ -810,11 +780,9 @@ bool _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
     VT_PROFILE_SCOPE_NAMED("EGL release fence: retire buffer use");
     struct vt_buffer_use_t *use = entry->use;
 
-    if (use && fence_fd >= 0 && vt_buffer_release_needs_fence(use->release)) {
-
-      if (!vt_buffer_use_set_release_fence_fd(use, fence_fd)) {
-        // TODO: handle dup failure
-      }
+    if (use && fence_fd >= 0 && vt_buffer_release_needs_fence(use->release) &&
+        !vt_buffer_use_set_release_fence_fd(use, fence_fd)) {
+      glFinish();
     }
 
     if (use)
@@ -825,8 +793,6 @@ bool _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
 
   if (fence_fd >= 0)
     close(fence_fd);
-
-  return true;
 }
 
 EGLDisplay _egl_create_display(struct vt_compositor_t    *comp,
@@ -925,11 +891,8 @@ static void _egl_buffer_attachment_destroy(struct vt_buffer_t *buf,
     return;
   }
 
-  struct egl_backend_state_t *egl =
-      BACKEND_DATA(egl_buf->renderer, struct egl_backend_state_t);
-
   if (egl_buf->rn_img_registered) {
-    rn_texture_release(egl->runara, &egl_buf->rn_img);
+    rn_texture_release(r->runara, &egl_buf->rn_img);
     egl_buf->rn_img_registered = false;
   }
 
@@ -941,6 +904,7 @@ static void _egl_buffer_attachment_destroy(struct vt_buffer_t *buf,
   VT_TRACE(r->comp->log, "Deleted OpenGL texture for buffer %p", (void *)buf);
 
   if (egl_buf->egl_img != EGL_NO_IMAGE_KHR) {
+    struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
     eglDestroyImageKHR_ptr(egl->egl_dsp, (EGLImageKHR)egl_buf->egl_img);
     egl_buf->egl_img = EGL_NO_IMAGE_KHR;
   }
@@ -1090,35 +1054,6 @@ bool renderer_init_egl(struct vt_backend_t *backend, struct vt_renderer_t *r,
     VT_ERROR(r->comp->log, "Failed to query EGL extensions.");
     return false;
   }
-
-  egl->has_swap_buffers_with_damage_khr =
-      _egl_has_extension(exts, "EGL_KHR_swap_buffers_with_damage");
-
-  egl->has_swap_buffers_with_damage_ext =
-      _egl_has_extension(exts, "EGL_EXT_swap_buffers_with_damage");
-
-  if (egl->has_swap_buffers_with_damage_ext) {
-    eglSwapBuffersWithDamageEXT_ptr =
-        (PFNEGLSWAPBUFFERSWITHDAMAGEEXTPROC)eglGetProcAddress(
-            "eglSwapBuffersWithDamageEXT");
-  }
-
-  if (egl->has_swap_buffers_with_damage_khr) {
-    eglSwapBuffersWithDamageKHR_ptr =
-        (PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC)eglGetProcAddress(
-            "eglSwapBuffersWithDamageKHR");
-    egl->has_swap_buffers_with_damage_khr =
-        eglSwapBuffersWithDamageKHR_ptr != NULL;
-  }
-
-  egl->has_swap_buffers_with_damage_ext &=
-      eglSwapBuffersWithDamageEXT_ptr != NULL;
-  egl->has_buffer_age = _egl_has_extension(exts, "EGL_EXT_buffer_age");
-
-  if (!egl->has_swap_buffers_with_damage_khr &&
-      !egl->has_swap_buffers_with_damage_ext)
-    VT_WARN(r->comp->log, "EGL damage-aware buffer swapping unavailable; "
-                          "using eglSwapBuffers.");
 
   egl->has_dmabuf_support =
       _egl_has_extension(exts, "EGL_EXT_image_dma_buf_import");
@@ -1429,46 +1364,35 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
     return false;
   struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
 
-  output->user_data_render =
-      VT_ALLOC(r->comp, sizeof(struct egl_output_state_t));
+  if (output->render_surface)
+    return true;
 
-  struct egl_output_state_t *egl_output =
-      (struct egl_output_state_t *)output->user_data_render;
+  struct egl_output_state_t *egl_output = calloc(1, sizeof(*egl_output));
+  if (!egl_output)
+    return false;
 
-  egl_output->damage_count = egl_output->damage_next = 0;
-  pixman_region32_init(&egl_output->frame_damage);
-  egl_output->damage_width = egl_output->damage_height = 0;
-  for (unsigned i = 0; i < EGL_DAMAGE_HISTORY; i++)
-    pixman_region32_init(&egl_output->damage_history[i]);
-  egl_output->gpu_timing = false;
-  egl_output->gpu_query_active = false;
-  egl_output->gpu_next = egl_output->gpu_pending = 0;
-  egl_output->gpu_ns = egl_output->gpu_samples = 0;
   wl_list_init(&egl_output->rendered_buffer_uses);
-
-  // If we're running the wayland sink backend, we create the egl_window
-  // handle and use it as the native window handle to create the EGL
-  // surface as the wayland sink backend does not assign output->native_window.
+  struct wl_egl_window *egl_window = NULL;
   if (r->backend->platform == VT_BACKEND_WAYLAND) {
-    struct wl_egl_window *egl_win = wl_egl_window_create(
-        output->native_window, output->width, output->height);
-    if (!egl_win) {
-      VT_ERROR(r->backend->comp->log,
-               "Wayland Backend: Failed to create EGL window.");
+    egl_window = wl_egl_window_create(output->native_window, output->width,
+                                       output->height);
+    if (!egl_window) {
+      VT_ERROR(r->comp->log, "Failed to create a Wayland EGL window.");
+      goto fail_window;
     }
-    output->native_window = egl_win;
   }
 
-  // Creating the EGL surface for the output
+  EGLNativeWindowType window =
+      (EGLNativeWindowType)(egl_window ? (void *)egl_window
+                                       : output->native_window);
   EGLSurface egl_surf =
-      eglCreateWindowSurface(egl->egl_dsp, egl->egl_conf,
-                             (EGLNativeWindowType)output->native_window, NULL);
+      eglCreateWindowSurface(egl->egl_dsp, egl->egl_conf, window, NULL);
 
   if (egl_surf == EGL_NO_SURFACE) {
     EGLint err = eglGetError();
     VT_ERROR(r->comp->log, "eglCreateWindowSurface failed: 0x%04x (%s)", err,
              _egl_err_str(err));
-    return false;
+    goto fail_window;
   }
 
   // Set the EGL context to correctly initialize resources for the batch
@@ -1477,29 +1401,32 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
     EGLint err = eglGetError();
     VT_ERROR(r->comp->log, "eglMakeCurrent failed: 0x%04x (%s)", err,
              _egl_err_str(err));
-    eglDestroySurface(egl->egl_dsp, egl_surf);
-    return false;
+    goto fail_surface;
   }
 
-  /* intialize runara lazily here, because it needs a gl context. */
-  if (!egl->runara) {
+  /* we initialize runara lazily because it needs a current gl context */
+  if (!r->runara) {
     struct rn_init_options_t opts = {
+        .render_backend = RN_RENDER_BACKEND_OPENGL,
+        .enable_damage = true,
         .gl_load_proc = (rn_gl_load_proc)eglGetProcAddress,
         .log = {.verbose = r->comp->log.verbose,
                 .log_stream = r->comp->log.stream}};
-    egl->runara = rn_state_init(&opts);
-
-    if (!egl->runara) {
+    r->runara = rn_state_init(&opts);
+    if (!r->runara) {
       VT_ERROR(r->comp->log, "Failed to initialize Runara rendering engine.");
-      return false;
-    } else {
-      /* Vortex changes only framebuffer/texture and clipping states outside
-       * Runara; its program, VAO, viewport and blend/depth/cull state persist.
-       */
-      if (rn_gl_set_state_preserved(egl->runara, false) != RN_OK)
-        return false;
-      VT_TRACE(r->comp->log, "Initialized Runara rendering engine.");
+      goto fail_context;
     }
+
+    VT_TRACE(r->comp->log, "Initialized Runara rendering engine.");
+  }
+
+  rn_result_t result = rn_gl_egl_damage_target_create(
+      r->runara, egl->egl_dsp, egl_surf, &egl_output->damage_target);
+  if (result != RN_OK) {
+    VT_ERROR(r->comp->log, "Failed to create Runara EGL damage target: %s",
+             rn_result_to_str(result));
+    goto fail_context;
   }
 
   // Check for EGLimage -> GL texture import funcs
@@ -1523,7 +1450,11 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
                             "extension. DMABUF textures cannot be imported.");
   }
 
+  if (egl_window)
+    output->native_window = egl_window;
+
   output->render_surface = (void *)egl_surf;
+  output->user_data_render = egl_output;
 
   if (getenv("VT_GL_GPU_TIMING")) {
     glGenQueries(16, egl_output->gpu_queries);
@@ -1538,6 +1469,17 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
   VT_TRACE(r->comp->log, "Created EGL render surface %p for output %p (%ux%u)",
            egl_surf, (void *)output, output->width, output->height);
   return true;
+
+fail_context:
+  eglMakeCurrent(egl->egl_dsp, EGL_NO_SURFACE, EGL_NO_SURFACE, egl->egl_ctx);
+fail_surface:
+  eglDestroySurface(egl->egl_dsp, egl_surf);
+fail_window:
+  if (egl_window)
+    wl_egl_window_destroy(egl_window);
+
+  free(egl_output);
+  return false;
 }
 
 bool renderer_resize_renderable_output_egl(struct vt_renderer_t *r,
@@ -1553,10 +1495,7 @@ bool renderer_resize_renderable_output_egl(struct vt_renderer_t *r,
   if (r->backend->platform == VT_BACKEND_WAYLAND)
     wl_egl_window_resize(output->native_window, w, h, 0, 0);
 
-  ((struct egl_output_state_t *)output->user_data_render)->damage_count = 0;
   pixman_region32_union_rect(&output->damage, &output->damage, 0, 0, w, h);
-
-  output->needs_damage_rebuild = true;
 
   return true;
 }
@@ -1583,9 +1522,7 @@ bool renderer_destroy_renderable_output_egl(struct vt_renderer_t *r,
       wl_list_remove(&entry->link);
       free(entry);
     }
-    pixman_region32_fini(&egl_output->frame_damage);
-    for (unsigned i = 0; i < EGL_DAMAGE_HISTORY; i++)
-      pixman_region32_fini(&egl_output->damage_history[i]);
+    rn_damage_target_destroy(r->runara, egl_output->damage_target);
     if (egl_output->gpu_timing) {
       if (egl_output->gpu_query_active)
         glEndQuery(GL_TIME_ELAPSED);
@@ -1598,6 +1535,7 @@ bool renderer_destroy_renderable_output_egl(struct vt_renderer_t *r,
           egl_output->gpu_pending);
       glDeleteQueries(16, egl_output->gpu_queries);
     }
+    free(egl_output);
     output->user_data_render = NULL;
   }
 
@@ -1760,116 +1698,24 @@ void renderer_set_clear_color_egl(struct vt_renderer_t *r,
 
 void renderer_clear_color_buffer_egl(struct vt_renderer_t *r,
                                      struct vt_output_t   *output) {
-  (void)r;
   VT_PROFILE_SCOPE();
-
-  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-  glEnable(GL_SCISSOR_TEST);
-
-  for (int i = 0; i < output->n_damage_boxes; i++) {
-    const pixman_box32_t *box = &output->cached_damage[i];
-
-    glScissor(box->x1, output->height - box->y2, box->x2 - box->x1,
-              box->y2 - box->y1);
-
-    glClear(GL_COLOR_BUFFER_BIT);
-  }
-
-  if (output->n_damage_boxes != 1)
-    glDisable(GL_SCISSOR_TEST);
+  (void)output;
+  rn_result_t result = rn_clear_color_buffer(r->runara);
+  if (result != RN_OK)
+    VT_ERROR(r->comp->log, "rn_clear_color_buffer failed: %s",
+             rn_result_to_str(result));
 }
 
-void renderer_stencil_damage_pass_egl(struct vt_renderer_t *r,
-                                      struct vt_output_t   *output) {
+bool renderer_begin_frame_egl(struct vt_renderer_t *r,
+                              struct vt_output_t   *output,
+                              const struct rn_damage_t *damage) {
   VT_PROFILE_SCOPE();
-  if (!r || !output || !output->user_data_render)
-    return;
-
-  /* One rectangle needs no stencil mask. The clear and scene draws retain
-   * this scissor until end_frame; disjoint damage keeps the stencil path. */
-  if (output->n_damage_boxes <= 1) {
-    glDisable(GL_STENCIL_TEST);
-    glEnable(GL_SCISSOR_TEST);
-    if (output->n_damage_boxes == 1) {
-      const pixman_box32_t *box = &output->cached_damage[0];
-      glScissor(box->x1, output->height - box->y2, box->x2 - box->x1,
-                box->y2 - box->y1);
-    } else {
-      glScissor(0, 0, 0, 0);
-    }
-    return;
-  }
-
-  glEnable(GL_STENCIL_TEST);
-  glDisable(GL_SCISSOR_TEST);
-  glStencilMask(0xFF);
-  glClearStencil(0);
-  glClear(GL_STENCIL_BUFFER_BIT);
-  glClearStencil(1);
-  glEnable(GL_SCISSOR_TEST);
-  for (int i = 0; i < output->n_damage_boxes; i++) {
-    const pixman_box32_t *box = &output->cached_damage[i];
-    glScissor(box->x1, output->height - box->y2, box->x2 - box->x1,
-              box->y2 - box->y1);
-    glClear(GL_STENCIL_BUFFER_BIT);
-  }
-  glDisable(GL_SCISSOR_TEST);
-}
-
-void renderer_composite_pass_egl(struct vt_renderer_t *r,
-                                 struct vt_output_t   *output) {
-  VT_PROFILE_SCOPE();
-  if (!r || !output || !output->user_data_render)
-    return;
-
-  // ========== PASS 2: SCENE ==========
-  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-  if (output->n_damage_boxes <= 1)
-    return;
-  glStencilMask(0x00);
-  glStencilFunc(GL_EQUAL, 1, 0xFF);
-  glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-}
-
-void renderer_begin_scene_egl(struct vt_renderer_t *r,
-                              struct vt_output_t   *output) {
-  VT_PROFILE_SCOPE();
-  if (!output)
-    return;
-  if (!r || !r->impl.begin_scene || !r->user_data) {
-    VT_ERROR(r->comp->log,
-             "Renderer backend not initialized before beginning frame.");
-    return;
-  }
-  if (!output->width || !output->height) {
-    VT_WARN(r->comp->log, "Trying to render on invalid output region (%ix%i).",
-            output->width, output->height);
-    return;
-  }
+  if (!r || !r->runara || !output || !output->render_surface ||
+      !output->width || !output->height)
+    return false;
 
   struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
-
-  rn_result_t res = rn_begin(egl->runara);
-  if (res != RN_OK) {
-    VT_ERROR(r->comp->log,
-             "Failed to begin rendering with Runara: rn_begin(): %s",
-             rn_result_to_str(res));
-  }
-}
-
-void renderer_begin_frame_egl(struct vt_renderer_t *r,
-                              struct vt_output_t   *output) {
-  VT_PROFILE_SCOPE();
-
-  if (!r || !r->impl.begin_frame || !r->user_data || !output) {
-    VT_ERROR(r->comp->log,
-             "Renderer backend not initialized before beginning frame.");
-    return;
-  }
-
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
-  struct egl_output_state_t  *egl_output =
-      (struct egl_output_state_t *)output->user_data_render;
+  struct egl_output_state_t  *egl_output = output->user_data_render;
 
   EGLSurface surface = (EGLSurface)output->render_surface;
   if (eglGetCurrentContext() != egl->egl_ctx ||
@@ -1882,11 +1728,32 @@ void renderer_begin_frame_egl(struct vt_renderer_t *r,
           r->comp->log,
           "eglMakeCurrent() failed (renderer_begin_frame_egl): 0x%04x (%s)",
           err, _egl_err_str(err));
-      return;
+      return false;
     }
   }
 
-  if (egl_output->gpu_timing) {
+  const struct rn_box_u32_t canvas = {0, 0, output->width, output->height};
+  rn_canvas_set_bounds(r->runara, &canvas);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+  /* gbm needs a new front buffer whenever the drm backend composites an output */
+  if (!damage->count && r->backend->platform == VT_BACKEND_DRM_GBM)
+    damage = NULL;
+
+  rn_result_t result = rn_damage_target_set(r->runara, egl_output->damage_target);
+  if (result == RN_OK)
+    result = rn_set_frame_damage(r->runara, damage);
+
+  if (result == RN_OK)
+    result = rn_begin(r->runara);
+
+  if (result != RN_OK) {
+    VT_ERROR(r->comp->log, "Failed to begin Runara frame: %s",
+             rn_result_to_str(result));
+    return false;
+  }
+
+  if (egl_output->gpu_timing && !rn_frame_skipped(r->runara)) {
     while (egl_output->gpu_pending) {
       unsigned oldest =
           (egl_output->gpu_next + 16 - egl_output->gpu_pending) % 16;
@@ -1914,79 +1781,7 @@ void renderer_begin_frame_egl(struct vt_renderer_t *r,
     }
   }
 
-  {
-    VT_PROFILE_SCOPE_NAMED("EGL damage: prepare back buffer");
-    if (egl_output->damage_width != output->width ||
-        egl_output->damage_height != output->height) {
-      egl_output->damage_count = 0;
-      egl_output->damage_width = output->width;
-      egl_output->damage_height = output->height;
-    }
-
-    pixman_region32_fini(&egl_output->frame_damage);
-    pixman_region32_init_rects(&egl_output->frame_damage, output->cached_damage,
-                               output->n_damage_boxes);
-
-    EGLint               age = 0;
-    const pixman_box32_t full = {0, 0, output->width, output->height};
-    if (pixman_region32_contains_rectangle(&egl_output->frame_damage, &full) ==
-        PIXMAN_REGION_IN)
-      age = 1;
-    else if (egl->has_buffer_age && egl_output->damage_count > 0 &&
-             !eglQuerySurface(egl->egl_dsp, surface, EGL_BUFFER_AGE_EXT, &age))
-      age = 0;
-
-    if (age <= 0 || (unsigned)(age - 1) > egl_output->damage_count) {
-      output->cached_damage[0] = full;
-      output->n_damage_boxes = 1;
-    } else if (age > 1) {
-      /* keep the scene damage for the swap and repair only the back buffer */
-      pixman_region32_t repair;
-      pixman_region32_init(&repair);
-      pixman_region32_copy(&repair, &egl_output->frame_damage);
-      for (int i = 1; i < age; i++) {
-        unsigned index = (egl_output->damage_next + EGL_DAMAGE_HISTORY - i) %
-                         EGL_DAMAGE_HISTORY;
-        pixman_region32_union(&repair, &repair,
-                              &egl_output->damage_history[index]);
-      }
-
-      int             count = 0;
-      pixman_box32_t *boxes = pixman_region32_rectangles(&repair, &count);
-      if (count > VT_OUTPUT_MAX_DAMAGE_RECTS) {
-        output->cached_damage[0] = *pixman_region32_extents(&repair);
-        output->n_damage_boxes = 1;
-      } else {
-        memcpy(output->cached_damage, boxes, count * sizeof(*boxes));
-        output->n_damage_boxes = count;
-      }
-
-      pixman_region32_fini(&repair);
-    }
-  }
-
-  const struct rn_box_u32_t canvas = {
-      .x = 0, .y = 0, .width = output->width, .height = output->height};
-  rn_canvas_set_bounds(egl->runara, &canvas);
-
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-  /* Buffer layers are imported once, with a current context, before drawing.
-   * Replacing or resizing a buffer re-imports it by giving it a new buffer
-   * attachment. */
-  struct vt_scene_t *scene = r->comp->scene;
-  for (size_t i = 0; i < scene->n_layers; i++) {
-    struct vt_output_layer_state_t *layer = &scene->layers[i];
-    if (layer->accepted || layer->type != VT_OUTPUT_LAYER_BUFFER || !layer->use)
-      continue;
-    struct vt_egl_buffer_t *buffer =
-        _egl_get_or_create_egl_buffer(r, layer->use->buf);
-    if (buffer && !buffer->rn_img_registered &&
-        _egl_buffer_use_is_ready(r, layer->use) &&
-        !renderer_import_buffer_egl(r, layer->use->buf, NULL))
-      VT_ERROR(r->comp->log, "Failed to import buffer layer %p.",
-               (void *)layer->use->buf);
-  }
+  return true;
 }
 
 static bool _egl_draw_texture(struct vt_renderer_t   *r,
@@ -2000,14 +1795,12 @@ static bool _egl_draw_texture(struct vt_renderer_t   *r,
   if (width <= 0 || height <= 0)
     return false;
 
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
-
   egl_buf->rn_img.uv[0] = (float)src_box->x / (float)width;
   egl_buf->rn_img.uv[1] = (float)src_box->y / (float)height;
   egl_buf->rn_img.uv[2] = (float)(src_box->x + src_box->width) / (float)width;
   egl_buf->rn_img.uv[3] = (float)(src_box->y + src_box->height) / (float)height;
 
-  rn_draw_texture(egl->runara, &egl_buf->rn_img,
+  rn_draw_texture(r->runara, &egl_buf->rn_img,
                   (struct rn_rect_t){.x = dst_box->x,
                                      .y = dst_box->y,
                                      .width = dst_box->width,
@@ -2037,8 +1830,18 @@ void renderer_draw_buffer_egl(struct vt_renderer_t   *r,
   if (!use || !_egl_buffer_use_is_ready(r, use))
     return;
 
-  if (_egl_draw_buffer(r, use->buf, use->buf->width, use->buf->height, src_box,
-                       dst_box))
+  struct vt_egl_buffer_t *buffer = _egl_get_or_create_egl_buffer(r, use->buf);
+  if (!buffer)
+    return;
+
+  if (!buffer->rn_img_registered &&
+      !renderer_import_buffer_egl(r, use->buf, NULL)) {
+    VT_ERROR(r->comp->log, "Failed to import buffer layer %p.", (void *)use->buf);
+    return;
+  }
+
+  if (_egl_draw_texture(r, buffer, use->buf->width, use->buf->height, src_box,
+                        dst_box))
     _egl_track_rendered_buffer_use(output, use);
 }
 
@@ -2169,57 +1972,18 @@ void renderer_draw_rect_egl(struct vt_renderer_t *r, float x, float y, float w,
     return;
   }
 
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
-  rn_draw_rect(egl->runara,
+  rn_draw_rect(r->runara,
                (struct rn_rect_t){.x = x, .y = y, .width = w, .height = h},
                _hex_to_rn_color(col));
 }
 
-void renderer_end_scene_egl(struct vt_renderer_t *r,
-                            struct vt_output_t   *output) {
+bool renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
-  (void)output;
-  if (!r || !r->impl.end_scene || !r->user_data) {
-    VT_ERROR(r->comp->log,
-             "Renderer backend not initialized before ending frame.");
-    return;
-  }
-
   struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
+  struct egl_output_state_t *egl_output = output->user_data_render;
 
-  rn_result_t res = rn_end(egl->runara);
-  if (res != RN_OK) {
-    VT_ERROR(r->comp->log, "Failed to end rendering with Runara: rn_end(): %s",
-             rn_result_to_str(res));
-  }
-}
-
-void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
-                            const pixman_box32_t *damaged, int32_t n_damaged) {
-  VT_PROFILE_SCOPE();
-  (void)damaged;
-  (void)n_damaged;
-
-  if (!r || !output)
-    return;
-
-  if (!r->user_data) {
-    VT_ERROR(r->comp->log,
-             "Renderer backend not initialized before ending frame.");
-    return;
-  }
-
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
-
-  struct egl_output_state_t *egl_output =
-      (struct egl_output_state_t *)output->user_data_render;
-
-  if (!egl || !egl_output || !output->render_surface)
-    return;
-
-  glDisable(GL_STENCIL_TEST);
-  glDisable(GL_SCISSOR_TEST);
-
+  bool skipped = rn_frame_skipped(r->runara);
+  rn_result_t result = rn_end(r->runara);
   if (egl_output->gpu_query_active) {
     glEndQuery(GL_TIME_ELAPSED);
     egl_output->gpu_query_active = false;
@@ -2227,86 +1991,26 @@ void renderer_end_frame_egl(struct vt_renderer_t *r, struct vt_output_t *output,
     egl_output->gpu_pending++;
   }
 
-  GLenum gl_err = glGetError();
-  if (gl_err != GL_NO_ERROR) {
-    VT_ERROR(r->comp->log,
-             "Rendering failed for output %p: GL error 0x%x",
-             (void *)output, gl_err);
-    egl_output->damage_count = 0;
-    return;
-  }
-
   EGLSyncKHR release_sync = EGL_NO_SYNC_KHR;
-  {
-    VT_PROFILE_SCOPE_NAMED("EGL release fence: create");
-    if (r->comp->have_proto_dmabuf_explicit_sync &&
-        egl->has_explicit_sync_support &&
-        _output_needs_release_fence(egl_output)) {
-      release_sync = eglCreateSyncKHR_ptr(
-          egl->egl_dsp, EGL_SYNC_NATIVE_FENCE_ANDROID, (EGLint[]){EGL_NONE});
-      if (release_sync == EGL_NO_SYNC_KHR) {
-        VT_ERROR(r->comp->log, "Failed to create output release fence.");
-        egl_output->damage_count = 0;
-        return;
-      }
-    }
-  }
-  EGLint *swap_rects = NULL;
-  int     n_rects = 0;
-  bool    swap_with_damage = (egl->has_swap_buffers_with_damage_khr ||
-                           egl->has_swap_buffers_with_damage_ext);
-  if (swap_with_damage) {
-    VT_PROFILE_SCOPE_NAMED("EGL damage: allocate and convert swap rectangles");
-    pixman_box32_t *rects =
-        pixman_region32_rectangles(&egl_output->frame_damage, &n_rects);
-    swap_rects = n_rects ? calloc(n_rects, 4 * sizeof(EGLint)) : NULL;
-    for (int i = 0; swap_rects && i < n_rects; i++) {
-      swap_rects[4 * i] = rects[i].x1;
-      swap_rects[4 * i + 1] = output->height - rects[i].y2;
-      swap_rects[4 * i + 2] = rects[i].x2 - rects[i].x1;
-      swap_rects[4 * i + 3] = rects[i].y2 - rects[i].y1;
+  if (r->comp->have_proto_dmabuf_explicit_sync && egl->has_explicit_sync_support &&
+      _output_needs_release_fence(egl_output)) {
+    /* a fence after the swap also covers the texture reads from this frame */
+    release_sync = eglCreateSyncKHR_ptr(
+        egl->egl_dsp, EGL_SYNC_NATIVE_FENCE_ANDROID, (EGLint[]){EGL_NONE});
+    if (release_sync == EGL_NO_SYNC_KHR) {
+      VT_ERROR(r->comp->log, "Failed to create output release fence.");
+      glFinish();
     }
   }
 
-  EGLBoolean swapped;
-  {
-    VT_PROFILE_SCOPE_NAMED("EGL presentation: swap buffers");
-    if (swap_with_damage && egl->has_swap_buffers_with_damage_khr)
-      swapped =
-          eglSwapBuffersWithDamageKHR_ptr(egl->egl_dsp, output->render_surface,
-                                          swap_rects, swap_rects ? n_rects : 0);
-    else if (swap_with_damage)
-      swapped =
-          eglSwapBuffersWithDamageEXT_ptr(egl->egl_dsp, output->render_surface,
-                                          swap_rects, swap_rects ? n_rects : 0);
-    else
-      swapped = eglSwapBuffers(egl->egl_dsp, output->render_surface);
+  _egl_record_surface_release_fences(r, output, release_sync);
+  if (result != RN_OK) {
+    VT_ERROR(r->comp->log, "rn_end failed: %s", rn_result_to_str(result));
+    return false;
   }
-  {
-    VT_PROFILE_SCOPE_NAMED("EGL presentation: release fences");
-    if (!_egl_record_surface_release_fences(r, output, release_sync, swapped))
-      VT_ERROR(r->comp->log, "Failed to record output release fences.");
-  }
-  {
-    VT_PROFILE_SCOPE_NAMED("EGL damage: save history and cleanup");
-    free(swap_rects);
-    if (swapped && egl->has_buffer_age) {
-      pixman_region32_copy(&egl_output->damage_history[egl_output->damage_next],
-                           &egl_output->frame_damage);
-      egl_output->damage_next =
-          (egl_output->damage_next + 1) % EGL_DAMAGE_HISTORY;
-      if (egl_output->damage_count < EGL_DAMAGE_HISTORY)
-        egl_output->damage_count++;
-    } else {
-      egl_output->damage_count = 0;
-    }
-  }
-  if (!swapped) {
-    VT_ERROR(r->comp->log,
-             "eglSwapBuffers failed for output %p: EGL error 0x%x",
-             (void *)output, eglGetError());
-    return;
-  }
+
+  output->frame_rendered = !skipped;
+  return true;
 }
 
 bool renderer_destroy_egl(struct vt_renderer_t *r) {
@@ -2333,8 +2037,10 @@ bool renderer_destroy_egl(struct vt_renderer_t *r) {
   struct egl_surface_texture_t *texture, *tmp;
   wl_list_for_each_safe(texture, tmp, &egl->surface_textures, link)
       vt_surface_addon_destroy(&texture->addon);
-  if (egl->runara)
-    rn_state_fini(egl->runara);
+  if (r->runara) {
+    rn_state_fini(r->runara);
+    r->runara = NULL;
+  }
 
   eglMakeCurrent(egl->egl_dsp, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   if (egl->egl_ctx != EGL_NO_CONTEXT) {

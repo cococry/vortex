@@ -29,7 +29,9 @@
 #include "core/scene.h"
 #include "core_types.h"
 #include "src/core/buffer.h"
+#include "src/render/renderer.h"
 #include <drm/drm_fourcc.h>
+#include <runara/runara.h>
 
 static int32_t output_x_ptr = 0;
 
@@ -235,7 +237,6 @@ bool vt_output_resize_background(struct vt_output_t *output) {
   if (output->background.node->use == old)
     vt_output_set_background(output, NULL);
   vt_buffer_use_unref(&old);
-  output->needs_damage_rebuild = true;
   return true;
 }
 
@@ -245,8 +246,6 @@ void vt_output_damage_whole(struct vt_output_t *output) {
 
   pixman_region32_union_rect(&output->damage, &output->damage, 0, 0,
                              output->width, output->height);
-  output->needs_damage_rebuild = true;
-
   vt_comp_schedule_repaint(output->backend->comp, output);
 }
 
@@ -256,16 +255,9 @@ bool vt_output_damage_intersects(const struct vt_output_t *output,
   if (box->width <= 0 || box->height <= 0)
     return false;
 
-  int64_t right = (int64_t)box->x + box->width;
-  int64_t bottom = (int64_t)box->y + box->height;
-  for (int i = 0; i < output->n_damage_boxes; i++) {
-    const pixman_box32_t *damage = &output->cached_damage[i];
-    if (box->x < damage->x2 && right > damage->x1 && box->y < damage->y2 &&
-        bottom > damage->y1)
-      return true;
-  }
-
-  return false;
+  return rn_damage_intersects(output->backend->comp->renderer->runara,
+                              (struct rn_rect_t){box->x, box->y, box->width,
+                                                 box->height});
 }
 
 void vt_output_invalidate_layer_plan(struct vt_output_t *output) {

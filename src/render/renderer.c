@@ -51,21 +51,17 @@ void vt_renderer_implement(struct vt_renderer_t       *renderer,
         .drop_context = renderer_drop_context_egl,
         .supports_explicit_sync = renderer_supports_explicit_sync_egl,
         .set_vsync = renderer_set_vsync_egl,
-        .composite_pass = renderer_composite_pass_egl,
-        .stencil_damage_pass = renderer_stencil_damage_pass_egl,
         .set_clear_color = renderer_set_clear_color_egl,
         .clear_color_buffer = renderer_clear_color_buffer_egl,
         .begin_frame = renderer_begin_frame_egl,
-        .begin_scene = renderer_begin_scene_egl,
         .draw_buffer = renderer_draw_buffer_egl,
         .draw_surface = renderer_draw_surface_egl,
         .draw_surface_simple = renderer_draw_surface_simple_egl,
         .draw_rect = renderer_draw_rect_egl,
         .end_frame = renderer_end_frame_egl,
-        .end_scene = renderer_end_scene_egl,
         .destroy = renderer_destroy_egl};
     VT_INFO(renderer->comp->log,
-            "Implemented OpenGL renderer (Runara v4.0.1, OpenGL 3.3 backend).");
+            "Implemented OpenGL renderer (Runara 5.0.0, OpenGL 3.3 backend).");
   }
 #endif
 #if VT_HAS_VULKAN
@@ -85,21 +81,17 @@ void vt_renderer_implement(struct vt_renderer_t       *renderer,
         .drop_context = renderer_drop_context_vk,
         .supports_explicit_sync = renderer_supports_explicit_sync_vk,
         .set_vsync = renderer_set_vsync_vk,
-        .composite_pass = renderer_composite_pass_vk,
-        .stencil_damage_pass = renderer_stencil_damage_pass_vk,
         .set_clear_color = renderer_set_clear_color_vk,
         .clear_color_buffer = renderer_clear_color_buffer_vk,
         .begin_frame = renderer_begin_frame_vk,
-        .begin_scene = renderer_begin_scene_vk,
         .draw_buffer = renderer_draw_buffer_vk,
         .draw_surface = renderer_draw_surface_vk,
         .draw_surface_simple = renderer_draw_surface_simple_vk,
         .draw_rect = renderer_draw_rect_vk,
         .end_frame = renderer_end_frame_vk,
-        .end_scene = renderer_end_scene_vk,
         .destroy = renderer_destroy_vk};
     VT_INFO(renderer->comp->log,
-            "Implemented Vulkan renderer (Runara v4.0.1, Vulkan 1.0 backend).");
+            "Implemented Vulkan renderer (Runara 5.0.0, Vulkan backend).");
   }
 #elif !VT_HAS_OPENGL
 #error "No renderer is enabled."

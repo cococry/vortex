@@ -70,17 +70,9 @@ void renderer_set_clear_color_vk(struct vt_renderer_t *r,
 void renderer_clear_color_buffer_vk(struct vt_renderer_t *r,
                                     struct vt_output_t   *output);
 
-void renderer_stencil_damage_pass_vk(struct vt_renderer_t *r,
-                                     struct vt_output_t   *output);
-
-void renderer_composite_pass_vk(struct vt_renderer_t *r,
-                                struct vt_output_t   *output);
-
-void renderer_begin_frame_vk(struct vt_renderer_t *r,
-                             struct vt_output_t   *output);
-
-void renderer_begin_scene_vk(struct vt_renderer_t *r,
-                             struct vt_output_t   *output);
+bool renderer_begin_frame_vk(struct vt_renderer_t *r,
+                              struct vt_output_t   *output,
+                              const struct rn_damage_t *damage);
 
 void renderer_draw_buffer_vk(struct vt_renderer_t   *r,
                              struct vt_output_t     *output,
@@ -102,9 +94,6 @@ void renderer_draw_surface_simple_vk(struct vt_renderer_t *r,
 void renderer_draw_rect_vk(struct vt_renderer_t *r, float x, float y, float w,
                            float h, uint32_t col);
 
-void renderer_end_scene_vk(struct vt_renderer_t *r, struct vt_output_t *output);
-
-void renderer_end_frame_vk(struct vt_renderer_t *r, struct vt_output_t *output,
-                           const pixman_box32_t *damaged, int32_t n_damaged);
+bool renderer_end_frame_vk(struct vt_renderer_t *r, struct vt_output_t *output);
 
 bool renderer_destroy_vk(struct vt_renderer_t *r);

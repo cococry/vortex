@@ -24,6 +24,7 @@
 #include "core/buffer.h"
 #include "pixman.h"
 #include "src/core/compositor.h"
+#include <runara/runara.h>
 #include "src/core/core_types.h"
 #include "src/core/profiling.h"
 #include "src/protocols/xdg_shell.h"
@@ -408,10 +409,6 @@ static void _composite_pass(struct vt_scene_t  *scene,
 
   struct vt_renderer_t *r = scene->renderer;
 
-  r->impl.composite_pass(r, output);
-
-  r->impl.begin_scene(r, output);
-
   if (r->impl.set_clear_color)
     r->impl.set_clear_color(
         r, output,
@@ -427,8 +424,6 @@ static void _composite_pass(struct vt_scene_t  *scene,
     if (cursor && cursor->mapped && !wl_list_empty(&cursor->frame_callbacks))
       vt_output_track_presented_surface(output, cursor);
   }
-
-  r->impl.end_scene(r, output);
 }
 
 static void _scene_node_get_size(struct vt_scene_node_t *node, int32_t *o_w,
@@ -576,7 +571,6 @@ void vt_scene_damage_box(struct vt_compositor_t *comp,
       continue;
     pixman_region32_union_rect(&output->damage, &output->damage, x1 - output->x,
                                y1 - output->y, x2 - x1, y2 - y1);
-    output->needs_damage_rebuild = true;
     vt_comp_schedule_repaint(comp, output);
   }
 }
@@ -800,6 +794,7 @@ void vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
   assert(scene && scene->renderer && output);
   scene->n_layers = 0;
+  output->frame_rendered = false;
 
   _scene_accumulate_layers(scene, output);
 
@@ -835,30 +830,34 @@ void vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output) {
 
     pixman_region32_intersect_rect(&output->damage, &output->damage, 0, 0,
                                    output->width, output->height);
-    int             count;
-    pixman_box32_t *rects = pixman_region32_rectangles(&output->damage, &count);
+    int                   count;
+    const pixman_box32_t *rects =
+        pixman_region32_rectangles(&output->damage, &count);
 
     /* collapse damage into one rect if the disjoint rectangles exceed
      * VT_OUTPUT_MAX_DAMAGE_RECTS */
     if (count > VT_OUTPUT_MAX_DAMAGE_RECTS) {
-      output->cached_damage[0] = *pixman_region32_extents(&output->damage);
-      output->n_damage_boxes = 1;
-    } else {
-      memcpy(output->cached_damage, rects, count * sizeof(*rects));
-      output->n_damage_boxes = count;
+      rects = pixman_region32_extents(&output->damage);
+      count = 1;
     }
 
-    output->needs_damage_rebuild = false;
-    r->impl.begin_frame(r, output);
+    struct rn_damage_rect_t regions[VT_OUTPUT_MAX_DAMAGE_RECTS];
+    for (int i = 0; i < count; i++) {
+      regions[i] = (struct rn_damage_rect_t){rects[i].x1, rects[i].y1,
+                                             rects[i].x2 - rects[i].x1,
+                                             rects[i].y2 - rects[i].y1};
+    }
 
-    /* prepares the stencil mask that prevents subsequent real pixel-writes
-     * outside of damage */
-    r->impl.stencil_damage_pass(r, output);
+    const struct rn_damage_t damage = {.rects = regions, .count = count};
+    if (!r->impl.begin_frame(r, output, &damage))
+      return;
 
     _composite_pass(scene, output);
 
-    r->impl.end_frame(r, output, output->cached_damage, output->n_damage_boxes);
+    if (!r->impl.end_frame(r, output))
+      return;
   }
+
   output->had_scanout_layers = has_scanout;
 
   pixman_region32_clear(&output->damage);

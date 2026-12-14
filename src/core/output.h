@@ -96,6 +96,8 @@ struct vt_output_t {
   uint32_t format, id;
 
   bool needs_repaint;
+  /* a swapped buffer, or an external image ready for scanout */
+  bool frame_rendered;
   bool cursor_dirty;
   bool resize_pending;
 
@@ -105,9 +107,6 @@ struct vt_output_t {
 
   pixman_region32_t damage;
 
-  pixman_box32_t cached_damage[VT_OUTPUT_MAX_DAMAGE_RECTS];
-  int32_t        n_damage_boxes;
-  bool           needs_damage_rebuild;
   bool           had_scanout_layers;
   uint64_t       layer_plan_generation;
 

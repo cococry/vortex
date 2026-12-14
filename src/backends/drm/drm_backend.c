@@ -3367,7 +3367,8 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
   VT_TRACE(comp->log, "Handling frame...");
 
   if (drm_output->needs_compositing) {
-    if (!_drm_output_add_composition_layer(drm, drm_output, output)) {
+    if (!output->frame_rendered ||
+        !_drm_output_add_composition_layer(drm, drm_output, output)) {
       _drm_layers_finish(drm_output, &drm_output->frame_layers, -1);
 
       output->needs_repaint = true;

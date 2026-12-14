@@ -76,11 +76,13 @@ typedef struct {
 } wayland_backend_state_t;
 
 typedef struct {
-  struct wl_surface   *parent_surface;
-  struct xdg_surface  *parent_xdg_surface;
-  struct xdg_toplevel *parent_xdg_toplevel;
-  struct wl_callback  *parent_frame_cb;
-  int32_t              pending_width, pending_height;
+  struct wl_surface      *parent_surface;
+  struct xdg_surface     *parent_xdg_surface;
+  struct xdg_toplevel    *parent_xdg_toplevel;
+  struct wl_callback     *parent_frame_cb;
+  struct wl_event_source *frame_timer;
+  bool                    frame_pending, frame_timer_pending;
+  int32_t                 pending_width, pending_height;
 } wayland_output_state_t;
 
 typedef struct {
@@ -156,6 +158,8 @@ static void _wl_parent_xdg_toplevel_close(void                *data,
 
 static int _wl_parent_dispatch(int fd, uint32_t mask, void *data);
 
+static void _wl_output_frame_done(struct vt_output_t *output, uint32_t time);
+static int  _wl_output_frame_timer(void *data);
 static void _wl_parent_frame_done(void *data, struct wl_callback *wl_callback,
                                   uint32_t time);
 
@@ -353,7 +357,6 @@ static void _output_handle_render_resize(struct vt_output_t *output, int32_t w,
     output->height = h;
     r->impl.resize_renderable_output(r, output, w, h);
     output->resize_pending = true;
-    output->needs_damage_rebuild = true;
   }
   if (output->backend->on_output_change)
     output->backend->on_output_change(output->backend, output);
@@ -461,31 +464,42 @@ static int _wl_parent_dispatch(int fd, uint32_t mask, void *data) {
   return 0;
 }
 
-static void _wl_parent_frame_done(void *data, struct wl_callback *wl_callback,
-                                  uint32_t time) {
+static void _wl_output_frame_done(struct vt_output_t *output, uint32_t time) {
   VT_PROFILE_SCOPE();
-  if (!wl_callback || !data)
-    return;
-  struct vt_output_t *output = (struct vt_output_t *)data;
-
-  wayland_backend_state_t *wl =
-      BACKEND_DATA(output->backend, wayland_backend_state_t);
   wayland_output_state_t *wl_output =
       BACKEND_DATA(output, wayland_output_state_t);
   struct vt_compositor_t *comp = output->backend->comp;
-  if (!wl || !comp)
-    return;
-
-  // first clean up the previously used data
-  wl_callback_destroy(wl_callback);
-
-  if (wl_output->parent_frame_cb == wl_callback)
-    wl_output->parent_frame_cb = NULL;
-
+  wl_output->frame_pending = false;
   vt_comp_frame_done(comp, output, time);
 
   if (output->needs_repaint)
     vt_comp_schedule_repaint(comp, output);
+}
+
+static int _wl_output_frame_timer(void *data) {
+  VT_PROFILE_SCOPE();
+  struct vt_output_t *output = data;
+  wayland_output_state_t *wl_output =
+      BACKEND_DATA(output, wayland_output_state_t);
+  wl_output->frame_timer_pending = false;
+  _wl_output_frame_done(output, vt_util_get_time_msec());
+  return 0;
+}
+
+static void _wl_parent_frame_done(void *data, struct wl_callback *wl_callback,
+                                  uint32_t time) {
+  VT_PROFILE_SCOPE();
+  struct vt_output_t *output = data;
+  wayland_output_state_t *wl_output =
+      BACKEND_DATA(output, wayland_output_state_t);
+  wl_callback_destroy(wl_callback);
+  wl_output->parent_frame_cb = NULL;
+  if (wl_output->frame_timer_pending) {
+    wl_event_source_timer_update(wl_output->frame_timer, 0);
+    wl_output->frame_timer_pending = false;
+  }
+
+  _wl_output_frame_done(output, time);
 }
 
 static bool _wl_backend_init_active_outputs(struct vt_backend_t *backend) {
@@ -654,7 +668,6 @@ static bool _wl_backend_create_output(struct vt_backend_t *backend,
     return false;
   }
 
-  output->needs_damage_rebuild = true;
   output->cursor_mode = VT_CURSOR_MODE_SOFTWARE;
 
   pixman_region32_init(&output->damage);
@@ -739,6 +752,9 @@ static bool _wl_backend_destroy_output(struct vt_backend_t *backend,
     wl_callback_destroy(wl_output->parent_frame_cb);
     wl_output->parent_frame_cb = NULL;
   }
+
+  if (wl_output->frame_timer)
+    wl_event_source_remove(wl_output->frame_timer);
 
   // EGL owns a native window referring to parent_surface.
   if (!backend->comp->renderer->impl.destroy_renderable_output(
@@ -1080,7 +1096,25 @@ static bool backend_handle_frame_wl(struct vt_backend_t *backend,
     return false;
 
   wayland_backend_state_t *wl = BACKEND_DATA(backend, wayland_backend_state_t);
+  wayland_output_state_t *wl_output =
+      BACKEND_DATA(output, wayland_output_state_t);
 
+  if (!output->frame_rendered) {
+    /* the parent might not repaint without a swap, so we pace these frames */
+    if (!wl_output->frame_timer)
+      wl_output->frame_timer = wl_event_loop_add_timer(
+          backend->comp->wl.evloop, _wl_output_frame_timer, output);
+
+    int32_t delay =
+        output->refresh_rate > 0 ? 1000.0f / output->refresh_rate : 17;
+    if (!wl_output->frame_timer ||
+        wl_event_source_timer_update(wl_output->frame_timer, VT_MAX(1, delay)) < 0)
+      return false;
+
+    wl_output->frame_timer_pending = true;
+  }
+
+  wl_output->frame_pending = true;
   if (!_wl_parent_flush(wl))
     return false;
 
@@ -1135,7 +1169,7 @@ static bool backend_prepare_output_frame_wl(struct vt_backend_t *backend,
   wayland_output_state_t *wl_output =
       BACKEND_DATA(output, wayland_output_state_t);
 
-  if (wl_output->parent_frame_cb)
+  if (wl_output->frame_pending)
     return false;
 
   if (wl_output->pending_width > 0 && wl_output->pending_height > 0) {
@@ -1144,6 +1178,10 @@ static bool backend_prepare_output_frame_wl(struct vt_backend_t *backend,
     if (w != (int32_t)output->width || h != (int32_t)output->height)
       _output_handle_render_resize(output, w, h);
   }
+
+  /* a skipped frame leaves the parent's uncommitted callback pending */
+  if (wl_output->parent_frame_cb)
+    return true;
 
   wl_output->parent_frame_cb = wl_surface_frame(wl_output->parent_surface);
   if (!wl_output->parent_frame_cb)

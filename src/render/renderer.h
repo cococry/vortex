@@ -29,6 +29,8 @@
 
 struct vt_buffer_t;
 struct vt_dmabuf_attr_t;
+struct rn_state_t;
+struct rn_damage_t;
 
 enum vt_rendering_backend_t {
   VT_RENDERING_BACKEND_INVALID = 0,
@@ -68,11 +70,8 @@ struct vt_renderer_interface_t {
                              struct vt_output_t   *output);
   void (*set_clear_color)(struct vt_renderer_t *r, struct vt_output_t *output,
                           uint32_t col);
-  void (*stencil_damage_pass)(struct vt_renderer_t *r,
-                              struct vt_output_t   *output);
-  void (*composite_pass)(struct vt_renderer_t *r, struct vt_output_t *output);
-  void (*begin_scene)(struct vt_renderer_t *r, struct vt_output_t *output);
-  void (*begin_frame)(struct vt_renderer_t *r, struct vt_output_t *output);
+  bool (*begin_frame)(struct vt_renderer_t *r, struct vt_output_t *output,
+                      const struct rn_damage_t *damage);
   void (*draw_buffer)(struct vt_renderer_t *r, struct vt_output_t *output,
                       struct vt_buffer_use_t *use, struct vt_box_t *src_box,
                       struct vt_box_t *dst_box);
@@ -85,9 +84,7 @@ struct vt_renderer_interface_t {
 
   void (*draw_rect)(struct vt_renderer_t *r, float x, float y, float w, float h,
                     uint32_t col);
-  void (*end_scene)(struct vt_renderer_t *r, struct vt_output_t *output);
-  void (*end_frame)(struct vt_renderer_t *r, struct vt_output_t *output,
-                    const pixman_box32_t *damaged, int32_t n_damaged);
+  bool (*end_frame)(struct vt_renderer_t *r, struct vt_output_t *output);
   bool (*destroy)(struct vt_renderer_t *r);
 };
 
@@ -99,6 +96,7 @@ struct vt_renderer_t {
   void                       *user_data;
 
   struct vt_backend_t *backend;
+  struct rn_state_t   *runara;
 
   uint32_t _desired_render_buffer_format;
   dev_t    device;
