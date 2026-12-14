@@ -33,6 +33,7 @@
 #include "src/core/util.h"
 #include "src/input/wl_seat.h"
 #include "src/protocols/pointer_constraints.h"
+#include "src/protocols/presentation.h"
 #include "src/protocols/keyboard_shortcuts_inhibit.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/surface_release.h"
@@ -532,6 +533,7 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
   vt_proto_viewporter_surface_destroy(surf);
   vt_proto_fractional_scale_surface_destroy(surf);
   vt_proto_surface_outputs_forget_surface(surf);
+  vt_proto_presentation_discard(&surf->presentation_feedbacks);
   surf->res = NULL;
 
   struct vt_seat_t *seat = surf->comp->seat;

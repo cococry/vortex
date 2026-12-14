@@ -23,6 +23,7 @@
 #include "output.h"
 #include "core/util.h"
 #include "src/core/profiling.h"
+#include "src/protocols/presentation.h"
 #include "src/protocols/wl_output.h"
 #include "src/protocols/xdg_shell.h"
 
@@ -69,6 +70,7 @@ struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,
 
   wl_list_init(&output->link_global);
   wl_list_init(&output->link_local);
+  wl_list_init(&output->presentation_feedbacks);
   wl_list_init(&output->proto.resources);
   wl_list_init(&output->proto.xdg_outputs);
   wl_list_init(&output->proto.surface_memberships);
@@ -82,6 +84,7 @@ struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,
 void vt_output_fini(struct vt_output_t *output) {
   assert(output && output->backend && output->backend->comp);
 
+  vt_proto_presentation_discard(&output->presentation_feedbacks);
   vt_proto_wl_output_fini(output);
 
   if (output->background.owner) {

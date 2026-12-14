@@ -28,6 +28,7 @@
 #include "src/core/util.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/pointer_constraints.h"
+#include "src/protocols/presentation.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/surface_release.h"
 #include "src/protocols/wl_subcompositor.h"
@@ -287,6 +288,11 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
       return false;
   }
 
+  vt_proto_presentation_discard(&surf->presentation_feedbacks);
+  wl_list_insert_list(&surf->presentation_feedbacks,
+                      &cu->state.presentation_feedbacks);
+  wl_list_init(&cu->state.presentation_feedbacks);
+
   vt_subsurface_apply_stacking(cu);
 
   vt_scene_node_mark_geometry_dirty(surf->scene_node);
@@ -294,6 +300,28 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   vt_surface_set_mapped(surf, surf->current_buf_use != NULL);
   if (surf->pointer_constraint)
     vt_proto_pointer_constraints_apply(cu);
+
+  if (!wl_list_empty(&surf->presentation_feedbacks)) {
+    if (!vt_surface_effectively_mapped(surf)) {
+      vt_proto_presentation_discard(&surf->presentation_feedbacks);
+    } else if (!pixman_region32_not_empty(&surf->applied.damage)) {
+      if (vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR)) {
+        struct vt_seat_t *seat = surf->comp->seat;
+        if (seat && seat->cursor_box_valid && seat->cursor_output_surface == surf)
+          vt_scene_damage_box(surf->comp, &seat->cursor_box);
+      } else {
+        struct vt_output_t *output =
+            vt_scene_node_primary_output(surf->comp, surf->scene_node);
+        if (output) {
+          const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
+          int32_t x = VT_MAX(box->x, output->x) - output->x;
+          int32_t y = VT_MAX(box->y, output->y) - output->y;
+          pixman_region32_union_rect(&output->damage, &output->damage, x, y, 1, 1);
+          vt_comp_schedule_repaint(surf->comp, output);
+        }
+      }
+    }
+  }
 
   if (surf->proto_state.linux_dmabuf_v1)
     vt_proto_linux_dmabuf_v1_update_surface_feedback(surf);

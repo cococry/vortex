@@ -81,6 +81,7 @@ struct vt_surface_state_pending_t {
 
   struct wl_list frame_callbacks;
   struct wl_list release_callbacks;
+  struct wl_list presentation_feedbacks;
 
   struct vt_buffer_release_t *buffer_release;
 };
@@ -180,6 +181,7 @@ struct vt_surface_t {
   } subsurface;
 
   struct wl_list frame_callbacks;
+  struct wl_list presentation_feedbacks;
 };
 
 bool vt_surface_init(struct vt_surface_t *surf);

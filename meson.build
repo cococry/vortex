@@ -268,6 +268,11 @@ protocols = {
     'fractional-scale-v1-server-protocol.h',
     'fractional-scale-v1-protocol.c',
   ],
+  'presentation-time': [
+    protocols_dir / 'stable/presentation-time/presentation-time.xml',
+    'presentation-time-server-protocol.h',
+    'presentation-time-protocol.c',
+  ],
   'viewporter': [
     protocols_dir / 'stable/viewporter/viewporter.xml',
     'viewporter-server-protocol.h',
@@ -455,6 +460,7 @@ vortex_src = files(
   'src/protocols/linux_drm_syncobj.c',
   'src/protocols/wl_surface.c',
   'src/protocols/viewporter.c',
+  'src/protocols/presentation.c',
   'src/protocols/fractional_scale.c',
   'src/protocols/surface_outputs.c',
   'src/protocols/surface_release.c',

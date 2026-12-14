@@ -82,6 +82,7 @@ struct vt_output_t {
   struct vt_output_implementation_t *impl;
 
   struct wl_list       presented_surfaces;
+  struct wl_list presentation_feedbacks;
   struct wl_list       link_local, link_global;
   struct vt_backend_t *backend;
   void                *native_window;

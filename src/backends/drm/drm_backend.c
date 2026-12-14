@@ -62,6 +62,7 @@
 #include "core/util.h"
 #include "input/wl_seat.h"
 #include "protocols/linux_dmabuf.h"
+#include "src/protocols/presentation.h"
 #include "protocols/linux_drm_syncobj.h"
 #include "protocols/linux_explicit_sync.h"
 #include "protocols/wl_output.h"
@@ -632,7 +633,6 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
                                    unsigned int usec, void *data) {
   VT_PROFILE_SCOPE();
   (void)fd;
-  (void)frame;
 
   struct vt_output_t *output = (struct vt_output_t *)data;
   if (!output || !output->user_data || !output->backend ||
@@ -672,6 +672,22 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
   }
 
   _drm_complete_pending(drm_output);
+
+  uint64_t previous = drm_output->presentation_sequence;
+  uint64_t sequence = (previous & UINT64_C(0xffffffff00000000)) | frame;
+  if ((uint32_t)previous > frame && (uint32_t)previous - frame > INT32_MAX)
+    sequence += UINT64_C(1) << 32;
+
+  drm_output->presentation_sequence = sequence;
+  if (frame_commit && !wl_list_empty(&output->presentation_feedbacks)) {
+    struct timespec shown = {.tv_sec = sec, .tv_nsec = usec * 1000u};
+    if (!drm_output->drm_backend->caps[VT_DRM_CAP_MONOTONIC_TIMESTAMP] ||
+        (!sec && !usec) || usec >= 1000000)
+      clock_gettime(CLOCK_MONOTONIC, &shown);
+
+    vt_proto_presentation_presented(output, shown.tv_sec, shown.tv_nsec, sequence,
+                                    drm_output->presentation_vsync, true);
+  }
 
   if (!drm_output->connector_seen) {
     _drm_destroy_output_for_device(drm_output->drm_backend, output);
@@ -3434,6 +3450,8 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
   drm_output->pending_valid = true;
   drm_output->needs_modeset = false;
   drm_output->pending_out_fence_fd = commit.out_fence_fd;
+  drm_output->presentation_vsync = !commit.async;
+  vt_proto_presentation_submit(output);
 
   if (cursor_submitted)
     output->cursor_dirty = false;
@@ -3448,6 +3466,21 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
     }
   } else {
     _drm_complete_pending(drm_output);
+
+    if (!wl_list_empty(&output->presentation_feedbacks)) {
+      uint64_t sequence = 0, ns = 0;
+      struct timespec shown;
+      if (drm->caps[VT_DRM_CAP_MONOTONIC_TIMESTAMP] &&
+          drmCrtcGetSequence(drm->drm_fd, drm_output->crtc->id, &sequence, &ns) == 0) {
+        shown = (struct timespec){.tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000};
+        drm_output->presentation_sequence = sequence;
+      } else {
+        clock_gettime(CLOCK_MONOTONIC, &shown);
+      }
+
+      vt_proto_presentation_presented(output, shown.tv_sec, shown.tv_nsec,
+                                      sequence, false, false);
+    }
 
     uint32_t t = vt_util_get_time_msec();
     if (!was_bootstrapped) {
@@ -3583,7 +3616,9 @@ static bool _drm_verify_caps(struct vt_drm_backend_state_t *drm) {
   if (drmGetCap(drm->drm_fd, DRM_CAP_CRTC_IN_VBLANK_EVENT, &cap) != 0 || !cap)
     VT_WARN(drm->comp->log, "DRM_CRTC_IN_VBLANK_EVENT unsupported");
 
-  if (drmGetCap(drm->drm_fd, DRM_CAP_TIMESTAMP_MONOTONIC, &cap) != 0 || !cap)
+  drm->caps[VT_DRM_CAP_MONOTONIC_TIMESTAMP] =
+      drmGetCap(drm->drm_fd, DRM_CAP_TIMESTAMP_MONOTONIC, &cap) == 0 && cap;
+  if (!drm->caps[VT_DRM_CAP_MONOTONIC_TIMESTAMP])
     VT_WARN(drm->comp->log, "DRM_CAP_TIMESTAMP_MONOTONIC unsupported");
 
   VT_TRACE(drm->comp->log, "ADDFB2 modifiers %s",

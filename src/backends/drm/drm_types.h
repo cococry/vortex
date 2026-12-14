@@ -88,6 +88,7 @@ struct vt_drm_crtc_t {
 enum {
   VT_DRM_CAP_ATOMIC_MODESET = 0,
   VT_DRM_CAP_ADDFB2_MODIFIERS,
+  VT_DRM_CAP_MONOTONIC_TIMESTAMP,
   VT_DRM_CAP_TEARING_PAGE_FLIPS,
   VT_DRM_CAP__COUNT,
 };
@@ -293,6 +294,8 @@ struct vt_drm_output_state_t {
 
   bool needs_modeset;
   bool flip_inflight;
+  bool presentation_vsync;
+  uint64_t presentation_sequence;
 
   // kernel flip timestamps, summarized at teardown
   struct {

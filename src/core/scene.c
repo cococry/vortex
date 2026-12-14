@@ -362,7 +362,9 @@ static void _scene_render_layers(struct vt_scene_t  *scene,
       continue;
 
     if (!vt_output_damage_intersects(output, &layer->dst)) {
-      if (layer->surface && !wl_list_empty(&layer->surface->frame_callbacks))
+      if (layer->surface &&
+          (!wl_list_empty(&layer->surface->frame_callbacks) ||
+           !wl_list_empty(&layer->surface->presentation_feedbacks)))
         vt_output_track_presented_surface(output, layer->surface);
       continue;
     }
@@ -409,7 +411,8 @@ static void _scene_render_cursor(struct vt_scene_t  *scene,
                                    cursor->applied.height};
       if (vt_output_damage_intersects(output, &box))
         r->impl.draw_surface_simple(r, output, cursor, box.x, box.y);
-      else if (!wl_list_empty(&cursor->frame_callbacks))
+      else if (!wl_list_empty(&cursor->frame_callbacks) ||
+               !wl_list_empty(&cursor->presentation_feedbacks))
         vt_output_track_presented_surface(output, cursor);
     }
   }
@@ -434,7 +437,9 @@ static void _composite_pass(struct vt_scene_t  *scene,
     _scene_render_cursor(scene, output);
   } else {
     struct vt_surface_t *cursor = vt_seat_get_cursor_image(r->comp->seat).surf;
-    if (cursor && cursor->mapped && !wl_list_empty(&cursor->frame_callbacks))
+    if (cursor && cursor->mapped &&
+        (!wl_list_empty(&cursor->frame_callbacks) ||
+         !wl_list_empty(&cursor->presentation_feedbacks)))
       vt_output_track_presented_surface(output, cursor);
   }
 }
@@ -1142,6 +1147,54 @@ void vt_scene_invalidate_layer_plans(struct vt_compositor_t *comp) {
   }
 }
 
+bool vt_scene_frame_surface_visible(struct vt_scene_t *scene,
+                                    struct vt_surface_t *surf) {
+  pixman_region32_t covered, opaque;
+  pixman_region32_init(&covered);
+  pixman_region32_init(&opaque);
+
+  bool visible = false;
+  for (size_t i = scene->n_layers; i > 0; i--) {
+    struct vt_output_layer_state_t *layer = &scene->layers[i - 1];
+    struct vt_surface_t *above = layer->surface;
+    if (!above)
+      continue;
+
+    const struct vt_box_t *dst = &layer->dst;
+    pixman_box32_t rect = {dst->x, dst->y, dst->x + dst->width,
+                           dst->y + dst->height};
+    if (above == surf) {
+      visible = pixman_region32_contains_rectangle(&covered, &rect) != PIXMAN_REGION_IN;
+      break;
+    }
+
+    struct vt_shm_attr_t shm = {0};
+    struct vt_dmabuf_attr_t dmabuf = {0};
+    struct vt_buffer_t *buffer = vt_surface_get_buffer(above);
+    bool solid = (vt_buffer_get_shm(buffer, &shm) &&
+                  (shm.format == WL_SHM_FORMAT_XRGB8888 ||
+                   shm.format == WL_SHM_FORMAT_RGB565)) ||
+                 (vt_buffer_get_dmabuf(buffer, &dmabuf) &&
+                  (dmabuf.format == DRM_FORMAT_XRGB8888 ||
+                   dmabuf.format == DRM_FORMAT_XBGR8888 ||
+                   dmabuf.format == DRM_FORMAT_RGB565));
+    if (solid) {
+      pixman_region32_union_rect(&covered, &covered, dst->x, dst->y,
+                                 dst->width, dst->height);
+    } else {
+      const struct vt_box_t *src = &layer->src;
+      pixman_region32_intersect_rect(&opaque, &above->applied.opaque_region,
+                                     src->x, src->y, src->width, src->height);
+      pixman_region32_translate(&opaque, dst->x - src->x, dst->y - src->y);
+      pixman_region32_union(&covered, &covered, &opaque);
+    }
+  }
+
+  pixman_region32_fini(&opaque);
+  pixman_region32_fini(&covered);
+  return visible;
+}
+
 bool vt_scene_surface_visible(struct vt_surface_t *surf) {
   if (!surf->scene_node || !vt_surface_effectively_mapped(surf))
     return false;
@@ -1149,9 +1202,6 @@ bool vt_scene_surface_visible(struct vt_surface_t *surf) {
   struct vt_compositor_t *comp = surf->comp;
   struct vt_box_t bounds = *vt_scene_node_get_global_bounds(surf->scene_node);
   struct vt_scene_t scene = {.root = comp->scene->root, .renderer = comp->renderer};
-  pixman_region32_t covered, opaque;
-  pixman_region32_init(&covered);
-  pixman_region32_init(&opaque);
 
   bool visible = false;
   struct vt_output_t *output;
@@ -1160,49 +1210,12 @@ bool vt_scene_surface_visible(struct vt_surface_t *surf) {
       continue;
 
     _scene_accumulate_layers(&scene, output);
-    pixman_region32_clear(&covered);
-    for (size_t i = scene.n_layers; i > 0; i--) {
-      struct vt_output_layer_state_t *layer = &scene.layers[i - 1];
-      struct vt_surface_t *above = layer->surface;
-      if (!above)
-        continue;
-
-      const struct vt_box_t *dst = &layer->dst;
-      pixman_box32_t rect = {dst->x, dst->y, dst->x + dst->width,
-                             dst->y + dst->height};
-      if (above == surf) {
-        visible = pixman_region32_contains_rectangle(&covered, &rect) != PIXMAN_REGION_IN;
-        break;
-      }
-
-      struct vt_shm_attr_t shm = {0};
-      struct vt_dmabuf_attr_t dmabuf = {0};
-      struct vt_buffer_t *buffer = vt_surface_get_buffer(above);
-      bool solid = (vt_buffer_get_shm(buffer, &shm) &&
-                    (shm.format == WL_SHM_FORMAT_XRGB8888 ||
-                     shm.format == WL_SHM_FORMAT_RGB565)) ||
-                   (vt_buffer_get_dmabuf(buffer, &dmabuf) &&
-                    (dmabuf.format == DRM_FORMAT_XRGB8888 ||
-                     dmabuf.format == DRM_FORMAT_XBGR8888 ||
-                     dmabuf.format == DRM_FORMAT_RGB565));
-      if (solid) {
-        pixman_region32_union_rect(&covered, &covered, dst->x, dst->y,
-                                   dst->width, dst->height);
-      } else {
-        const struct vt_box_t *src = &layer->src;
-        pixman_region32_intersect_rect(&opaque, &above->applied.opaque_region,
-                                       src->x, src->y, src->width, src->height);
-        pixman_region32_translate(&opaque, dst->x - src->x, dst->y - src->y);
-        pixman_region32_union(&covered, &covered, &opaque);
-      }
-    }
-
-    if (visible)
+    if (vt_scene_frame_surface_visible(&scene, surf)) {
+      visible = true;
       break;
+    }
   }
 
-  pixman_region32_fini(&opaque);
-  pixman_region32_fini(&covered);
   free(scene.layers);
 
   return visible;
