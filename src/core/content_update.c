@@ -28,6 +28,7 @@
 #include "src/core/util.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/surface_outputs.h"
+#include "src/protocols/surface_release.h"
 #include "src/protocols/wl_subcompositor.h"
 #include "src/render/renderer.h"
 #include <wayland-util.h>
@@ -435,6 +436,9 @@ bool vt_content_update_finish_create(struct vt_content_update_t *cu) {
   struct vt_renderer_t *r = cu->surf->comp->renderer;
 
   if (cu->state.buffer_attached && cu->state.buf) {
+    if (!vt_proto_surface_release_prepare(cu))
+      return false;
+
     /* Transfers ownership of a potentially pending acquire_fence_fd to the
      * buffer use */
     cu->buffer_use = vt_buffer_use_create_take(

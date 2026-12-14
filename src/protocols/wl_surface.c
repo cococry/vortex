@@ -32,6 +32,7 @@
 #include "src/core/util.h"
 #include "src/input/wl_seat.h"
 #include "src/protocols/surface_outputs.h"
+#include "src/protocols/surface_release.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_subcompositor.h"
 #include "src/protocols/xdg_decoration.h"
@@ -112,6 +113,9 @@ static const struct wl_surface_interface surface_impl = {
     .offset = _wl_surface_offset,
     .destroy = _wl_surface_destroy,
     .damage_buffer = _wl_surface_damage_buffer,
+#ifdef WL_SURFACE_GET_RELEASE_SINCE_VERSION
+    .get_release = vt_proto_surface_release_request,
+#endif
 };
 
 static const struct vt_buffer_attachment_implementation_t
@@ -207,6 +211,14 @@ void _wl_surface_commit(struct wl_client   *client,
 
   VT_TRACE(surf->comp->log, "Got wl_surface.commit for surface %p",
            (void *)surf)
+
+#ifdef WL_SURFACE_GET_RELEASE_SINCE_VERSION
+  if (!wl_list_empty(&surf->pending.release_callbacks) && !surf->pending.buf) {
+    wl_resource_post_error(resource, WL_SURFACE_ERROR_NO_BUFFER,
+                           "release callbacks need a non-null attachment");
+    return;
+  }
+#endif
 
   if (!vt_surface_validate_commit(surf)) {
     VT_ERROR(surf->comp->log, "wl_surface.commit: Commit validation failed");
@@ -598,16 +610,16 @@ _wayland_buffer_attachment_get_or_create(struct vt_buffer_t *buf,
     wl_attachment = vt_buffer_add_attachment(buf, NULL, wl_data,
                                              &wayland_buffer_attachment_impl);
 
+    if (!wl_attachment) {
+      free(wl_data);
+      return NULL;
+    }
+
     wl_data->resource_destroy_listener.notify =
         _wayland_buffer_handle_res_destroy;
 
     wl_resource_add_destroy_listener(wl_data->resource,
                                      &wl_data->resource_destroy_listener);
-
-    if (!wl_attachment) {
-      free(wl_data);
-      return NULL;
-    }
   }
 
   return wl_attachment;

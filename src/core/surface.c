@@ -29,6 +29,7 @@
 #include "src/core/surface_addon.h"
 #include "src/core/util.h"
 #include "src/protocols/surface_outputs.h"
+#include "src/protocols/surface_release.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_subcompositor.h"
 #include <string.h>
@@ -150,6 +151,7 @@ void vt_surface_pending_state_init(struct vt_surface_state_pending_t *state) {
   pixman_region32_init(&state->damage_buffer);
 
   wl_list_init(&state->frame_callbacks);
+  wl_list_init(&state->release_callbacks);
 }
 
 void vt_surface_pending_state_defaults(
@@ -227,6 +229,8 @@ void vt_surface_pending_state_move(struct vt_surface_state_pending_t *dst,
 
   wl_list_insert_list(&dst->frame_callbacks, &src->frame_callbacks);
   wl_list_init(&src->frame_callbacks);
+  wl_list_insert_list(&dst->release_callbacks, &src->release_callbacks);
+  wl_list_init(&src->release_callbacks);
 
   src->input_region_changed = false;
   src->input_region_infinite = false;
@@ -259,6 +263,8 @@ void vt_surface_pending_state_fini(struct vt_surface_state_pending_t *state) {
     vt_buffer_unref(&state->buf);
   if (state->buffer_release)
     vt_buffer_release_unref(&state->buffer_release);
+
+  vt_proto_surface_release_clear(&state->release_callbacks);
 
   struct vt_surface_frame_callback_t *frame_cb, *frame_tmp;
   wl_list_for_each_safe(frame_cb, frame_tmp, &state->frame_callbacks, link) {

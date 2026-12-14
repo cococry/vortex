@@ -88,6 +88,10 @@ static bool _vt_comp_wl_init(struct vt_compositor_t *c);
 static void _vt_comp_wl_bind(struct wl_client *client, void *data,
                              uint32_t version, uint32_t id);
 
+#ifdef WL_COMPOSITOR_RELEASE_SINCE_VERSION
+static void _vt_comp_wl_release(struct wl_client *client, struct wl_resource *res);
+#endif
+
 static void _vt_comp_wl_surface_create(struct wl_client   *client,
                                        struct wl_resource *resource,
                                        uint32_t            id);
@@ -114,7 +118,11 @@ static void _vt_comp_schedule_output_commit(struct vt_compositor_t *comp,
 
 static const struct wl_compositor_interface compositor_impl = {
     .create_surface = _vt_comp_wl_surface_create,
-    .create_region = _vt_comp_wl_surface_create_region};
+    .create_region = _vt_comp_wl_surface_create_region,
+#ifdef WL_COMPOSITOR_RELEASE_SINCE_VERSION
+    .release = _vt_comp_wl_release,
+#endif
+};
 
 static const struct wl_region_interface region_impl = {
     .add = _vt_comp_wl_region_add,
@@ -128,6 +136,13 @@ struct vt_cli_flag_vals_t {
 };
 
 static void *_vt_comp_dl_handle = NULL;
+
+#ifdef WL_COMPOSITOR_RELEASE_SINCE_VERSION
+static void _vt_comp_wl_release(struct wl_client *client, struct wl_resource *res) {
+  (void)client;
+  wl_resource_destroy(res);
+}
+#endif
 
 void _vt_comp_commit_handler(void *data) {
   VT_PROFILE_SCOPE();
@@ -712,7 +727,7 @@ void _vt_comp_wl_surface_create_region(struct wl_client   *client,
   region->comp = comp;
 
   struct wl_resource *res = wl_resource_create(
-      client, &wl_region_interface, wl_resource_get_version(resource), id);
+      client, &wl_region_interface, 1, id);
   if (!res) {
     pixman_region32_fini(&region->region);
     free(region);
@@ -792,8 +807,13 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
     goto error;
   }
 
-  if (!wl_global_create(c->wl.dsp, &wl_compositor_interface, 6, c,
-                        _vt_comp_wl_bind)) {
+#ifdef WL_COMPOSITOR_RELEASE_SINCE_VERSION
+  const int compositor_version = 7;
+#else
+  const int compositor_version = 6;
+#endif
+  if (!wl_global_create(c->wl.dsp, &wl_compositor_interface, compositor_version,
+                        c, _vt_comp_wl_bind)) {
     VT_ERROR(c->log, "Cannot create Wayland compositor global.");
     goto error;
   }

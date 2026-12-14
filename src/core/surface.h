@@ -77,6 +77,7 @@ struct vt_surface_state_pending_t {
   int32_t offset_y;
 
   struct wl_list frame_callbacks;
+  struct wl_list release_callbacks;
 
   struct vt_buffer_release_t *buffer_release;
 };

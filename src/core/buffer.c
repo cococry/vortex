@@ -27,6 +27,9 @@
 #include "src/render/dmabuf_attr.h"
 #include "src/render/renderer.h"
 #include <errno.h>
+#include <linux/sync_file.h>
+#include <poll.h>
+#include <sys/ioctl.h>
 #include <string.h>
 #include <unistd.h>
 #include <wayland-server-protocol.h>
@@ -466,14 +469,25 @@ bool vt_buffer_use_set_release_fence_fd(struct vt_buffer_use_t *use, int fd) {
     return false;
   }
 
-  int owned_fd = dup(fd);
+  int old_fd = use->release_fence_fd;
+  int owned_fd;
+  struct pollfd old = {.fd = old_fd, .events = POLLIN};
+  if (old_fd >= 0 && (poll(&old, 1, 0) <= 0 || !(old.revents & POLLIN))) {
+    /* a buffer may still be in use on another output or on the GPU */
+    struct sync_merge_data merge = {.name = "vortex-release", .fd2 = old_fd};
+    owned_fd = ioctl(fd, SYNC_IOC_MERGE, &merge) == 0 ? merge.fence : -1;
+  } else {
+    owned_fd = dup(fd);
+  }
+
   if (owned_fd < 0) {
-    VT_ERROR(use->comp->log, "dup() failed: %s", strerror(errno));
+    VT_ERROR(use->comp->log, "Could not retain buffer release fence: %s",
+             strerror(errno));
     return false;
   }
 
-  if (use->release_fence_fd >= 0)
-    close(use->release_fence_fd);
+  if (old_fd >= 0)
+    close(old_fd);
 
   use->release_fence_fd = owned_fd;
 

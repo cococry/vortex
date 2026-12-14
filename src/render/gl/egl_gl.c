@@ -131,6 +131,7 @@ struct egl_output_state_t {
   unsigned       gpu_next, gpu_pending;
   uint64_t       gpu_ns, gpu_samples;
   struct wl_list rendered_buffer_uses;
+  bool           release_fence_needed, release_finish_needed;
 };
 
 static const char *_egl_err_str(EGLint error);
@@ -732,25 +733,6 @@ bool _egl_buffer_use_is_ready(struct vt_renderer_t   *renderer,
   return ret == EGL_TRUE;
 }
 
-static bool _output_needs_release_fence(struct egl_output_state_t *egl_output) {
-  VT_PROFILE_SCOPE();
-  assert(egl_output);
-
-  struct egl_rendered_buffer_use_t *entry;
-
-  wl_list_for_each(entry, &egl_output->rendered_buffer_uses, link) {
-    struct vt_buffer_use_t *use = entry->use;
-
-    if (!use)
-      continue;
-
-    if (vt_buffer_release_needs_fence(use->release))
-      return true;
-  }
-
-  return false;
-}
-
 static void _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
                                                struct vt_output_t   *output,
                                                EGLSyncKHR            end_sync) {
@@ -965,13 +947,17 @@ static bool _egl_track_rendered_buffer_use(struct vt_output_t     *output,
 
   assert(egl_output);
 
+  bool needs_fence = use->release && vt_buffer_release_needs_fence(use->release);
   struct egl_rendered_buffer_use_t *egl_use = calloc(1, sizeof(*egl_use));
-  if (!egl_use)
+  if (!egl_use) {
+    egl_output->release_finish_needed |= needs_fence;
     return false;
+  }
 
   egl_use->use = vt_buffer_use_ref(use);
 
   wl_list_insert(egl_output->rendered_buffer_uses.prev, &egl_use->link);
+  egl_output->release_fence_needed |= needs_fence;
 
   return true;
 }
@@ -2001,18 +1987,21 @@ bool renderer_end_frame_egl(struct vt_renderer_t *r,
   }
 
   EGLSyncKHR release_sync = EGL_NO_SYNC_KHR;
-  if (r->comp->have_proto_dmabuf_explicit_sync &&
-      egl->has_explicit_sync_support &&
-      _output_needs_release_fence(egl_output)) {
-    /* a fence after the swap also covers the texture reads from this frame */
-    release_sync = eglCreateSyncKHR_ptr(
-        egl->egl_dsp, EGL_SYNC_NATIVE_FENCE_ANDROID, (EGLint[]){EGL_NONE});
-    if (release_sync == EGL_NO_SYNC_KHR) {
-      VT_ERROR(r->comp->log, "Failed to create output release fence.");
-      glFinish();
+  if (egl_output->release_finish_needed) {
+    glFinish();
+  } else if (egl_output->release_fence_needed) {
+    if (egl->has_explicit_sync_support) {
+      /* a fence after the swap also covers the texture reads from this frame */
+      release_sync = eglCreateSyncKHR_ptr(
+          egl->egl_dsp, EGL_SYNC_NATIVE_FENCE_ANDROID, (EGLint[]){EGL_NONE});
     }
+
+    if (release_sync == EGL_NO_SYNC_KHR)
+      glFinish();
   }
 
+  egl_output->release_finish_needed = false;
+  egl_output->release_fence_needed = false;
   _egl_record_surface_release_fences(r, output, release_sync);
   if (result != RN_OK) {
     VT_ERROR(r->comp->log, "rn_end failed: %s", rn_result_to_str(result));

@@ -430,6 +430,7 @@ vortex_src = files(
   'src/protocols/linux_drm_syncobj.c',
   'src/protocols/wl_surface.c',
   'src/protocols/surface_outputs.c',
+  'src/protocols/surface_release.c',
   'src/protocols/vt_background.c',
   'src/protocols/wl_output.c',
   'src/protocols/wl_fixes.c',
