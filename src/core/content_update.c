@@ -27,6 +27,7 @@
 #include "src/core/surface.h"
 #include "src/core/util.h"
 #include "src/protocols/idle_notify.h"
+#include "src/protocols/pointer_constraints.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/surface_release.h"
 #include "src/protocols/wl_subcompositor.h"
@@ -293,6 +294,8 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   vt_scene_node_mark_geometry_dirty(surf->scene_node);
 
   vt_surface_set_mapped(surf, surf->current_buf_use != NULL);
+  if (surf->pointer_constraint)
+    vt_proto_pointer_constraints_apply(cu);
 
   if (surf->proto_state.linux_dmabuf_v1)
     vt_proto_linux_dmabuf_v1_update_surface_feedback(surf);
@@ -435,6 +438,9 @@ bool vt_content_update_finish_create(struct vt_content_update_t *cu) {
 
   struct vt_renderer_t *r = cu->surf->comp->renderer;
 
+  if (cu->surf->pointer_constraint && !vt_proto_pointer_constraints_commit(cu))
+    return false;
+
   if (cu->state.buffer_attached && cu->state.buf) {
     if (!vt_proto_surface_release_prepare(cu))
       return false;
@@ -465,6 +471,9 @@ void vt_content_update_destroy(struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
   if (!cu)
     return;
+
+  if (cu->pointer_constraint)
+    vt_proto_pointer_constraints_discard(cu);
 
   struct vt_content_update_dependency_t *it, *tmp;
   wl_list_for_each_safe(it, tmp, &cu->dependencies, dependency_link) {

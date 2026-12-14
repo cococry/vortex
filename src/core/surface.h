@@ -150,6 +150,7 @@ struct vt_surface_t {
   struct vt_scene_node_t *scene_node;
 
   struct wl_list addons;
+  struct vt_pointer_constraint_t *pointer_constraint;
 
   struct {
     struct vt_linux_dmabuf_v1_surface_state_t        *linux_dmabuf_v1;

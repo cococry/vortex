@@ -22,6 +22,7 @@
 
 #include "scene.h"
 #include "src/protocols/idle_notify.h"
+#include "src/protocols/pointer_constraints.h"
 #include "src/protocols/surface_outputs.h"
 #include <drm/drm_fourcc.h>
 #include "core/buffer.h"
@@ -1003,8 +1004,11 @@ void vt_scene_node_schedule_surface_outputs(struct vt_scene_node_t *node) {
   if (!node)
     return;
 
-  if (node->type == VT_SCENE_NODE_SURFACE)
+  if (node->type == VT_SCENE_NODE_SURFACE) {
     vt_proto_surface_outputs_schedule(node->surf);
+    if (node->surf && node->surf->pointer_constraint && node->comp->seat)
+      vt_proto_pointer_constraints_update(node->comp->seat);
+  }
 
   for (uint32_t i = 0; i < node->child_count; i++) {
     vt_scene_node_schedule_surface_outputs(node->childs[i]);

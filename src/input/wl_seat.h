@@ -100,6 +100,7 @@ struct vt_seat_t {
   struct wl_list    keyboards;
   struct wl_list    pointers;
   struct wl_list    relative_pointers;
+  struct vt_pointer_constraint_t *pointer_constraint;
   struct wl_list    drag_resources;
 
   struct {
@@ -191,6 +192,8 @@ bool vt_seat_validate_input_serial_age(const struct vt_seat_t *seat,
                                        struct wl_client *client,
                                        uint32_t serial, uint32_t now,
                                        uint32_t max_age);
+
+void vt_seat_pointer_warp(struct vt_seat_t *seat, double x, double y);
 
 bool vt_seat_pointer_cursor_allowed(struct vt_pointer_t *pointer,
                                     struct wl_client *client, uint32_t serial);

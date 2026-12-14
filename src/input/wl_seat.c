@@ -28,6 +28,7 @@
 #include "root_cursor.h"
 #include "wl_seat.h"
 #include "src/protocols/idle_notify.h"
+#include "src/protocols/pointer_constraints.h"
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/wl_data_device.h"
@@ -903,6 +904,9 @@ static void _seat_update_pointer_position(struct vt_seat_t *seat, double x,
   if (!_seat_constrain_pointer(seat, &x, &y))
     return;
 
+  if (seat->pointer_constraint && !vt_proto_pointer_constraints_motion(seat, &x, &y))
+    return;
+
   struct vt_seat_pointer_position_event_t event = {
       .moved = from_input && (!seat->pointer_inside || x != seat->pointer_x ||
                               y != seat->pointer_y),
@@ -926,6 +930,16 @@ static void _seat_update_pointer_position(struct vt_seat_t *seat, double x,
       surf ? vt_scene_node_get_global_bounds(surf->scene_node) : NULL;
   if (bounds)
     _send_pointer_motion(seat, time, x - bounds->x, y - bounds->y);
+
+  if (surf && surf->pointer_constraint)
+    vt_proto_pointer_constraints_update(seat);
+}
+
+void vt_seat_pointer_warp(struct vt_seat_t *seat, double x, double y) {
+  double clamped_x = x, clamped_y = y;
+  if (_seat_constrain_pointer(seat, &clamped_x, &clamped_y) &&
+      clamped_x == x && clamped_y == y)
+    _seat_update_pointer_position(seat, x, y, vt_util_get_time_msec(), false);
 }
 
 void vt_seat_handle_pointer_motion(struct vt_seat_t *seat, double x, double y,
@@ -1329,6 +1343,9 @@ void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,
       _send_pointer_enter(ptr, surf, sx, sy);
     }
   }
+
+  if (seat->pointer_constraint || (surf && surf->pointer_constraint))
+    vt_proto_pointer_constraints_update(seat);
 }
 
 void vt_seat_bind_global_keybinds(struct vt_seat_t *seat) {
