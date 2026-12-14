@@ -42,6 +42,7 @@
 #include "src/protocols/presentation.h"
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/relative_pointer.h"
+#include "src/protocols/single_pixel_buffer.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/text_input.h"
 #include "src/protocols/viewporter.h"
@@ -850,6 +851,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_viewporter_init(c)) {
     VT_ERROR(c->log, "Cannot initialize viewporter protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_single_pixel_buffer_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize single pixel buffer protocol.");
     goto error;
   }
 

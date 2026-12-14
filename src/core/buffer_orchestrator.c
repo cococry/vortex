@@ -23,6 +23,7 @@
 #include "buffer_orchestrator.h"
 #include "src/core/profiling.h"
 #include "src/protocols/linux_dmabuf.h"
+#include "src/protocols/single_pixel_buffer.h"
 #include "src/protocols/wl_shm.h"
 
 #define _SUBSYS_NAME "BUFFER_ORCHESTRATOR"
@@ -42,6 +43,11 @@ vt_buffer_get_or_create_from_wayland_resource(struct wl_resource *res) {
 
   if (shm_buf)
     return shm_buf;
+
+  struct vt_buffer_t *pixel_buf = vt_proto_single_pixel_buffer_get(res);
+
+  if (pixel_buf)
+    return pixel_buf;
 
   VT_ERROR_HEADLESS("Encountered unhandled buffer type");
 

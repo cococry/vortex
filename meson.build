@@ -288,6 +288,11 @@ protocols = {
     'presentation-time-server-protocol.h',
     'presentation-time-protocol.c',
   ],
+  'single-pixel-buffer': [
+    protocols_dir / 'staging/single-pixel-buffer/single-pixel-buffer-v1.xml',
+    'single-pixel-buffer-v1-server-protocol.h',
+    'single-pixel-buffer-v1-protocol.c',
+  ],
   'viewporter': [
     protocols_dir / 'stable/viewporter/viewporter.xml',
     'viewporter-server-protocol.h',
@@ -480,6 +485,7 @@ vortex_src = files(
   'src/protocols/linux_drm_syncobj.c',
   'src/protocols/wl_surface.c',
   'src/protocols/viewporter.c',
+  'src/protocols/single_pixel_buffer.c',
   'src/protocols/presentation.c',
   'src/protocols/commit_timing.c',
   'src/protocols/fifo.c',
