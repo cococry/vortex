@@ -348,6 +348,11 @@ protocols = {
     'tablet-v2-server-protocol.h',
     'tablet-v2-protocol.c',
   ],
+  'security-context': [
+    protocols_dir / 'staging/security-context/security-context-v1.xml',
+    'security-context-v1-server-protocol.h',
+    'security-context-v1-protocol.c',
+  ],
   'ext-foreign-toplevel-list': [
     protocols_dir / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
     'ext-foreign-toplevel-list-v1-server-protocol.h',
@@ -490,6 +495,7 @@ vortex_src = files(
   'src/protocols/xdg_dialog.c',
   'src/protocols/xdg_activation.c',
   'src/protocols/foreign_toplevel_list.c',
+  'src/protocols/security_context.c',
   'src/protocols/xdg_foreign.c',
   'src/protocols/linux_dmabuf.c',
   'src/protocols/linux_explicit_sync.c',

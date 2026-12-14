@@ -43,6 +43,7 @@
 #include "src/protocols/presentation.h"
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/relative_pointer.h"
+#include "src/protocols/security_context.h"
 #include "src/protocols/single_pixel_buffer.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/tearing_control.h"
@@ -898,6 +899,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_xdg_foreign_init(c)) {
     VT_ERROR(c->log, "Cannot initialize XDG foreign protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_security_context_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize security context protocol.");
     goto error;
   }
 
