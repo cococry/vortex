@@ -23,6 +23,7 @@
 #include "output.h"
 #include "core/util.h"
 #include "src/core/profiling.h"
+#include "src/protocols/fifo.h"
 #include "src/protocols/presentation.h"
 #include "src/protocols/wl_output.h"
 #include "src/protocols/xdg_shell.h"
@@ -71,6 +72,8 @@ struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,
   wl_list_init(&output->link_global);
   wl_list_init(&output->link_local);
   wl_list_init(&output->presentation_feedbacks);
+  wl_list_init(&output->fifo_pending);
+  wl_list_init(&output->fifo_inflight);
   wl_list_init(&output->proto.resources);
   wl_list_init(&output->proto.xdg_outputs);
   wl_list_init(&output->proto.surface_memberships);
@@ -116,6 +119,7 @@ void vt_output_fini(struct vt_output_t *output) {
   wl_list_remove(&output->link_global);
   wl_list_remove(&output->link_local);
   vt_proto_xdg_shell_output_changed(output->backend->comp, output, true);
+  vt_proto_fifo_output_removed(output);
 }
 
 bool _init_output_bg(struct vt_output_t *output) {

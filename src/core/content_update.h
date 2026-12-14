@@ -99,5 +99,7 @@ void vt_content_update_add_constraint(struct vt_content_update_t            *cu,
 void vt_content_update_resolve_constraint(
     struct vt_content_update_t *cu, struct vt_content_update_constraint_t *c);
 
+void vt_content_update_resume_surface(struct vt_surface_t *surf);
+
 bool vt_content_update_reaches(struct vt_content_update_t *from,
                                struct vt_content_update_t *target);

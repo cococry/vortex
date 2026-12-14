@@ -63,6 +63,7 @@
 #include "input/wl_seat.h"
 #include "protocols/linux_dmabuf.h"
 #include "src/protocols/presentation.h"
+#include "src/protocols/fifo.h"
 #include "protocols/linux_drm_syncobj.h"
 #include "protocols/linux_explicit_sync.h"
 #include "protocols/wl_output.h"
@@ -699,6 +700,7 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
   if (frame_commit) {
     uint32_t t = vt_util_get_time_msec();
     vt_comp_frame_done(output->backend->comp, output, t);
+    vt_proto_fifo_output_presented(output);
   }
 
   if (frame_commit)
@@ -3452,6 +3454,8 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
   drm_output->pending_out_fence_fd = commit.out_fence_fd;
   drm_output->presentation_vsync = !commit.async;
   vt_proto_presentation_submit(output);
+  if (!commit.async)
+    vt_proto_fifo_output_latch(output);
 
   if (cursor_submitted)
     output->cursor_dirty = false;
@@ -3489,6 +3493,10 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
     } else {
       vt_comp_frame_done(comp, output, t);
     }
+
+    output->needs_repaint = false;
+    vt_proto_fifo_output_presented(output);
+    return true;
   }
 
   output->needs_repaint = false;

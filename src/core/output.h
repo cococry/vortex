@@ -83,6 +83,7 @@ struct vt_output_t {
 
   struct wl_list       presented_surfaces;
   struct wl_list presentation_feedbacks;
+  struct wl_list fifo_pending, fifo_inflight;
   struct wl_list       link_local, link_global;
   struct vt_backend_t *backend;
   void                *native_window;

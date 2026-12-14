@@ -86,6 +86,7 @@ struct vt_surface_state_pending_t {
   uint64_t commit_sec;
   uint32_t commit_nsec;
   bool     commit_timestamp_set;
+  bool     fifo_set_barrier, fifo_wait_barrier;
 
   struct vt_buffer_release_t *buffer_release;
 };
@@ -147,6 +148,11 @@ struct vt_surface_t {
 
   struct wl_resource *viewport;
   struct wl_resource *commit_timer;
+  struct {
+    struct wl_resource     *res;
+    struct wl_event_source *fallback;
+    struct wl_list          link;
+  } fifo;
   uint32_t committed_buffer_width, committed_buffer_height;
 
   struct vt_surface_state_pending_t pending;

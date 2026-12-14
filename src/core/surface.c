@@ -59,6 +59,7 @@ bool vt_surface_init(struct vt_surface_t *surf) {
   wl_list_init(&surf->outputs_dirty_link);
   wl_list_init(&surf->frame_callbacks);
   wl_list_init(&surf->presentation_feedbacks);
+  wl_list_init(&surf->fifo.link);
 
   surf->role.impl = NULL;
 
@@ -219,6 +220,10 @@ void vt_surface_pending_state_move(struct vt_surface_state_pending_t *dst,
   dst->commit_sec = src->commit_sec;
   dst->commit_nsec = src->commit_nsec;
   src->commit_timestamp_set = false;
+  dst->fifo_set_barrier = src->fifo_set_barrier;
+  dst->fifo_wait_barrier = src->fifo_wait_barrier;
+  src->fifo_set_barrier = false;
+  src->fifo_wait_barrier = false;
 
   dst->buffer_attached = src->buffer_attached;
 

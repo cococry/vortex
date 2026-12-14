@@ -27,6 +27,7 @@
 #include "src/core/surface.h"
 #include "src/core/util.h"
 #include "src/protocols/commit_timing.h"
+#include "src/protocols/fifo.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/pointer_constraints.h"
 #include "src/protocols/presentation.h"
@@ -67,6 +68,13 @@ static void _content_update_collect_applied_dag(struct vt_content_update_t *cu,
 
 static void
 _content_update_retire_applied_dag(struct vt_content_update_t *root);
+
+static void _content_update_collect_dependant_surfaces(
+    struct vt_content_update_t *cu, struct wl_array *surfs);
+
+static void _content_update_flush_surface(struct vt_surface_t *surf);
+
+static void _content_update_resume(struct vt_content_update_t *cu);
 
 static void _content_update_dependency_destroy(
     struct vt_content_update_dependency_t *edge) {
@@ -111,6 +119,9 @@ static bool _content_update_is_ready(const struct vt_content_update_t *cu) {
     return false;
 
   if (!wl_list_empty(&cu->constraints))
+    return false;
+
+  if (cu->state.fifo_wait_barrier && cu->type != VT_CU_SYNC && cu->surf->fifo.fallback)
     return false;
 
   const struct vt_content_update_dependency_t *edge;
@@ -299,6 +310,8 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   vt_scene_node_mark_geometry_dirty(surf->scene_node);
 
   vt_surface_set_mapped(surf, surf->current_buf_use != NULL);
+  if (cu->state.fifo_set_barrier)
+    vt_proto_fifo_apply(surf);
   if (surf->pointer_constraint)
     vt_proto_pointer_constraints_apply(cu);
 
@@ -422,6 +435,46 @@ _content_update_retire_applied_dag(struct vt_content_update_t *root) {
 
     vt_content_update_destroy(retired);
   }
+}
+
+static void
+_content_update_collect_dependant_surfaces(struct vt_content_update_t *cu,
+                                           struct wl_array            *surfs) {
+  VT_PROFILE_SCOPE();
+  struct vt_content_update_dependency_t *edge;
+  wl_list_for_each(edge, &cu->dependants, dependant_link) {
+    struct vt_surface_t **slot = wl_array_add(surfs, sizeof(*slot));
+    if (slot)
+      *slot = edge->cu->surf;
+    _content_update_collect_dependant_surfaces(edge->cu, surfs);
+  }
+}
+
+// applies queue heads in order until one is not ready yet
+static void _content_update_flush_surface(struct vt_surface_t *surf) {
+  VT_PROFILE_SCOPE();
+  while (!wl_list_empty(&surf->content_updates)) {
+    struct vt_content_update_t *head =
+        wl_container_of(surf->content_updates.next, head, queue_link);
+    uintptr_t before = (uintptr_t)surf->content_updates.next;
+    if (!vt_content_update_apply_dag(head) ||
+        (uintptr_t)surf->content_updates.next == before)
+      return;
+  }
+}
+
+static void _content_update_resume(struct vt_content_update_t *cu) {
+  // applying retires updates, so gather the affected surfaces up front
+  struct wl_array surfs;
+  wl_array_init(&surfs);
+  struct vt_surface_t **slot = wl_array_add(&surfs, sizeof(*slot));
+  if (slot)
+    *slot = cu->surf;
+  _content_update_collect_dependant_surfaces(cu, &surfs);
+
+  wl_array_for_each(slot, &surfs) { _content_update_flush_surface(*slot); }
+
+  wl_array_release(&surfs);
 }
 
 struct vt_content_update_t *
@@ -639,32 +692,6 @@ void vt_content_update_add_constraint(
   wl_list_insert(&cu->constraints, &c->link);
 }
 
-static void
-_content_update_collect_dependant_surfaces(struct vt_content_update_t *cu,
-                                           struct wl_array            *surfs) {
-  VT_PROFILE_SCOPE();
-  struct vt_content_update_dependency_t *edge;
-  wl_list_for_each(edge, &cu->dependants, dependant_link) {
-    struct vt_surface_t **slot = wl_array_add(surfs, sizeof(*slot));
-    if (slot)
-      *slot = edge->cu->surf;
-    _content_update_collect_dependant_surfaces(edge->cu, surfs);
-  }
-}
-
-// applies queue heads in order until one is not ready yet
-static void _content_update_flush_surface(struct vt_surface_t *surf) {
-  VT_PROFILE_SCOPE();
-  while (!wl_list_empty(&surf->content_updates)) {
-    struct vt_content_update_t *head =
-        wl_container_of(surf->content_updates.next, head, queue_link);
-    uintptr_t before = (uintptr_t)surf->content_updates.next;
-    if (!vt_content_update_apply_dag(head) ||
-        (uintptr_t)surf->content_updates.next == before)
-      return;
-  }
-}
-
 void vt_content_update_resolve_constraint(
     struct vt_content_update_t *cu, struct vt_content_update_constraint_t *c) {
   VT_PROFILE_SCOPE();
@@ -672,18 +699,16 @@ void vt_content_update_resolve_constraint(
 
   wl_list_remove(&c->link);
   wl_list_init(&c->link);
+  _content_update_resume(cu);
+}
 
-  // applying retires updates, so gather the affected surfaces up front
-  struct wl_array surfs;
-  wl_array_init(&surfs);
-  struct vt_surface_t **slot = wl_array_add(&surfs, sizeof(*slot));
-  if (slot)
-    *slot = cu->surf;
-  _content_update_collect_dependant_surfaces(cu, &surfs);
+void vt_content_update_resume_surface(struct vt_surface_t *surf) {
+  if (wl_list_empty(&surf->content_updates))
+    return;
 
-  wl_array_for_each(slot, &surfs) { _content_update_flush_surface(*slot); }
-
-  wl_array_release(&surfs);
+  struct vt_content_update_t *head =
+      wl_container_of(surf->content_updates.next, head, queue_link);
+  _content_update_resume(head);
 }
 
 bool vt_content_update_reaches(struct vt_content_update_t *from,

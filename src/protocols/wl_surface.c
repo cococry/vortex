@@ -23,6 +23,7 @@
 #include "wl_surface.h"
 #include "fractional_scale.h"
 #include "commit_timing.h"
+#include "fifo.h"
 #include "pixman.h"
 #include "src/core/buffer.h"
 #include "src/core/buffer_orchestrator.h"
@@ -535,6 +536,7 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
   vt_proto_keyboard_shortcuts_inhibit_surface_destroy(surf);
   vt_proto_viewporter_surface_destroy(surf);
   vt_proto_commit_timing_surface_destroy(surf);
+  vt_proto_fifo_surface_destroy(surf);
   vt_proto_fractional_scale_surface_destroy(surf);
   vt_proto_surface_outputs_forget_surface(surf);
   vt_proto_presentation_discard(&surf->presentation_feedbacks);

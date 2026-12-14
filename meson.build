@@ -273,6 +273,11 @@ protocols = {
     'fractional-scale-v1-server-protocol.h',
     'fractional-scale-v1-protocol.c',
   ],
+  'fifo': [
+    protocols_dir / 'staging/fifo/fifo-v1.xml',
+    'fifo-v1-server-protocol.h',
+    'fifo-v1-protocol.c',
+  ],
   'commit-timing': [
     protocols_dir / 'staging/commit-timing/commit-timing-v1.xml',
     'commit-timing-v1-server-protocol.h',
@@ -472,6 +477,7 @@ vortex_src = files(
   'src/protocols/viewporter.c',
   'src/protocols/presentation.c',
   'src/protocols/commit_timing.c',
+  'src/protocols/fifo.c',
   'src/protocols/fractional_scale.c',
   'src/protocols/text_input.c',
   'src/protocols/surface_outputs.c',
