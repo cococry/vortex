@@ -27,6 +27,7 @@
 #include "input.h"
 #include "root_cursor.h"
 #include "wl_seat.h"
+#include "src/protocols/wl_data_device.h"
 
 #include <float.h>
 #include <math.h>
@@ -43,6 +44,8 @@
 #include "src/core/util.h"
 
 #define _SUBSYS_NAME "SEAT"
+
+static void _seat_record_input_serial(struct vt_seat_t *seat, uint32_t serial);
 
 static void _wl_seat_bind(struct wl_client *client, void *data,
                           uint32_t version, uint32_t id);
@@ -129,6 +132,15 @@ static const struct vt_surface_role_impl_t surface_role_cursor_impl = {
     .commit = NULL,
     .apply = _surface_role_cursor_apply,
     .mapping_changed = _surface_role_cursor_mapping_changed};
+
+static void _seat_record_input_serial(struct vt_seat_t *seat, uint32_t serial) {
+  const size_t capacity =
+      sizeof(seat->input_serials) / sizeof(*seat->input_serials);
+  seat->input_serials[seat->input_serial_next] = serial;
+  seat->input_serial_next = (seat->input_serial_next + 1) % capacity;
+  if (seat->input_serial_count < capacity)
+    seat->input_serial_count++;
+}
 
 void _wl_seat_bind(struct wl_client *client, void *data, uint32_t version,
                    uint32_t id) {
@@ -349,6 +361,7 @@ void _wl_seat_get_keyboard(struct wl_client   *client,
     struct wl_array keys;
     wl_array_init(&keys);
 
+    _seat_record_input_serial(seat, serial);
     wl_keyboard_send_enter(kbd->res, serial, surf->res, &keys);
 
     wl_array_release(&keys);
@@ -473,6 +486,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   wl_signal_init(&seat->pointer_position);
 
   wl_list_init(&seat->drag_resources);
+  wl_list_init(&seat->selection.offers);
 
   seat->serial = 1;
 
@@ -556,6 +570,10 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
                       seat->_last_mods.locked != mod_states.locked ||
                       seat->_last_mods.group != mod_states.group;
 
+  uint32_t modifiers_serial =
+      mods_changed ? wl_display_next_serial(seat->comp->wl.dsp) : 0;
+  uint32_t serial = wl_display_next_serial(seat->comp->wl.dsp);
+  bool serial_sent = false;
   struct vt_keyboard_t *kbd;
   wl_list_for_each(kbd, &seat->keyboards, link) {
     if (!kbd->res)
@@ -565,17 +583,20 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
       continue;
 
     if (mods_changed) {
-      wl_keyboard_send_modifiers(kbd->res,
-                                 wl_display_next_serial(seat->comp->wl.dsp),
+      wl_keyboard_send_modifiers(kbd->res, modifiers_serial,
                                  mod_states.depressed, mod_states.latched,
                                  mod_states.locked, mod_states.group);
     }
 
+    serial_sent = true;
     wl_keyboard_send_key(
-        kbd->res, wl_display_next_serial(seat->comp->wl.dsp), time, keycode - 8,
+        kbd->res, serial, time, keycode - 8,
         state == VT_KEY_STATE_PRESSED ? WL_KEYBOARD_KEY_STATE_PRESSED
                                       : WL_KEYBOARD_KEY_STATE_RELEASED);
   }
+  if (serial_sent)
+    _seat_record_input_serial(seat, serial);
+
   VT_TRACE(seat->comp->log,
            "INPUT: Sent key data to keyboard clients: keycode: %i, state: %i, "
            "mods: %08x",
@@ -910,6 +931,7 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
   VT_TRACE(seat->comp->log, "BUTTON: ptr_focus=%p button=%u", (void *)surf,
            button);
 
+  bool serial_sent = false;
   struct vt_pointer_t *ptr;
   wl_list_for_each(ptr, &seat->pointers, link) {
     if (!ptr->res)
@@ -918,6 +940,7 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
     if (wl_resource_get_client(ptr->res) != client)
       continue;
 
+    serial_sent = true;
     wl_pointer_send_button(ptr->res, serial, time, button,
                            pressed ? WL_POINTER_BUTTON_STATE_PRESSED
                                    : WL_POINTER_BUTTON_STATE_RELEASED);
@@ -926,6 +949,9 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
       wl_pointer_send_frame(ptr->res);
     }
   }
+
+  if (serial_sent && client == seat->kb_focus.client)
+    _seat_record_input_serial(seat, serial);
 }
 
 void vt_seat_handle_pointer_axis(struct vt_seat_t                     *seat,
@@ -1056,6 +1082,7 @@ static void _send_kb_enter(struct vt_seat_t *seat, struct vt_surface_t *surf) {
     return;
 
   uint32_t enter_serial = wl_display_next_serial(seat->comp->wl.dsp);
+  bool serial_sent = false;
 
   struct vt_kb_modifier_states_t mods =
       _wl_kb_get_mod_states(seat->comp->input_backend->kb_state);
@@ -1071,6 +1098,7 @@ static void _send_kb_enter(struct vt_seat_t *seat, struct vt_surface_t *surf) {
     struct wl_array keys;
     wl_array_init(&keys);
 
+    serial_sent = true;
     wl_keyboard_send_enter(kbd->res, enter_serial, surf->res, &keys);
 
     wl_array_release(&keys);
@@ -1079,6 +1107,22 @@ static void _send_kb_enter(struct vt_seat_t *seat, struct vt_surface_t *surf) {
         kbd->res, wl_display_next_serial(seat->comp->wl.dsp), mods.depressed,
         mods.latched, mods.locked, mods.group);
   }
+
+  if (serial_sent)
+    _seat_record_input_serial(seat, enter_serial);
+}
+
+bool vt_seat_validate_input_serial(const struct vt_seat_t *seat,
+                                   struct wl_client *client, uint32_t serial) {
+  if (!client || seat->kb_focus.client != client)
+    return false;
+
+  for (uint32_t i = 0; i < seat->input_serial_count; i++) {
+    if (seat->input_serials[i] == serial)
+      return true;
+  }
+
+  return false;
 }
 
 void vt_seat_set_keyboard_focus(struct vt_seat_t    *seat,
@@ -1092,6 +1136,7 @@ void vt_seat_set_keyboard_focus(struct vt_seat_t    *seat,
     return;
 
   struct vt_surface_t *old = seat->kb_focus.surf;
+  struct wl_client    *old_client = seat->kb_focus.client;
 
   /*
    * Tell the old client it lost focus while the old focus
@@ -1103,6 +1148,12 @@ void vt_seat_set_keyboard_focus(struct vt_seat_t    *seat,
   seat->kb_focus.surf = surf;
   seat->kb_focus.client =
       surf && surf->res ? wl_resource_get_client(surf->res) : NULL;
+
+  if (old_client != seat->kb_focus.client) {
+    seat->input_serial_count = 0;
+    seat->input_serial_next = 0;
+    vt_proto_wl_data_device_focus_changed(seat);
+  }
 
   if (!surf)
     return;

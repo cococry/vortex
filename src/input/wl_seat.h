@@ -99,6 +99,16 @@ struct vt_seat_t {
   struct wl_list    pointers;
   struct wl_list    drag_resources;
 
+  struct {
+    struct vt_data_source_t *source;
+    struct wl_list           offers;
+    uint32_t                 serial;
+    bool                     have_serial;
+  } selection;
+
+  uint32_t input_serials[32];
+  uint32_t input_serial_next, input_serial_count;
+
   struct vt_seat_focus_t kb_focus, ptr_focus;
 
   struct vt_compositor_t *comp;
@@ -138,6 +148,9 @@ struct vt_pointer_t {
 };
 
 bool vt_seat_init(struct vt_seat_t *seat);
+
+bool vt_seat_validate_input_serial(const struct vt_seat_t *seat,
+                                   struct wl_client *client, uint32_t serial);
 
 struct vt_seat_cursor_image_t vt_seat_get_cursor_image(struct vt_seat_t *seat);
 

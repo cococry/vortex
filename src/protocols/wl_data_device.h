@@ -32,6 +32,7 @@ struct vt_data_offer_t {
   struct wl_resource                    *resource;
   struct vt_data_source_t               *source;
   struct wl_listener                     source_destroy_listener;
+  struct wl_list                         selection_link;
   uint32_t                               dnd_actions;
   enum wl_data_device_manager_dnd_action preferred_dnd_action;
   bool                                   in_ask;
@@ -58,3 +59,5 @@ struct vt_data_source_t {
 };
 
 bool vt_proto_wl_data_device_init(struct vt_compositor_t *comp);
+
+void vt_proto_wl_data_device_focus_changed(struct vt_seat_t *seat);
