@@ -113,6 +113,7 @@ struct vt_output_t {
   struct {
     struct wl_global *global;
     struct wl_list    resources;
+    struct wl_list    xdg_outputs;
   } proto;
 
   uint32_t transform;

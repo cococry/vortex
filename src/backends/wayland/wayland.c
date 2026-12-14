@@ -350,21 +350,36 @@ static void _wl_parent_xdg_wm_base_ping(void *data, struct xdg_wm_base *wm,
 
 static void _output_handle_render_resize(struct vt_output_t *output, int32_t w,
                                          int32_t h) {
-  struct vt_renderer_t *r = output->backend->comp->renderer;
-  if (r && r->impl.resize_renderable_output && output->native_window) {
+  struct vt_backend_t    *backend = output->backend;
+  struct vt_renderer_t   *r = backend->comp->renderer;
+  if (!r || !r->impl.resize_renderable_output || !output->native_window ||
+      !r->impl.resize_renderable_output(r, output, w, h))
+    return;
 
-    output->width = w;
-    output->height = h;
-    r->impl.resize_renderable_output(r, output, w, h);
-    output->resize_pending = true;
+  output->width = w;
+  output->height = h;
+  output->resize_pending = true;
+
+  struct vt_output_mode_t *mode =
+      wl_container_of(output->physical.modes.next, mode, link);
+  mode->width = w;
+  mode->height = h;
+
+  int32_t x = 0;
+  struct vt_output_t *other;
+  wl_list_for_each(other, &backend->comp->outputs, link_global) {
+    bool changed = other == output || other->x != x;
+    other->x = x;
+    x += other->width;
+
+    if (!changed)
+      continue;
+
+    if (backend->on_output_change)
+      backend->on_output_change(backend, other);
+
+    vt_output_damage_whole(other);
   }
-  if (output->backend->on_output_change)
-    output->backend->on_output_change(output->backend, output);
-
-  // TODO: resize output mode
-  //_wl_set_fake_output_mode(output, w, h, 60000);
-
-  vt_comp_schedule_repaint(r->comp, output);
 }
 
 static void _wl_parent_xdg_toplevel_configure(void                *data,
@@ -674,8 +689,9 @@ static bool _wl_backend_create_output(struct vt_backend_t *backend,
   wl_list_init(&output->physical.modes);
   wl_list_init(&output->presented_surfaces);
 
-  _wl_set_fake_output_mode(output, _WL_DEFAULT_OUTPUT_WIDTH,
-                           _WL_DEFAULT_OUTPUT_HEIGHT, 60000);
+  if (!_wl_set_fake_output_mode(output, _WL_DEFAULT_OUTPUT_WIDTH,
+                                _WL_DEFAULT_OUTPUT_HEIGHT, 60000))
+    return false;
 
   wayland_backend_state_t *wl = BACKEND_DATA(backend, wayland_backend_state_t);
   wayland_output_state_t  *wl_output =
@@ -717,7 +733,10 @@ static bool _wl_backend_create_output(struct vt_backend_t *backend,
 
   output->physical.make = strdup("Vortex");
   output->physical.model = strdup("Vortex Nested Output");
-  output->physical.name = strdup("VORTEX-0");
+  snprintf(name, sizeof(name), "VORTEX-WL-%u", output->id);
+  output->physical.name = strdup(name);
+  if (!output->physical.make || !output->physical.model || !output->physical.name)
+    return false;
 
   output->physical.mm_width = 0;
   output->physical.mm_height = 0;
@@ -732,7 +751,7 @@ static bool _wl_backend_create_output(struct vt_backend_t *backend,
     return false;
   }
 
-  wl_list_insert(&backend->comp->outputs, &output->link_global);
+  wl_list_insert(backend->comp->outputs.prev, &output->link_global);
 
   return true;
 }

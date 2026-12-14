@@ -33,6 +33,8 @@
 #include "src/protocols/wl_fixes.h"
 #include "src/protocols/wl_subcompositor.h"
 #include "src/protocols/wl_surface.h"
+#include "src/protocols/wl_output.h"
+#include "src/protocols/xdg_output.h"
 #include "src/protocols/xdg_shell.h"
 #include "src/render/renderer.h"
 
@@ -790,6 +792,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
     goto error;
   }
 
+  if (!vt_proto_xdg_output_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize XDG output protocol.");
+    goto error;
+  }
+
   if (!vt_proto_wl_data_device_init(c)) {
     VT_ERROR(c->log, "Cannot initialize Wayland data device protocol.");
     goto error;
@@ -849,6 +856,7 @@ static void _handle_output_changed_backend(struct vt_backend_t *backend,
   if (!backend || !backend->comp || !backend->comp->scene)
     return;
 
+  vt_proto_wl_output_update(output);
   vt_proto_xdg_shell_output_changed(backend->comp, output, false);
 
   if (!vt_output_resize_background(output))

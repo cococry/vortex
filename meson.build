@@ -252,6 +252,11 @@ protocols = {
     'linux-drm-syncobj-v1-server-protocol.h',
     'linux-drm-syncobj-v1-protocol.c',
   ],
+  'xdg-output': [
+    protocols_dir / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
+    'xdg-output-unstable-v1-server-protocol.h',
+    'xdg-output-unstable-v1-protocol.c',
+  ],
   'vt-background': [
     vt_background_xml,
     'vt-background-v1-server-protocol.h',
@@ -348,6 +353,7 @@ vortex_src = files(
   'src/render/drm_format.c',
 
   'src/protocols/xdg_shell.c',
+  'src/protocols/xdg_output.c',
   'src/protocols/linux_dmabuf.c',
   'src/protocols/linux_explicit_sync.c',
   'src/protocols/linux_drm_syncobj.c',

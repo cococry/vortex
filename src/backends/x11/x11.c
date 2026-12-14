@@ -765,20 +765,6 @@ static bool backend_prepare_output_frame_x11(struct vt_backend_t *backend,
         other->x = x;
         x += other->width;
 
-        /* send new geometry to wl_output */
-        struct wl_resource *res;
-        wl_resource_for_each(res, &other->proto.resources) {
-          wl_output_send_geometry(
-              res, other->x, other->y, other->physical.mm_width,
-              other->physical.mm_height, other->physical.subpixel,
-              other->physical.make, other->physical.model,
-              other->physical.transform);
-          if (other == output)
-            wl_output_send_mode(res, mode->flags, w, h, mode->refresh);
-          if (wl_resource_get_version(res) >= WL_OUTPUT_DONE_SINCE_VERSION)
-            wl_output_send_done(res);
-        }
-
         /* damage the output, call the change callback */
         vt_output_damage_whole(other);
         if (backend->on_output_change)

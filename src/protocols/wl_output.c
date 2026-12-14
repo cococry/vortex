@@ -21,27 +21,54 @@
  */
 
 #include "wl_output.h"
+#include "xdg_output.h"
 #include "src/core/core_types.h"
 
 #define _SUBSYS_NAME "WL_OUTPUT"
 
-static void output_release(struct wl_client   *client,
-                           struct wl_resource *resource) {
-  (void)client;
-  wl_resource_destroy(resource);
-}
+static void _output_release(struct wl_client *client, struct wl_resource *res);
 
-static void unbind_resource(struct wl_resource *resource) {
-  wl_list_remove(wl_resource_get_link(resource));
-}
+static void _unbind_resource(struct wl_resource *res);
+
+static void _output_send_state(struct vt_output_t *output,
+                               struct wl_resource *res);
+
+static void _bind_output(struct wl_client *client, void *data, uint32_t version,
+                         uint32_t id);
 
 static const struct wl_output_interface output_interface = {
-    output_release,
+    .release = _output_release,
 };
+
+static void _output_release(struct wl_client *client, struct wl_resource *res) {
+  (void)client;
+  wl_resource_destroy(res);
+}
+
+static void _unbind_resource(struct wl_resource *res) {
+  wl_list_remove(wl_resource_get_link(res));
+}
+
+static void _output_send_state(struct vt_output_t *output,
+                               struct wl_resource *res) {
+  int version = wl_resource_get_version(res);
+  wl_output_send_geometry(res, output->x, output->y, output->physical.mm_width,
+                          output->physical.mm_height, output->physical.subpixel,
+                          output->physical.make, output->physical.model,
+                          output->physical.transform);
+
+  if (version >= WL_OUTPUT_SCALE_SINCE_VERSION)
+    wl_output_send_scale(res, output->current_scale);
+
+  struct vt_output_mode_t *mode;
+  wl_list_for_each(mode, &output->physical.modes, link) {
+    wl_output_send_mode(res, mode->flags, mode->width, mode->height,
+                        mode->refresh);
+  }
+}
 
 static void _bind_output(struct wl_client *client, void *data, uint32_t version,
                          uint32_t id) {
-
   struct wl_resource *res =
       wl_resource_create(client, &wl_output_interface, version, id);
 
@@ -60,21 +87,10 @@ static void _bind_output(struct wl_client *client, void *data, uint32_t version,
   wl_list_insert(&output->proto.resources, wl_resource_get_link(res));
 
   wl_resource_set_implementation(res, &output_interface, output,
-                                 unbind_resource);
+                                 _unbind_resource);
 
-  wl_output_send_geometry(res, output->x, output->y, output->physical.mm_width,
-                          output->physical.mm_height, output->physical.subpixel,
-                          output->physical.make, output->physical.model,
-                          output->physical.transform);
+  _output_send_state(output, res);
 
-  if (version >= WL_OUTPUT_SCALE_SINCE_VERSION)
-    wl_output_send_scale(res, output->current_scale);
-
-  struct vt_output_mode_t *mode;
-  wl_list_for_each(mode, &output->physical.modes, link) {
-    wl_output_send_mode(res, mode->flags, mode->width, mode->height,
-                        mode->refresh);
-  }
   if (version >= WL_OUTPUT_NAME_SINCE_VERSION)
     wl_output_send_name(res, output->physical.name);
 
@@ -115,7 +131,26 @@ bool vt_proto_wl_output_init(struct vt_output_t *output) {
   return output->proto.global != NULL;
 }
 
+void vt_proto_wl_output_update(struct vt_output_t *output) {
+  if (!output->proto.global)
+    return;
+
+  struct wl_resource *res;
+  wl_resource_for_each(res, &output->proto.resources) {
+    _output_send_state(output, res);
+  }
+
+  vt_proto_xdg_output_update(output);
+
+  wl_resource_for_each(res, &output->proto.resources) {
+    if (wl_resource_get_version(res) >= WL_OUTPUT_DONE_SINCE_VERSION)
+      wl_output_send_done(res);
+  }
+}
+
 void vt_proto_wl_output_fini(struct vt_output_t *output) {
+  vt_proto_xdg_output_fini(output);
+
   struct wl_resource *res, *tmp;
   wl_resource_for_each_safe(res, tmp, &output->proto.resources) {
     struct wl_list *link = wl_resource_get_link(res);
