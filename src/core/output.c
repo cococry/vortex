@@ -24,6 +24,7 @@
 #include "core/util.h"
 #include "src/core/profiling.h"
 #include "src/protocols/fifo.h"
+#include "src/protocols/session_lock.h"
 #include "src/protocols/presentation.h"
 #include "src/protocols/wl_output.h"
 #include "src/protocols/xdg_shell.h"
@@ -89,6 +90,9 @@ void vt_output_fini(struct vt_output_t *output) {
 
   vt_proto_presentation_discard(&output->presentation_feedbacks);
   vt_proto_wl_output_fini(output);
+  wl_list_remove(&output->link_global);
+  wl_list_remove(&output->link_local);
+  vt_proto_session_lock_output_changed(output, true);
 
   if (output->background.owner) {
     output->background.owner->output = NULL;
@@ -116,8 +120,6 @@ void vt_output_fini(struct vt_output_t *output) {
 
   pixman_region32_fini(&output->damage);
 
-  wl_list_remove(&output->link_global);
-  wl_list_remove(&output->link_local);
   vt_proto_xdg_shell_output_changed(output->backend->comp, output, true);
   vt_proto_fifo_output_removed(output);
 }

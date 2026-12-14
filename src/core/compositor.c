@@ -46,6 +46,7 @@
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/relative_pointer.h"
 #include "src/protocols/security_context.h"
+#include "src/protocols/session_lock.h"
 #include "src/protocols/single_pixel_buffer.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/tearing_control.h"
@@ -213,7 +214,8 @@ void vt_comp_frame_done(struct vt_compositor_t *c, struct vt_output_t *output,
   struct vt_presented_surface_t *entry, *tmp;
 
   wl_list_for_each_safe(entry, tmp, &output->presented_surfaces, link) {
-    if (entry->surf)
+    if (entry->surf && (!c->session_lock.active ||
+                        vt_proto_session_lock_surface_allowed(entry->surf)))
       vt_surface_frame_done(entry->surf, t);
 
     wl_list_remove(&entry->link);
@@ -229,7 +231,10 @@ void vt_comp_frame_done_all(struct vt_compositor_t *c, uint32_t t) {
     return;
 
   struct vt_surface_t *surf;
-  wl_list_for_each(surf, &c->surfaces, link) { vt_surface_frame_done(surf, t); }
+  wl_list_for_each(surf, &c->surfaces, link) {
+    if (!c->session_lock.active || vt_proto_session_lock_surface_allowed(surf))
+      vt_surface_frame_done(surf, t);
+  }
 
   VT_TRACE(c->log, "Sent wl_callback.done() for all pending frame callbacks of "
                    "all surfaces.");
@@ -1002,6 +1007,7 @@ static void _handle_output_changed_backend(struct vt_backend_t *backend,
   vt_proto_wl_output_update(output);
   vt_proto_surface_outputs_layout_changed(backend->comp);
   vt_proto_xdg_shell_output_changed(backend->comp, output, false);
+  vt_proto_session_lock_output_changed(output, false);
 
   if (!vt_output_resize_background(output))
     VT_ERROR(backend->comp->log, "Failed to resize output background buffer.");
@@ -1159,7 +1165,8 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
 
   if (c->backend->platform == VT_BACKEND_DRM_GBM &&
       (!vt_proto_presentation_init(c) || !vt_proto_commit_timing_init(c) ||
-       !vt_proto_fifo_init(c) || !vt_proto_tearing_control_init(c))) {
+       !vt_proto_fifo_init(c) || !vt_proto_tearing_control_init(c) ||
+       !vt_proto_session_lock_init(c))) {
     VT_ERROR(c->log, "Cannot initialize presentation timing protocol.");
     return false;
   }

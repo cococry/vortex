@@ -23,6 +23,7 @@
 #include "scene.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/pointer_constraints.h"
+#include "src/protocols/session_lock.h"
 #include "src/protocols/surface_outputs.h"
 #include <drm/drm_fourcc.h>
 #include <math.h>
@@ -307,6 +308,13 @@ static void _scene_accumulate_layers(struct vt_scene_t  *scene,
   assert(scene && scene->root);
 
   scene->n_layers = 0;
+  if (output->backend->comp->session_lock.active) {
+    struct vt_surface_t *surf = vt_proto_session_lock_output_surface(output);
+    if (surf)
+      _scene_node_accumulate_layers(scene, output, surf->scene_node, 0, 0);
+
+    return;
+  }
 
   if (output->background.node &&
       _scene_node_push_buffer_layer(scene, output->background.node)) {
@@ -425,7 +433,9 @@ static void _composite_pass(struct vt_scene_t  *scene,
 
   struct vt_renderer_t *r = scene->renderer;
 
-  if (r->impl.set_clear_color)
+  if (r->impl.set_clear_color && output->backend->comp->session_lock.active)
+    r->impl.set_clear_color(r, output, 0x000000ff);
+  else if (r->impl.set_clear_color)
     r->impl.set_clear_color(
         r, output,
         _scene_clear_is_fallback(scene, output) ? 0x181818ff : 0x00000000);
@@ -862,6 +872,11 @@ void vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output) {
     need_compositing = true;
 
   if (need_compositing) {
+    struct vt_compositor_t *comp = output->backend->comp;
+    if (comp->session_lock.active && output->lock_presented_epoch != comp->session_lock.epoch)
+      pixman_region32_union_rect(&output->damage, &output->damage, 0, 0,
+                                 output->width, output->height);
+
     if (has_scanout || output->had_scanout_layers) {
       /* when switching from hardware scanout to composition, the layers that
        * were on hardware planes are gone from the composition buffer. we need
@@ -1009,8 +1024,23 @@ struct vt_surface_t *vt_scene_surface_at(struct vt_scene_t *scene, double x,
 struct vt_surface_t *vt_scene_surface_at_except(struct vt_scene_t *scene, double x,
                                                 double y, struct vt_scene_node_t *excluded) {
   VT_PROFILE_SCOPE();
-  if (!scene || !isfinite(x) || !isfinite(y))
+  if (!scene || !scene->root || !isfinite(x) || !isfinite(y))
     return NULL;
+
+  struct vt_compositor_t *comp = scene->root->comp;
+  if (comp->session_lock.active) {
+    struct vt_output_t *output;
+    wl_list_for_each(output, &comp->outputs, link_global) {
+      if (x < output->x || y < output->y || x >= (double)output->x + output->width ||
+          y >= (double)output->y + output->height)
+        continue;
+
+      struct vt_surface_t *surf = vt_proto_session_lock_output_surface(output);
+      return surf ? _scene_pick_surface(surf->scene_node, 0, 0, x, y, excluded) : NULL;
+    }
+
+    return NULL;
+  }
 
   return _scene_pick_surface(scene->root, 0, 0, x, y, excluded);
 }

@@ -158,6 +158,12 @@ struct vt_compositor_t {
   struct wl_list surface_outputs_tracked, surface_outputs_dirty;
   struct wl_event_source *surface_outputs_update;
 
+  struct {
+    struct wl_resource *resource;
+    uint64_t epoch;
+    bool active, confirmed;
+  } session_lock;
+
   bool running, suspended;
   bool sent_frame_cbs, any_frame_cb_pending;
 

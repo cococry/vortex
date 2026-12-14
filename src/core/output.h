@@ -78,12 +78,16 @@ struct vt_output_mode_t {
   struct wl_list                     link;
 };
 
+struct vt_session_lock_surface_t;
+
 struct vt_output_t {
   struct vt_output_implementation_t *impl;
 
   struct wl_list       presented_surfaces;
   struct wl_list presentation_feedbacks;
   struct wl_list fifo_pending, fifo_inflight;
+  struct vt_session_lock_surface_t *lock_surface;
+  uint64_t lock_submitted_epoch, lock_presented_epoch;
   struct wl_list       link_local, link_global;
   struct vt_backend_t *backend;
   void                *native_window;

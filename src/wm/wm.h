@@ -114,6 +114,8 @@ void vt_window_manager_destroy_window(struct vt_window_t *win);
 bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t         *win);
 
+void vt_window_manager_restore_focus(struct vt_window_manager_t *wm);
+
 void vt_window_manager_surface_mapped(struct vt_window_manager_t *wm,
                                       struct vt_surface_t        *surf);
 

@@ -343,6 +343,11 @@ protocols = {
     'idle-inhibit-unstable-v1-server-protocol.h',
     'idle-inhibit-unstable-v1-protocol.c',
   ],
+  'ext-session-lock': [
+    protocols_dir / 'staging/ext-session-lock/ext-session-lock-v1.xml',
+    'ext-session-lock-v1-server-protocol.h',
+    'ext-session-lock-v1-protocol.c',
+  ],
   'ext-idle-notify': [
     protocols_dir / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
     'ext-idle-notify-v1-server-protocol.h',
@@ -533,6 +538,7 @@ vortex_src = files(
   'src/protocols/wl_fixes.c',
   'src/protocols/cursor_shape.c',
   'src/protocols/idle_notify.c',
+  'src/protocols/session_lock.c',
   'src/protocols/idle_inhibit.c',
   'src/protocols/keyboard_shortcuts_inhibit.c',
   'src/protocols/relative_pointer.c',

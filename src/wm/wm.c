@@ -405,6 +405,13 @@ static void _wm_handle_pointer_button(struct wl_listener *listener,
   if (!event->pressed || event->handled)
     return;
 
+  if (wm->comp->session_lock.active) {
+    if (event->surface)
+      vt_seat_set_keyboard_focus(wm->comp->seat, event->surface);
+
+    return;
+  }
+
   struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(event->surface);
   if (!top || !top->window)
     return;
@@ -489,7 +496,7 @@ void vt_window_manager_finish(struct vt_window_manager_t *wm) {
 
 bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t         *win) {
-  if (!wm->comp)
+  if (!wm->comp || (win && wm->comp->session_lock.active))
     return false;
 
   struct vt_window_t *target = _wm_modal_target(wm, win);
@@ -501,6 +508,10 @@ bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
   if (target && target != win)
     vt_window_manager_raise_window(wm, target);
   return true;
+}
+
+void vt_window_manager_restore_focus(struct vt_window_manager_t *wm) {
+  _wm_focus_recent_window(wm);
 }
 
 void vt_window_manager_surface_mapped(struct vt_window_manager_t *wm,

@@ -64,6 +64,7 @@
 #include "protocols/linux_dmabuf.h"
 #include "src/protocols/presentation.h"
 #include "src/protocols/fifo.h"
+#include "src/protocols/session_lock.h"
 #include "protocols/linux_drm_syncobj.h"
 #include "protocols/linux_explicit_sync.h"
 #include "protocols/wl_output.h"
@@ -347,7 +348,7 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
 
   _drm_update_layer_plan_output(drm_output);
 
-  if (!drm_output->layer_plan_valid ||
+  if (backend->comp->session_lock.active || !drm_output->layer_plan_valid ||
       drm_output->tested_layer_plan_generation != output->layer_plan_generation)
     return false;
 
@@ -725,6 +726,7 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
     uint32_t t = vt_util_get_time_msec();
     vt_comp_frame_done(output->backend->comp, output, t);
     vt_proto_fifo_output_presented(output);
+    vt_proto_session_lock_output_presented(output);
   }
 
   if (frame_commit)
@@ -3477,6 +3479,7 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
   drm_output->pending_out_fence_fd = commit.out_fence_fd;
   drm_output->presentation_vsync = !commit.async;
   vt_proto_presentation_submit(output);
+  vt_proto_session_lock_output_submitted(output);
   if (!commit.async)
     vt_proto_fifo_output_latch(output);
 
@@ -3519,6 +3522,7 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
 
     output->needs_repaint = false;
     vt_proto_fifo_output_presented(output);
+    vt_proto_session_lock_output_presented(output);
     return true;
   }
 
@@ -4154,7 +4158,7 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
   if (!drm->impl->atomic || !drm_output->liftoff_output)
     return true;
 
-  if (layer_count == 0) {
+  if (layer_count == 0 || backend->comp->session_lock.active) {
     _drm_output_disable_unused_liftoff_layers(drm_output, 0);
     return true;
   }

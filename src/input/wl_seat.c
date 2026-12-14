@@ -32,6 +32,7 @@
 #include "src/protocols/pointer_constraints.h"
 #include "src/protocols/pointer_gestures.h"
 #include "src/protocols/primary_selection.h"
+#include "src/protocols/session_lock.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/text_input.h"
 #include "src/protocols/wl_data_device.h"
@@ -594,7 +595,8 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
     }
   }
 
-  if (!vt_proto_keyboard_shortcuts_inhibit_active(seat) &&
+  if (!seat->comp->session_lock.active &&
+      !vt_proto_keyboard_shortcuts_inhibit_active(seat) &&
       _wl_handle_global_keybind(seat, keycode, state, mod_states.depressed))
     return;
 
@@ -1280,6 +1282,9 @@ void vt_seat_set_keyboard_focus(struct vt_seat_t    *seat,
   if (!seat)
     return;
 
+  if (surf && seat->comp->session_lock.active && !vt_proto_session_lock_surface_allowed(surf))
+    return;
+
   if (seat->kb_focus.surf == surf)
     return;
 
@@ -1318,6 +1323,9 @@ void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,
   if (!seat)
     return;
   struct vt_surface_t *old = seat->ptr_focus.surf;
+
+  if (surf && seat->comp->session_lock.active && !vt_proto_session_lock_surface_allowed(surf))
+    surf = NULL;
 
   if ((surf && seat->drag.origin) || seat->implicit_grab.origin)
     return;
