@@ -188,6 +188,9 @@ bool vt_output_track_presented_surface(struct vt_output_t  *output,
   VT_PROFILE_SCOPE();
   assert(output && surface);
 
+  if (!surface->res)
+    return true;
+
   struct vt_presented_surface_t *entry = calloc(1, sizeof(*entry));
   if (!entry)
     return false;

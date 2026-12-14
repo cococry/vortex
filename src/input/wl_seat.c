@@ -289,17 +289,12 @@ static void _wl_seat_pointer_set_cursor(struct wl_client   *client,
                                         struct wl_resource *surface,
                                         int32_t hotspot_x, int32_t hotspot_y) {
   VT_PROFILE_SCOPE();
-  (void)serial;
   struct vt_pointer_t *ptr = wl_resource_get_user_data(resource);
 
-  if (!ptr || !ptr->seat)
+  if (!ptr || !vt_seat_pointer_cursor_allowed(ptr, client, serial))
     return;
 
   struct vt_seat_t *seat = ptr->seat;
-
-  if (seat->ptr_focus.client != client) {
-    return;
-  }
 
   struct vt_surface_t *surf = NULL;
 
@@ -318,7 +313,7 @@ static void _wl_seat_pointer_set_cursor(struct wl_client   *client,
   }
 
   seat->cursor.surf = surf;
-  seat->cursor.owner = surf ? ptr : NULL;
+  seat->cursor.owner = ptr;
   seat->cursor.hotspot_x = hotspot_x;
   seat->cursor.hotspot_y = hotspot_y;
 
@@ -650,6 +645,31 @@ static void _send_pointer_motion(struct vt_seat_t *seat, uint32_t time,
   }
 }
 
+bool vt_seat_pointer_cursor_allowed(struct vt_pointer_t *pointer,
+                                    struct wl_client *client, uint32_t serial) {
+  return pointer->seat && pointer->seat->ptr_focus.client == client &&
+         pointer->enter_serial == serial;
+}
+
+void vt_seat_pointer_set_shape(struct vt_pointer_t *pointer, uint32_t shape,
+                               const char *name, const char *fallback) {
+  struct vt_seat_t *seat = pointer->seat;
+  struct vt_seat_cursor_image_t *cursor = &seat->cursor_shapes[shape];
+  if (!cursor->surf) {
+    vt_seat_load_cursor_shape(seat, name, fallback, cursor);
+  }
+
+  if (seat->cursor.owner == pointer && seat->cursor.surf == cursor->surf)
+    return;
+
+  seat->cursor.surf = cursor->surf;
+  seat->cursor.owner = pointer;
+  seat->cursor.hotspot_x = cursor->hotspot_x;
+  seat->cursor.hotspot_y = cursor->hotspot_y;
+
+  _seat_refresh_cursor(seat);
+}
+
 struct vt_seat_cursor_image_t vt_seat_get_cursor_image(struct vt_seat_t *seat) {
   VT_PROFILE_SCOPE();
   struct vt_seat_cursor_image_t result = {0};
@@ -660,8 +680,7 @@ struct vt_seat_cursor_image_t vt_seat_get_cursor_image(struct vt_seat_t *seat) {
   result.hotspot_x = seat->cursor.root_hotspot_x;
   result.hotspot_y = seat->cursor.root_hotspot_y;
 
-  if (seat->cursor.surf && seat->cursor.surf->mapped && seat->cursor.owner &&
-      seat->cursor.owner->res && seat->ptr_focus.client &&
+  if (seat->cursor.owner && seat->cursor.owner->res && seat->ptr_focus.client &&
       wl_resource_get_client(seat->cursor.owner->res) ==
           seat->ptr_focus.client) {
     result.surf = seat->cursor.surf;

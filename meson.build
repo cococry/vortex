@@ -229,6 +229,12 @@ drm_syncobj_xml = join_paths(
 
 vt_background_xml = 'protocols/vt-background-v1.xml'
 
+fs = import('fs')
+tablet_xml = protocols_dir / 'stable/tablet/tablet-v2.xml'
+if not fs.exists(tablet_xml)
+  tablet_xml = protocols_dir / 'unstable/tablet/tablet-unstable-v2.xml'
+endif
+
 protocol_sources = []
 
 protocols = {
@@ -251,6 +257,16 @@ protocols = {
     drm_syncobj_xml,
     'linux-drm-syncobj-v1-server-protocol.h',
     'linux-drm-syncobj-v1-protocol.c',
+  ],
+  'cursor-shape': [
+    protocols_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
+    'cursor-shape-v1-server-protocol.h',
+    'cursor-shape-v1-protocol.c',
+  ],
+  'tablet-v2': [
+    tablet_xml,
+    'tablet-v2-server-protocol.h',
+    'tablet-v2-protocol.c',
   ],
   'xdg-activation': [
     protocols_dir / 'staging/xdg-activation/xdg-activation-v1.xml',
@@ -379,6 +395,7 @@ vortex_src = files(
   'src/protocols/vt_background.c',
   'src/protocols/wl_output.c',
   'src/protocols/wl_fixes.c',
+  'src/protocols/cursor_shape.c',
   'src/protocols/wl_data_device.c',
   'src/protocols/wl_subcompositor.c',
   'src/protocols/wl_shm.c',

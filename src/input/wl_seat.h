@@ -93,6 +93,8 @@ struct vt_seat_cursor_image_t {
   int32_t              hotspot_x, hotspot_y;
 };
 
+#define VT_CURSOR_SHAPE_COUNT 37
+
 struct vt_seat_t {
   struct wl_global *global;
   struct wl_list    keyboards;
@@ -121,7 +123,8 @@ struct vt_seat_t {
 
   double pointer_x, pointer_y;
 
-  struct vt_seat_cursor_t cursor;
+  struct vt_seat_cursor_t       cursor;
+  struct vt_seat_cursor_image_t cursor_shapes[VT_CURSOR_SHAPE_COUNT];
   struct vt_box_t         cursor_box;
   bool                    cursor_box_valid;
 
@@ -158,6 +161,12 @@ bool vt_seat_validate_input_serial_age(const struct vt_seat_t *seat,
                                        struct wl_client *client,
                                        uint32_t serial, uint32_t now,
                                        uint32_t max_age);
+
+bool vt_seat_pointer_cursor_allowed(struct vt_pointer_t *pointer,
+                                    struct wl_client *client, uint32_t serial);
+
+void vt_seat_pointer_set_shape(struct vt_pointer_t *pointer, uint32_t shape,
+                               const char *name, const char *fallback);
 
 struct vt_seat_cursor_image_t vt_seat_get_cursor_image(struct vt_seat_t *seat);
 
