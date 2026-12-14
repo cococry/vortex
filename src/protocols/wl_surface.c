@@ -32,6 +32,7 @@
 #include "src/core/util.h"
 #include "src/input/wl_seat.h"
 #include "src/protocols/wl_subcompositor.h"
+#include "src/protocols/xdg_decoration.h"
 #include "src/render/renderer.h"
 #include <assert.h>
 #include <stdbool.h>
@@ -148,6 +149,9 @@ void _wl_surface_attach(struct wl_client *client, struct wl_resource *resource,
   } else {
     legacy_offset = true;
   }
+
+  if (buffer && !vt_proto_xdg_decoration_validate_attach(surf))
+    return;
 
   /* Buffer handling */
   struct vt_buffer_t *new_buf = NULL;

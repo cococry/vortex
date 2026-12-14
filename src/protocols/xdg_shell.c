@@ -23,6 +23,7 @@
 #define _GNU_SOURCE
 
 #include "xdg_shell.h"
+#include "xdg_decoration.h"
 #include "src/core/profiling.h"
 #include "src/core/util.h"
 #include "wl_subcompositor.h"
@@ -489,6 +490,8 @@ _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
   _xdg_surface_unmap(surf);
   if (!was_mapped)
     _xdg_toplevel_mapping_changed(surf, false);
+  vt_proto_xdg_decoration_toplevel_fini(top);
+
   free(top->title);
   free(top->app_id);
   top->xdg_toplevel_res = NULL;
@@ -821,6 +824,7 @@ static bool _xdg_toplevel_configure(struct vt_xdg_toplevel_t *top,
                                        output ? output->width : 0,
                                        output ? output->height : 0);
 
+  vt_proto_xdg_decoration_send_configure(top);
   xdg_toplevel_send_configure(top->xdg_toplevel_res, width, height, &states);
   xdg_surface_send_configure(xdg->xdg_surf_res, cfg->serial);
   return true;
@@ -1445,7 +1449,9 @@ static void _xdg_surface_set_window_geometry(struct wl_client   *client,
 static void _xdg_toplevel_destroy(struct wl_client   *client,
                                   struct wl_resource *resource) {
   (void)client;
-  wl_resource_destroy(resource);
+  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+  if (vt_proto_xdg_decoration_validate_toplevel_destroy(top))
+    wl_resource_destroy(resource);
 }
 
 static void _xdg_toplevel_set_parent(struct wl_client   *client,
@@ -2430,6 +2436,10 @@ bool vt_proto_xdg_toplevel_set_state_fullscreen(struct vt_xdg_toplevel_t *top,
   else
     top->fullscreen_output = NULL;
 
+  return _xdg_toplevel_configure(top, 0, 0);
+}
+
+bool vt_proto_xdg_toplevel_configure(struct vt_xdg_toplevel_t *top) {
   return _xdg_toplevel_configure(top, 0, 0);
 }
 

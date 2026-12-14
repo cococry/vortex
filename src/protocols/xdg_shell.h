@@ -57,6 +57,13 @@ struct vt_xdg_commit_t {
 struct vt_xdg_toplevel_t {
   struct wl_resource *xdg_toplevel_res;
   struct vt_window_t *window;
+
+  struct {
+    struct wl_resource *res;
+    uint32_t            preference;
+    bool                configure_pending;
+    bool                configured;
+  } decoration;
   char               *app_id, *title;
 
   struct vt_xdg_toplevel_t *parent;
@@ -142,6 +149,8 @@ bool vt_proto_xdg_toplevel_set_state_maximized(struct vt_xdg_toplevel_t *top,
 
 bool vt_proto_xdg_toplevel_set_state_fullscreen(struct vt_xdg_toplevel_t *top,
                                                 bool activated);
+
+bool vt_proto_xdg_toplevel_configure(struct vt_xdg_toplevel_t *top);
 
 bool vt_proto_xdg_toplevel_configure_resize(
     struct vt_xdg_toplevel_t *top, const struct vt_window_resize_t *resize);
