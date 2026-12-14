@@ -293,6 +293,11 @@ protocols = {
     'xdg-activation-v1-server-protocol.h',
     'xdg-activation-v1-protocol.c',
   ],
+  'xdg-dialog': [
+    protocols_dir / 'staging/xdg-dialog/xdg-dialog-v1.xml',
+    'xdg-dialog-v1-server-protocol.h',
+    'xdg-dialog-v1-protocol.c',
+  ],
   'xdg-decoration': [
     protocols_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
     'xdg-decoration-unstable-v1-server-protocol.h',
@@ -417,6 +422,7 @@ vortex_src = files(
   'src/protocols/xdg_shell.c',
   'src/protocols/xdg_output.c',
   'src/protocols/xdg_decoration.c',
+  'src/protocols/xdg_dialog.c',
   'src/protocols/xdg_activation.c',
   'src/protocols/xdg_foreign.c',
   'src/protocols/linux_dmabuf.c',

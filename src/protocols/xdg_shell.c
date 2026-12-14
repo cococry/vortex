@@ -24,6 +24,7 @@
 
 #include "xdg_shell.h"
 #include "xdg_decoration.h"
+#include "xdg_dialog.h"
 #include "xdg_foreign.h"
 #include "src/core/profiling.h"
 #include "src/core/util.h"
@@ -493,6 +494,7 @@ _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
   if (!was_mapped)
     _xdg_toplevel_mapping_changed(surf, false);
   vt_proto_xdg_decoration_toplevel_fini(top);
+  vt_proto_xdg_dialog_toplevel_fini(top);
 
   free(top->title);
   free(top->app_id);
@@ -2435,6 +2437,8 @@ bool vt_proto_xdg_toplevel_set_parent(struct vt_xdg_toplevel_t *top,
     wl_list_insert(&parent->childs, &top->link);
     if (top->window)
       vt_window_manager_raise_window(top->window->wm, top->window);
+
+    vt_proto_xdg_dialog_parent_changed(top);
   }
 
   return true;

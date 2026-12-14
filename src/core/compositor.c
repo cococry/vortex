@@ -41,6 +41,7 @@
 #include "src/protocols/wl_output.h"
 #include "src/protocols/xdg_activation.h"
 #include "src/protocols/xdg_decoration.h"
+#include "src/protocols/xdg_dialog.h"
 #include "src/protocols/xdg_foreign.h"
 #include "src/protocols/xdg_output.h"
 #include "src/protocols/xdg_shell.h"
@@ -817,6 +818,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_xdg_activation_init(c)) {
     VT_ERROR(c->log, "Cannot initialize XDG activation protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_xdg_dialog_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize XDG dialog protocol.");
     goto error;
   }
 
