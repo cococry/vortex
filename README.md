@@ -1,6 +1,9 @@
-# vortex
+<h1>
+  <img src="https://github.com/cococry/vortex/blob/main/assets/logo.png?raw=true" width="48" align="absmiddle" alt="Logo">
+  vortex
+</h1>
 
-`vortex` is an independent wayland compositor written in C.
+<code>vortex</code> is an independent wayland compositor written in C.
 
 ---
 
