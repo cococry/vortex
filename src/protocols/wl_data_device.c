@@ -183,7 +183,6 @@ static void _get_data_device(struct wl_client   *client,
 
 static void _destroy_data_source(struct wl_resource *resource) {
   struct vt_data_source_t *source = wl_resource_get_user_data(resource);
-  char                   **p;
 
   if (source->set_selection && source->seat->selection.source == source) {
     source->seat->selection.source = NULL;
@@ -192,9 +191,7 @@ static void _destroy_data_source(struct wl_resource *resource) {
 
   wl_signal_emit(&source->destroy_signal, source);
 
-  wl_array_for_each(p, &source->mime_types) free(*p);
-
-  wl_array_release(&source->mime_types);
+  vt_data_mime_types_finish(&source->mime_types);
 
   free(source);
 }
@@ -281,22 +278,8 @@ static void _data_source_offer(struct wl_client   *client,
                                struct wl_resource *resource, const char *type) {
   (void)client;
   struct vt_data_source_t *source = wl_resource_get_user_data(resource);
-  char                   **p;
-
-  char *mime_type = strdup(type);
-  if (!mime_type) {
+  if (!vt_data_mime_types_add(&source->mime_types, type))
     wl_resource_post_no_memory(resource);
-    return;
-  }
-
-  p = wl_array_add(&source->mime_types, sizeof *p);
-  if (!p) {
-    free(mime_type);
-    wl_resource_post_no_memory(resource);
-    return;
-  }
-
-  *p = mime_type;
 }
 
 static void _data_source_set_actions(struct wl_client   *client,
@@ -364,14 +347,10 @@ static void _offer_receive(struct wl_client *client, struct wl_resource *res,
                             const char *mime_type, int32_t fd) {
   (void)client;
   struct vt_data_offer_t *offer = wl_resource_get_user_data(res);
-  if (offer->source) {
-    char **type;
-    wl_array_for_each(type, &offer->source->mime_types) {
-      if (!strcmp(*type, mime_type)) {
-        offer->source->send(offer->source, mime_type, fd);
-        return;
-      }
-    }
+  if (offer->source &&
+      vt_data_mime_types_contains(&offer->source->mime_types, mime_type)) {
+    offer->source->send(offer->source, mime_type, fd);
+    return;
   }
 
   close(fd);
@@ -456,6 +435,40 @@ static void _selection_send_to_focus(struct vt_seat_t *seat) {
     if (wl_resource_get_client(device) == seat->kb_focus.client)
       _selection_send_offer(seat, device);
   }
+}
+
+bool vt_data_mime_types_add(struct wl_array *mime_types, const char *type) {
+  char *copy = strdup(type);
+  if (!copy)
+    return false;
+
+  char **entry = wl_array_add(mime_types, sizeof(*entry));
+  if (!entry) {
+    free(copy);
+    return false;
+  }
+
+  *entry = copy;
+  return true;
+}
+
+bool vt_data_mime_types_contains(struct wl_array *mime_types, const char *type) {
+  char **entry;
+  wl_array_for_each(entry, mime_types) {
+    if (!strcmp(*entry, type))
+      return true;
+  }
+
+  return false;
+}
+
+void vt_data_mime_types_finish(struct wl_array *mime_types) {
+  char **entry;
+  wl_array_for_each(entry, mime_types) {
+    free(*entry);
+  }
+
+  wl_array_release(mime_types);
 }
 
 void vt_proto_wl_data_device_focus_changed(struct vt_seat_t *seat) {

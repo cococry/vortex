@@ -115,6 +115,13 @@ struct vt_seat_t {
   uint32_t input_serial_next, input_serial_count;
 
   struct {
+    struct vt_primary_selection_source_t *source;
+    struct wl_list                        devices, offers;
+    uint32_t                              serial;
+    bool                                  have_serial;
+  } primary_selection;
+
+  struct {
     struct wl_list waiting, idled;
     uint64_t       last_activity;
   } idle;

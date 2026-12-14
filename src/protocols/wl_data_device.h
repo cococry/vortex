@@ -61,3 +61,9 @@ struct vt_data_source_t {
 bool vt_proto_wl_data_device_init(struct vt_compositor_t *comp);
 
 void vt_proto_wl_data_device_focus_changed(struct vt_seat_t *seat);
+
+bool vt_data_mime_types_add(struct wl_array *mime_types, const char *type);
+
+bool vt_data_mime_types_contains(struct wl_array *mime_types, const char *type);
+
+void vt_data_mime_types_finish(struct wl_array *mime_types);

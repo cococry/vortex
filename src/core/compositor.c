@@ -31,6 +31,7 @@
 #include "src/input/wl_seat.h"
 #include "src/protocols/cursor_shape.h"
 #include "src/protocols/idle_notify.h"
+#include "src/protocols/primary_selection.h"
 #include "src/protocols/relative_pointer.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_fixes.h"
@@ -825,6 +826,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_xdg_output_init(c)) {
     VT_ERROR(c->log, "Cannot initialize XDG output protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_primary_selection_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize primary selection protocol.");
     goto error;
   }
 

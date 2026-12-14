@@ -28,6 +28,7 @@
 #include "root_cursor.h"
 #include "wl_seat.h"
 #include "src/protocols/idle_notify.h"
+#include "src/protocols/primary_selection.h"
 #include "src/protocols/wl_data_device.h"
 
 #include <float.h>
@@ -485,6 +486,8 @@ bool vt_seat_init(struct vt_seat_t *seat) {
 
   wl_list_init(&seat->drag_resources);
   wl_list_init(&seat->selection.offers);
+  wl_list_init(&seat->primary_selection.devices);
+  wl_list_init(&seat->primary_selection.offers);
   wl_list_init(&seat->idle.waiting);
   wl_list_init(&seat->idle.idled);
 
@@ -1199,6 +1202,7 @@ void vt_seat_set_keyboard_focus(struct vt_seat_t    *seat,
     seat->input_serial_count = 0;
     seat->input_serial_next = 0;
     vt_proto_wl_data_device_focus_changed(seat);
+    vt_proto_primary_selection_focus_changed(seat, old_client);
   }
 
   if (!surf)

@@ -258,6 +258,11 @@ protocols = {
     'linux-drm-syncobj-v1-server-protocol.h',
     'linux-drm-syncobj-v1-protocol.c',
   ],
+  'primary-selection': [
+    protocols_dir / 'unstable/primary-selection/primary-selection-unstable-v1.xml',
+    'primary-selection-unstable-v1-server-protocol.h',
+    'primary-selection-unstable-v1-protocol.c',
+  ],
   'relative-pointer': [
     protocols_dir / 'unstable/relative-pointer/relative-pointer-unstable-v1.xml',
     'relative-pointer-unstable-v1-server-protocol.h',
@@ -419,6 +424,7 @@ vortex_src = files(
   'src/protocols/cursor_shape.c',
   'src/protocols/idle_notify.c',
   'src/protocols/relative_pointer.c',
+  'src/protocols/primary_selection.c',
   'src/protocols/wl_data_device.c',
   'src/protocols/wl_subcompositor.c',
   'src/protocols/wl_shm.c',
