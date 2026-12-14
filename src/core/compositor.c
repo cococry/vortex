@@ -32,6 +32,7 @@
 #include "src/protocols/commit_timing.h"
 #include "src/protocols/cursor_shape.h"
 #include "src/protocols/fifo.h"
+#include "src/protocols/foreign_toplevel_list.h"
 #include "src/protocols/fractional_scale.h"
 #include "src/protocols/idle_inhibit.h"
 #include "src/protocols/idle_notify.h"
@@ -896,6 +897,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_xdg_foreign_init(c)) {
     VT_ERROR(c->log, "Cannot initialize XDG foreign protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_foreign_toplevel_list_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize foreign toplevel list protocol.");
     goto error;
   }
 

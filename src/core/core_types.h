@@ -149,6 +149,12 @@ struct vt_compositor_t {
   struct vt_scene_t *scene;
 
   struct wl_list surfaces;
+
+  struct {
+    struct wl_list resources;
+    uint64_t next_id;
+    char generation[VT_RANDOM_TOKEN_SIZE];
+  } foreign_toplevel_list;
   struct wl_list surface_outputs_tracked, surface_outputs_dirty;
   struct wl_event_source *surface_outputs_update;
 

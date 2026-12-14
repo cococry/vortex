@@ -23,6 +23,7 @@
 #define _GNU_SOURCE
 
 #include "xdg_shell.h"
+#include "foreign_toplevel_list.h"
 #include "xdg_decoration.h"
 #include "xdg_dialog.h"
 #include "xdg_foreign.h"
@@ -687,6 +688,10 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
   if (xdg->popup)
     xdg->popup->mapped = mapped;
 
+  if (xdg->toplevel && surf->mapped == mapped &&
+      (mapped || xdg->toplevel->list_id))
+    vt_proto_foreign_toplevel_list_map(xdg->toplevel, mapped);
+
   if (mapped || xdg->unmap_applied) {
     xdg->unmap_applied = false;
     return;
@@ -1208,6 +1213,7 @@ static void _xdg_surface_get_toplevel(struct wl_client   *client,
   wl_list_init(&toplevel->childs);
   wl_list_init(&toplevel->link);
   wl_list_init(&toplevel->foreign_exports);
+  wl_list_init(&toplevel->list_handles);
   wl_list_init(&toplevel->foreign_parent_link);
 
   /*
@@ -1494,6 +1500,7 @@ static void _xdg_toplevel_set_title(struct wl_client   *client,
 
   free(top->title);
   top->title = value;
+  vt_proto_foreign_toplevel_list_update(top, true);
 }
 
 static void _xdg_toplevel_set_app_id(struct wl_client   *client,
@@ -1510,6 +1517,7 @@ static void _xdg_toplevel_set_app_id(struct wl_client   *client,
 
   free(top->app_id);
   top->app_id = value;
+  vt_proto_foreign_toplevel_list_update(top, false);
 }
 
 static void _xdg_toplevel_show_window_menu(struct wl_client   *client,

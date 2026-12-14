@@ -702,6 +702,7 @@ bool vt_proto_wl_surface_init(struct vt_surface_t *surf,
   surf->res = res;
 
   _proto.comp = surf->comp;
+  wl_list_insert(&surf->comp->surfaces, &surf->link);
   vt_proto_surface_outputs_track(surf);
 
   return true;

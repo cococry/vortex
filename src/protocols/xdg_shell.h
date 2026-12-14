@@ -71,7 +71,8 @@ struct vt_xdg_toplevel_t {
   struct vt_xdg_toplevel_t *parent;
   struct wl_list            childs;
   struct wl_list            link;
-  struct wl_list            foreign_exports;
+  struct wl_list            foreign_exports, list_handles;
+  uint64_t                  list_id;
   struct wl_list            foreign_parent_link;
 
   bool                      activated;
