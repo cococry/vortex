@@ -113,6 +113,11 @@ struct vt_seat_t {
   } input_serials[32];
   uint32_t input_serial_next, input_serial_count;
 
+  struct {
+    struct wl_list waiting, idled;
+    uint64_t       last_activity;
+  } idle;
+
   struct vt_seat_focus_t kb_focus, ptr_focus;
 
   struct vt_compositor_t *comp;

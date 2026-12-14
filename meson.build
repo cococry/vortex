@@ -258,6 +258,11 @@ protocols = {
     'linux-drm-syncobj-v1-server-protocol.h',
     'linux-drm-syncobj-v1-protocol.c',
   ],
+  'ext-idle-notify': [
+    protocols_dir / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
+    'ext-idle-notify-v1-server-protocol.h',
+    'ext-idle-notify-v1-protocol.c',
+  ],
   'cursor-shape': [
     protocols_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
     'cursor-shape-v1-server-protocol.h',
@@ -396,6 +401,7 @@ vortex_src = files(
   'src/protocols/wl_output.c',
   'src/protocols/wl_fixes.c',
   'src/protocols/cursor_shape.c',
+  'src/protocols/idle_notify.c',
   'src/protocols/wl_data_device.c',
   'src/protocols/wl_subcompositor.c',
   'src/protocols/wl_shm.c',

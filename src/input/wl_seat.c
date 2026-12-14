@@ -27,6 +27,7 @@
 #include "input.h"
 #include "root_cursor.h"
 #include "wl_seat.h"
+#include "src/protocols/idle_notify.h"
 #include "src/protocols/wl_data_device.h"
 
 #include <float.h>
@@ -483,6 +484,8 @@ bool vt_seat_init(struct vt_seat_t *seat) {
 
   wl_list_init(&seat->drag_resources);
   wl_list_init(&seat->selection.offers);
+  wl_list_init(&seat->idle.waiting);
+  wl_list_init(&seat->idle.idled);
 
   seat->serial = 1;
 
@@ -538,6 +541,8 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
   VT_PROFILE_SCOPE();
   if (!seat)
     return;
+
+  vt_proto_idle_notify_activity(seat);
 
   struct vt_input_backend_t *backend = seat->comp->input_backend;
   xkb_state_update_key(backend->kb_state, keycode,
@@ -866,7 +871,13 @@ static void _seat_update_pointer_position(struct vt_seat_t *seat, double x,
                                           double y, uint32_t time,
                                           bool from_input) {
   VT_PROFILE_SCOPE();
-  if (!seat || !_seat_constrain_pointer(seat, &x, &y))
+  if (!seat)
+    return;
+
+  if (from_input)
+    vt_proto_idle_notify_activity(seat);
+
+  if (!_seat_constrain_pointer(seat, &x, &y))
     return;
 
   struct vt_seat_pointer_position_event_t event = {
@@ -918,6 +929,8 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
   VT_PROFILE_SCOPE();
   if (!seat)
     return;
+
+  vt_proto_idle_notify_activity(seat);
 
   uint32_t *consumed =
       button < KEY_CNT ? &seat->consumed_buttons[button / 32] : NULL;
@@ -977,7 +990,12 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
 void vt_seat_handle_pointer_axis(struct vt_seat_t                     *seat,
                                  const struct vt_pointer_axis_event_t *event) {
   VT_PROFILE_SCOPE();
-  if (!seat || !event || !seat->ptr_focus.client || !seat->ptr_focus.surf ||
+  if (!seat || !event)
+    return;
+
+  vt_proto_idle_notify_activity(seat);
+
+  if (!seat->ptr_focus.client || !seat->ptr_focus.surf ||
       !seat->ptr_focus.surf->res)
     return;
 

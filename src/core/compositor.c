@@ -30,6 +30,7 @@
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
 #include "src/protocols/cursor_shape.h"
+#include "src/protocols/idle_notify.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_fixes.h"
 #include "src/protocols/wl_subcompositor.h"
@@ -783,6 +784,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
   if (!wl_global_create(c->wl.dsp, &wl_compositor_interface, 4, c,
                         _vt_comp_wl_bind)) {
     VT_ERROR(c->log, "Cannot create Wayland compositor global.");
+    goto error;
+  }
+
+  if (!vt_proto_idle_notify_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize idle notification protocol.");
     goto error;
   }
 
