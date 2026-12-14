@@ -268,6 +268,11 @@ protocols = {
     'relative-pointer-unstable-v1-server-protocol.h',
     'relative-pointer-unstable-v1-protocol.c',
   ],
+  'idle-inhibit': [
+    protocols_dir / 'unstable/idle-inhibit/idle-inhibit-unstable-v1.xml',
+    'idle-inhibit-unstable-v1-server-protocol.h',
+    'idle-inhibit-unstable-v1-protocol.c',
+  ],
   'ext-idle-notify': [
     protocols_dir / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
     'ext-idle-notify-v1-server-protocol.h',
@@ -423,6 +428,7 @@ vortex_src = files(
   'src/protocols/wl_fixes.c',
   'src/protocols/cursor_shape.c',
   'src/protocols/idle_notify.c',
+  'src/protocols/idle_inhibit.c',
   'src/protocols/relative_pointer.c',
   'src/protocols/primary_selection.c',
   'src/protocols/wl_data_device.c',

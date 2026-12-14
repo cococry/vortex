@@ -139,3 +139,5 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
                                                  struct vt_scene_node_t *node);
 
 void vt_scene_invalidate_layer_plans(struct vt_compositor_t *comp);
+
+bool vt_scene_surface_visible(struct vt_surface_t *surf);

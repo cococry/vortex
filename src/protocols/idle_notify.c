@@ -22,6 +22,7 @@
 
 #define _POSIX_C_SOURCE 200809L
 #include "idle_notify.h"
+#include "idle_inhibit.h"
 #include "ext-idle-notify-v1-server-protocol.h"
 #include "src/core/core_types.h"
 
@@ -37,6 +38,7 @@ struct vt_idle_notification_t {
   struct wl_event_source  *timer;
   uint64_t                 created;
   uint32_t                 timeout;
+  bool                     input_only;
 };
 
 static uint64_t _idle_notify_now(void);
@@ -51,9 +53,23 @@ static void _idle_notify_arm(struct vt_idle_notification_t *notification,
 
 static int _idle_notify_timer(void *data);
 
+static void _idle_notify_recheck(void *data);
+
+static void _idle_notify_create(struct wl_client *client, struct wl_resource *res,
+                                uint32_t id, uint32_t timeout,
+                                struct wl_resource *seat_resource,
+                                bool input_only);
+
 static void _idle_notify_get(struct wl_client *client, struct wl_resource *res,
                              uint32_t id, uint32_t timeout,
                              struct wl_resource *seat_resource);
+
+#ifdef EXT_IDLE_NOTIFIER_V1_GET_INPUT_IDLE_NOTIFICATION_SINCE_VERSION
+static void _idle_notify_get_input(struct wl_client *client,
+                                   struct wl_resource *res, uint32_t id,
+                                   uint32_t timeout,
+                                   struct wl_resource *seat_resource);
+#endif
 
 static void _idle_notify_bind(struct wl_client *client, void *data,
                               uint32_t version, uint32_t id);
@@ -66,7 +82,7 @@ static const struct ext_idle_notifier_v1_interface notifier_impl = {
     .destroy = _idle_notify_destroy,
     .get_idle_notification = _idle_notify_get,
 #ifdef EXT_IDLE_NOTIFIER_V1_GET_INPUT_IDLE_NOTIFICATION_SINCE_VERSION
-    .get_input_idle_notification = _idle_notify_get,
+    .get_input_idle_notification = _idle_notify_get_input,
 #endif
 };
 
@@ -112,6 +128,12 @@ static int _idle_notify_timer(void *data) {
     return 0;
   }
 
+  if (!notification->input_only && vt_proto_idle_inhibit_active(seat->comp)) {
+    wl_list_remove(&notification->link);
+    wl_list_insert(&seat->idle.inhibited, &notification->link);
+    return 0;
+  }
+
   wl_list_remove(&notification->link);
   wl_list_insert(&seat->idle.idled, &notification->link);
   ext_idle_notification_v1_send_idled(notification->res);
@@ -119,9 +141,32 @@ static int _idle_notify_timer(void *data) {
   return 0;
 }
 
-static void _idle_notify_get(struct wl_client *client, struct wl_resource *res,
-                             uint32_t id, uint32_t timeout,
-                             struct wl_resource *seat_resource) {
+static void _idle_notify_recheck(void *data) {
+  struct vt_seat_t *seat = data;
+  seat->idle.recheck = NULL;
+  if (wl_list_empty(&seat->idle.inhibited) || vt_proto_idle_inhibit_active(seat->comp))
+    return;
+
+  uint64_t now = _idle_notify_now();
+  struct vt_idle_notification_t *notification, *tmp;
+  wl_list_for_each_safe(notification, tmp, &seat->idle.inhibited, link) {
+    uint64_t last = VT_MAX(seat->idle.last_activity, notification->created);
+    uint64_t elapsed = now - last;
+    wl_list_remove(&notification->link);
+    if (elapsed < notification->timeout) {
+      wl_list_insert(&seat->idle.waiting, &notification->link);
+      _idle_notify_arm(notification, notification->timeout - elapsed);
+    } else {
+      wl_list_insert(&seat->idle.idled, &notification->link);
+      ext_idle_notification_v1_send_idled(notification->res);
+    }
+  }
+}
+
+static void _idle_notify_create(struct wl_client *client, struct wl_resource *res,
+                                uint32_t id, uint32_t timeout,
+                                struct wl_resource *seat_resource,
+                                bool input_only) {
   struct wl_resource *notification_res = wl_resource_create(
       client, &ext_idle_notification_v1_interface, wl_resource_get_version(res),
       id);
@@ -155,12 +200,28 @@ static void _idle_notify_get(struct wl_client *client, struct wl_resource *res,
   notification->seat = seat;
   notification->created = _idle_notify_now();
   notification->timeout = timeout;
+  notification->input_only = input_only;
   wl_list_insert(&seat->idle.waiting, &notification->link);
 
   wl_resource_set_implementation(notification_res, &notification_impl,
                                  notification, _idle_notify_unbind);
   _idle_notify_arm(notification, timeout);
 }
+
+static void _idle_notify_get(struct wl_client *client, struct wl_resource *res,
+                             uint32_t id, uint32_t timeout,
+                             struct wl_resource *seat_resource) {
+  _idle_notify_create(client, res, id, timeout, seat_resource, false);
+}
+
+#ifdef EXT_IDLE_NOTIFIER_V1_GET_INPUT_IDLE_NOTIFICATION_SINCE_VERSION
+static void _idle_notify_get_input(struct wl_client *client,
+                                   struct wl_resource *res, uint32_t id,
+                                   uint32_t timeout,
+                                   struct wl_resource *seat_resource) {
+  _idle_notify_create(client, res, id, timeout, seat_resource, true);
+}
+#endif
 
 static void _idle_notify_bind(struct wl_client *client, void *data,
                               uint32_t version, uint32_t id) {
@@ -187,7 +248,8 @@ bool vt_proto_idle_notify_init(struct vt_compositor_t *comp) {
 
 void vt_proto_idle_notify_activity(struct vt_seat_t *seat) {
   if (!seat->idle.waiting.next ||
-      (wl_list_empty(&seat->idle.waiting) && wl_list_empty(&seat->idle.idled)))
+      (wl_list_empty(&seat->idle.waiting) && wl_list_empty(&seat->idle.idled) &&
+       wl_list_empty(&seat->idle.inhibited)))
     return;
 
   /* pending timers check this timestamp when they fire */
@@ -200,4 +262,13 @@ void vt_proto_idle_notify_activity(struct vt_seat_t *seat) {
     ext_idle_notification_v1_send_resumed(notification->res);
     _idle_notify_arm(notification, notification->timeout);
   }
+}
+
+void vt_proto_idle_notify_visibility_changed(struct vt_seat_t *seat) {
+  if (!seat || !seat->idle.inhibited.next ||
+      wl_list_empty(&seat->idle.inhibited) || seat->idle.recheck)
+    return;
+
+  seat->idle.recheck =
+      wl_event_loop_add_idle(seat->comp->wl.evloop, _idle_notify_recheck, seat);
 }

@@ -122,7 +122,8 @@ struct vt_seat_t {
   } primary_selection;
 
   struct {
-    struct wl_list waiting, idled;
+    struct wl_list waiting, idled, inhibited;
+    struct wl_event_source *recheck;
     uint64_t       last_activity;
   } idle;
 

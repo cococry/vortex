@@ -26,6 +26,7 @@
 #include "src/core/core_types.h"
 #include "src/core/surface.h"
 #include "src/core/util.h"
+#include "src/protocols/idle_notify.h"
 #include "src/protocols/wl_subcompositor.h"
 #include "src/render/renderer.h"
 #include <wayland-util.h>
@@ -209,6 +210,7 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
 
   if (pending->opaque_region_changed) {
     pixman_region32_copy(&surf->applied.opaque_region, &pending->opaque_region);
+    vt_proto_idle_notify_visibility_changed(surf->comp->seat);
   }
 
   /* we need to accumulate both buffer-damage and surface-damage

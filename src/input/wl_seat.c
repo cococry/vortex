@@ -490,6 +490,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   wl_list_init(&seat->primary_selection.offers);
   wl_list_init(&seat->idle.waiting);
   wl_list_init(&seat->idle.idled);
+  wl_list_init(&seat->idle.inhibited);
 
   seat->serial = 1;
 
@@ -1336,6 +1337,9 @@ bool vt_seat_terminate(struct vt_seat_t *seat) {
     return false;
   if (seat->global)
     wl_global_destroy(seat->global);
+  if (seat->idle.recheck)
+    wl_event_source_remove(seat->idle.recheck);
+
   vt_seat_root_cursor_finish(seat);
 
   return true;

@@ -30,3 +30,5 @@ struct vt_seat_t;
 bool vt_proto_idle_notify_init(struct vt_compositor_t *comp);
 
 void vt_proto_idle_notify_activity(struct vt_seat_t *seat);
+
+void vt_proto_idle_notify_visibility_changed(struct vt_seat_t *seat);

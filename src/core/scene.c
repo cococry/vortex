@@ -21,6 +21,8 @@
  */
 
 #include "scene.h"
+#include "src/protocols/idle_notify.h"
+#include <drm/drm_fourcc.h>
 #include "core/buffer.h"
 #include "pixman.h"
 #include "src/core/compositor.h"
@@ -1085,10 +1087,78 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
 }
 
 void vt_scene_invalidate_layer_plans(struct vt_compositor_t *comp) {
+  vt_proto_idle_notify_visibility_changed(comp->seat);
+
   /* we cover both old and new subtree visibility, including unmapped children.
    */
   struct vt_output_t *output;
   wl_list_for_each(output, &comp->outputs, link_global) {
     vt_output_invalidate_layer_plan(output);
   }
+}
+
+bool vt_scene_surface_visible(struct vt_surface_t *surf) {
+  if (!surf->scene_node || !vt_surface_effectively_mapped(surf))
+    return false;
+
+  struct vt_compositor_t *comp = surf->comp;
+  struct vt_box_t bounds = *vt_scene_node_get_global_bounds(surf->scene_node);
+  struct vt_scene_t scene = {.root = comp->scene->root, .renderer = comp->renderer};
+  pixman_region32_t covered, opaque;
+  pixman_region32_init(&covered);
+  pixman_region32_init(&opaque);
+
+  bool visible = false;
+  struct vt_output_t *output;
+  wl_list_for_each(output, &comp->outputs, link_global) {
+    if (!vt_util_box_intersects_output(&bounds, output))
+      continue;
+
+    _scene_accumulate_layers(&scene, output);
+    pixman_region32_clear(&covered);
+    for (size_t i = scene.n_layers; i > 0; i--) {
+      struct vt_output_layer_state_t *layer = &scene.layers[i - 1];
+      struct vt_surface_t *above = layer->surface;
+      if (!above)
+        continue;
+
+      const struct vt_box_t *dst = &layer->dst;
+      pixman_box32_t rect = {dst->x, dst->y, dst->x + dst->width,
+                             dst->y + dst->height};
+      if (above == surf) {
+        visible = pixman_region32_contains_rectangle(&covered, &rect) != PIXMAN_REGION_IN;
+        break;
+      }
+
+      struct vt_shm_attr_t shm = {0};
+      struct vt_dmabuf_attr_t dmabuf = {0};
+      struct vt_buffer_t *buffer = vt_surface_get_buffer(above);
+      bool solid = (vt_buffer_get_shm(buffer, &shm) &&
+                    (shm.format == WL_SHM_FORMAT_XRGB8888 ||
+                     shm.format == WL_SHM_FORMAT_RGB565)) ||
+                   (vt_buffer_get_dmabuf(buffer, &dmabuf) &&
+                    (dmabuf.format == DRM_FORMAT_XRGB8888 ||
+                     dmabuf.format == DRM_FORMAT_XBGR8888 ||
+                     dmabuf.format == DRM_FORMAT_RGB565));
+      if (solid) {
+        pixman_region32_union_rect(&covered, &covered, dst->x, dst->y,
+                                   dst->width, dst->height);
+      } else {
+        const struct vt_box_t *src = &layer->src;
+        pixman_region32_intersect_rect(&opaque, &above->applied.opaque_region,
+                                       src->x, src->y, src->width, src->height);
+        pixman_region32_translate(&opaque, dst->x - src->x, dst->y - src->y);
+        pixman_region32_union(&covered, &covered, &opaque);
+      }
+    }
+
+    if (visible)
+      break;
+  }
+
+  pixman_region32_fini(&opaque);
+  pixman_region32_fini(&covered);
+  free(scene.layers);
+
+  return visible;
 }
