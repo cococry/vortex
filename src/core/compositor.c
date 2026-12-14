@@ -29,6 +29,7 @@
 
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
+#include "src/protocols/commit_timing.h"
 #include "src/protocols/cursor_shape.h"
 #include "src/protocols/fractional_scale.h"
 #include "src/protocols/idle_inhibit.h"
@@ -1117,7 +1118,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   }
 
   if (c->backend->platform == VT_BACKEND_DRM_GBM &&
-      !vt_proto_presentation_init(c)) {
+      (!vt_proto_presentation_init(c) || !vt_proto_commit_timing_init(c))) {
     VT_ERROR(c->log, "Cannot initialize presentation timing protocol.");
     return false;
   }

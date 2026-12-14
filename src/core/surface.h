@@ -83,6 +83,10 @@ struct vt_surface_state_pending_t {
   struct wl_list release_callbacks;
   struct wl_list presentation_feedbacks;
 
+  uint64_t commit_sec;
+  uint32_t commit_nsec;
+  bool     commit_timestamp_set;
+
   struct vt_buffer_release_t *buffer_release;
 };
 
@@ -142,6 +146,7 @@ struct vt_surface_t {
   struct vt_surface_role_t role;
 
   struct wl_resource *viewport;
+  struct wl_resource *commit_timer;
   uint32_t committed_buffer_width, committed_buffer_height;
 
   struct vt_surface_state_pending_t pending;

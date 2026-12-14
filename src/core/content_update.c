@@ -26,6 +26,7 @@
 #include "src/core/core_types.h"
 #include "src/core/surface.h"
 #include "src/core/util.h"
+#include "src/protocols/commit_timing.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/pointer_constraints.h"
 #include "src/protocols/presentation.h"
@@ -464,6 +465,11 @@ bool vt_content_update_finish_create(struct vt_content_update_t *cu) {
 
   struct vt_renderer_t *r = cu->surf->comp->renderer;
 
+  if (cu->state.commit_timestamp_set && !vt_proto_commit_timing_constrain(cu)) {
+    wl_resource_post_no_memory(cu->surf->res);
+    return false;
+  }
+
   if (cu->surf->pointer_constraint && !vt_proto_pointer_constraints_commit(cu))
     return false;
 
@@ -652,7 +658,9 @@ static void _content_update_flush_surface(struct vt_surface_t *surf) {
   while (!wl_list_empty(&surf->content_updates)) {
     struct vt_content_update_t *head =
         wl_container_of(surf->content_updates.next, head, queue_link);
-    if (!vt_content_update_apply_dag(head))
+    uintptr_t before = (uintptr_t)surf->content_updates.next;
+    if (!vt_content_update_apply_dag(head) ||
+        (uintptr_t)surf->content_updates.next == before)
       return;
   }
 }

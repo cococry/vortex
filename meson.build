@@ -273,6 +273,11 @@ protocols = {
     'fractional-scale-v1-server-protocol.h',
     'fractional-scale-v1-protocol.c',
   ],
+  'commit-timing': [
+    protocols_dir / 'staging/commit-timing/commit-timing-v1.xml',
+    'commit-timing-v1-server-protocol.h',
+    'commit-timing-v1-protocol.c',
+  ],
   'presentation-time': [
     protocols_dir / 'stable/presentation-time/presentation-time.xml',
     'presentation-time-server-protocol.h',
@@ -466,6 +471,7 @@ vortex_src = files(
   'src/protocols/wl_surface.c',
   'src/protocols/viewporter.c',
   'src/protocols/presentation.c',
+  'src/protocols/commit_timing.c',
   'src/protocols/fractional_scale.c',
   'src/protocols/text_input.c',
   'src/protocols/surface_outputs.c',
