@@ -46,7 +46,7 @@ static void _bind_output(struct wl_client *client, void *data, uint32_t version,
       wl_resource_create(client, &wl_output_interface, version, id);
 
   if (!res) {
-    wl_resource_post_no_memory(res);
+    wl_client_post_no_memory(client);
     return;
   }
 
@@ -112,5 +112,27 @@ bool vt_proto_wl_output_init(struct vt_output_t *output) {
       wl_global_create(output->backend->comp->wl.dsp, &wl_output_interface, 4,
                        output, _bind_output);
 
-  return true;
+  return output->proto.global != NULL;
+}
+
+void vt_proto_wl_output_fini(struct vt_output_t *output) {
+  struct wl_resource *res, *tmp;
+  wl_resource_for_each_safe(res, tmp, &output->proto.resources) {
+    struct wl_list *link = wl_resource_get_link(res);
+    wl_list_remove(link);
+    wl_list_init(link);
+    wl_resource_set_user_data(res, NULL);
+  }
+
+  struct wl_global *global = output->proto.global;
+  if (!global)
+    return;
+
+  output->proto.global = NULL;
+  /* a bind can still be in flight, so leave it an inert wl_output */
+  wl_global_set_user_data(global, NULL);
+#ifdef WL_FIXES_ACK_GLOBAL_REMOVE_SINCE_VERSION
+  wl_global_set_withdrawn_listener(global, wl_global_destroy);
+#endif
+  wl_global_remove(global);
 }

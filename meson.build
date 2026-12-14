@@ -354,6 +354,7 @@ vortex_src = files(
   'src/protocols/wl_surface.c',
   'src/protocols/vt_background.c',
   'src/protocols/wl_output.c',
+  'src/protocols/wl_fixes.c',
   'src/protocols/wl_data_device.c',
   'src/protocols/wl_subcompositor.c',
   'src/protocols/wl_shm.c',

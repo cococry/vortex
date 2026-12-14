@@ -673,7 +673,6 @@ static bool _wl_backend_create_output(struct vt_backend_t *backend,
   pixman_region32_init(&output->damage);
   wl_list_init(&output->physical.modes);
   wl_list_init(&output->presented_surfaces);
-  wl_list_init(&output->proto.resources);
 
   _wl_set_fake_output_mode(output, _WL_DEFAULT_OUTPUT_WIDTH,
                            _WL_DEFAULT_OUTPUT_HEIGHT, 60000);

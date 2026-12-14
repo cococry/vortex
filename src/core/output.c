@@ -23,6 +23,7 @@
 #include "output.h"
 #include "core/util.h"
 #include "src/core/profiling.h"
+#include "src/protocols/wl_output.h"
 #include "src/protocols/xdg_shell.h"
 
 #include "core/compositor.h"
@@ -68,6 +69,7 @@ struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,
 
   wl_list_init(&output->link_global);
   wl_list_init(&output->link_local);
+  wl_list_init(&output->proto.resources);
 
   output->backend = backend;
   output->impl = impl;
@@ -77,6 +79,8 @@ struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,
 
 void vt_output_fini(struct vt_output_t *output) {
   assert(output && output->backend && output->backend->comp);
+
+  vt_proto_wl_output_fini(output);
 
   if (output->background.owner) {
     output->background.owner->output = NULL;

@@ -502,8 +502,6 @@ static void _x11_backend_destroy_output(struct vt_backend_t *backend,
   if (output->render_surface)
     backend->comp->renderer->impl.destroy_renderable_output(
         backend->comp->renderer, output);
-  if (output->proto.global)
-    wl_global_destroy(output->proto.global);
   if (xo->cursor)
     XFreeCursor(x->display, xo->cursor);
   if (xo->window)
@@ -533,7 +531,6 @@ static bool _x11_backend_create_output(struct vt_backend_t *backend,
   pixman_region32_init(&output->damage);
   wl_list_init(&output->physical.modes);
   wl_list_init(&output->presented_surfaces);
-  wl_list_init(&output->proto.resources);
   output->id = id;
   output->refresh_rate = 60;
   output->cursor_mode = VT_CURSOR_MODE_SOFTWARE;

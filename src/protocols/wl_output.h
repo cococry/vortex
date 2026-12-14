@@ -25,3 +25,4 @@
 #include "../core/core_types.h"
 
 bool vt_proto_wl_output_init(struct vt_output_t *output);
+void vt_proto_wl_output_fini(struct vt_output_t *output);

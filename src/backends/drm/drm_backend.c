@@ -2200,7 +2200,6 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
   drm_output->flip_probe_writer_fd = -1;
 
   wl_list_init(&output->physical.modes);
-  wl_list_init(&output->proto.resources);
   wl_list_init(&output->presented_surfaces);
 
   struct vt_output_mode_t *fallback = NULL;
