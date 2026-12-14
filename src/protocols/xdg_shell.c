@@ -24,6 +24,7 @@
 
 #include "xdg_shell.h"
 #include "xdg_decoration.h"
+#include "xdg_foreign.h"
 #include "src/core/profiling.h"
 #include "src/core/util.h"
 #include "wl_subcompositor.h"
@@ -487,6 +488,7 @@ _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
 
   struct vt_surface_t *surf = top->xdg_surf ? top->xdg_surf->surf : NULL;
   bool                 was_mapped = surf && surf->mapped;
+  vt_proto_xdg_foreign_toplevel_fini(top);
   _xdg_surface_unmap(surf);
   if (!was_mapped)
     _xdg_toplevel_mapping_changed(surf, false);
@@ -527,6 +529,9 @@ static void _xdg_surface_handle_resource_destroy(struct wl_resource *resource) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
   }
+
+  if (xdg->toplevel)
+    vt_proto_xdg_foreign_toplevel_fini(xdg->toplevel);
 
   struct vt_surface_t *surf = xdg->surf;
 
@@ -706,6 +711,7 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
 
   struct vt_xdg_toplevel_t *child, *tmp;
   wl_list_for_each_safe(child, tmp, &top->childs, link) {
+    vt_proto_xdg_foreign_forget_parent(child);
     wl_list_remove(&child->link);
     wl_list_init(&child->link);
 
@@ -716,6 +722,7 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
   }
 
   if (top->parent) {
+    vt_proto_xdg_foreign_forget_parent(top);
     wl_list_remove(&top->link);
     wl_list_init(&top->link);
     top->parent = NULL;
@@ -1198,6 +1205,8 @@ static void _xdg_surface_get_toplevel(struct wl_client   *client,
   toplevel->parent = NULL;
   wl_list_init(&toplevel->childs);
   wl_list_init(&toplevel->link);
+  wl_list_init(&toplevel->foreign_exports);
+  wl_list_init(&toplevel->foreign_parent_link);
 
   /*
    * xdg_surface.get_toplevel assigns the associated wl_surface
@@ -1454,61 +1463,19 @@ static void _xdg_toplevel_destroy(struct wl_client   *client,
     wl_resource_destroy(resource);
 }
 
-static void _xdg_toplevel_set_parent(struct wl_client   *client,
+static void _xdg_toplevel_set_parent(struct wl_client *client,
                                      struct wl_resource *resource,
                                      struct wl_resource *parent_resource) {
   (void)client;
-  /* 1. Retrieve internal XDG-Toplevel handle */
-  struct vt_xdg_toplevel_t *xdg_toplevel =
-      resource ? wl_resource_get_user_data(resource) : NULL;
-  if (!xdg_toplevel) {
-    VT_PARAM_CHECK_FAIL(_proto.comp);
+  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+  if (!top)
     return;
-  }
 
-  /* 2. Retrieve parent's internal XDG-Toplevel handle */
   struct vt_xdg_toplevel_t *parent =
       parent_resource ? wl_resource_get_user_data(parent_resource) : NULL;
-
-  struct vt_xdg_toplevel_t *ancestor = parent;
-  while (ancestor) {
-    if (ancestor == xdg_toplevel) {
-      wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_PARENT,
-                             "parent creates a cycle");
-      return;
-    }
-
-    ancestor = ancestor->parent;
-  }
-
-  if (parent && (!parent->xdg_surf || !parent->xdg_surf->surf ||
-                 !parent->xdg_surf->surf->mapped))
-    parent = NULL;
-
-  if (parent == xdg_toplevel->parent)
-    return;
-
-  /* Remove the link from the old parent */
-  if (xdg_toplevel->parent) {
-    wl_list_remove(&xdg_toplevel->link);
-    wl_list_init(&xdg_toplevel->link);
-  }
-
-  /* 3. Set parent of the XDG Toplevel making the request */
-  xdg_toplevel->parent = parent;
-
-  if (parent) {
-    /* 4. Insert the request-making XDG Toplevel into the list of children of
-     * the parent XDG Toplevel. */
-    wl_list_insert(&parent->childs, &xdg_toplevel->link);
-    struct vt_window_t *window = xdg_toplevel->window;
-    if (window)
-      vt_window_manager_raise_window(window->wm, window);
-  }
-
-  VT_TRACE(xdg_toplevel->xdg_surf->surf->comp->log,
-           "xdg_toplevel.set_parent: Set parent of toplevel %p to %p.",
-           (void *)xdg_toplevel, (void *)parent);
+  if (!vt_proto_xdg_toplevel_set_parent(top, parent))
+    wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_PARENT,
+                           "parent creates a cycle");
 }
 
 static void _xdg_toplevel_set_title(struct wl_client   *client,
@@ -2352,6 +2319,9 @@ static void _xdg_surface_handle_surface_destroy(struct wl_listener *listener,
   (void)data;
   struct vt_xdg_surface_t *xdg =
       wl_container_of(listener, xdg, surface_destroy);
+  if (xdg->toplevel)
+    vt_proto_xdg_foreign_toplevel_fini(xdg->toplevel);
+
   _xdg_surface_unmap(xdg->surf);
   _xdg_toplevel_release_window(xdg->toplevel);
   xdg->surf->role.data = NULL;
@@ -2437,6 +2407,37 @@ bool vt_proto_xdg_toplevel_set_state_fullscreen(struct vt_xdg_toplevel_t *top,
     top->fullscreen_output = NULL;
 
   return _xdg_toplevel_configure(top, 0, 0);
+}
+
+bool vt_proto_xdg_toplevel_set_parent(struct vt_xdg_toplevel_t *top,
+                                      struct vt_xdg_toplevel_t *parent) {
+  for (struct vt_xdg_toplevel_t *ancestor = parent; ancestor;
+       ancestor = ancestor->parent) {
+    if (ancestor == top)
+      return false;
+  }
+
+  if (parent && (!parent->xdg_surf || !parent->xdg_surf->surf ||
+                 !parent->xdg_surf->surf->mapped))
+    parent = NULL;
+
+  vt_proto_xdg_foreign_forget_parent(top);
+  if (top->parent == parent)
+    return true;
+
+  if (top->parent) {
+    wl_list_remove(&top->link);
+    wl_list_init(&top->link);
+  }
+
+  top->parent = parent;
+  if (parent) {
+    wl_list_insert(&parent->childs, &top->link);
+    if (top->window)
+      vt_window_manager_raise_window(top->window->wm, top->window);
+  }
+
+  return true;
 }
 
 bool vt_proto_xdg_toplevel_configure(struct vt_xdg_toplevel_t *top) {

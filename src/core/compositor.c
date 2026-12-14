@@ -36,6 +36,7 @@
 #include "src/protocols/wl_output.h"
 #include "src/protocols/xdg_activation.h"
 #include "src/protocols/xdg_decoration.h"
+#include "src/protocols/xdg_foreign.h"
 #include "src/protocols/xdg_output.h"
 #include "src/protocols/xdg_shell.h"
 #include "src/render/renderer.h"
@@ -801,6 +802,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_xdg_decoration_init(c)) {
     VT_ERROR(c->log, "Cannot initialize XDG decoration protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_xdg_foreign_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize XDG foreign protocol.");
     goto error;
   }
 

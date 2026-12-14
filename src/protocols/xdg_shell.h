@@ -69,6 +69,8 @@ struct vt_xdg_toplevel_t {
   struct vt_xdg_toplevel_t *parent;
   struct wl_list            childs;
   struct wl_list            link;
+  struct wl_list            foreign_exports;
+  struct wl_list            foreign_parent_link;
 
   bool                      activated;
   bool                      fullscreen;
@@ -149,6 +151,9 @@ bool vt_proto_xdg_toplevel_set_state_maximized(struct vt_xdg_toplevel_t *top,
 
 bool vt_proto_xdg_toplevel_set_state_fullscreen(struct vt_xdg_toplevel_t *top,
                                                 bool activated);
+
+bool vt_proto_xdg_toplevel_set_parent(struct vt_xdg_toplevel_t *top,
+                                      struct vt_xdg_toplevel_t *parent);
 
 bool vt_proto_xdg_toplevel_configure(struct vt_xdg_toplevel_t *top);
 

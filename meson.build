@@ -262,6 +262,11 @@ protocols = {
     'xdg-decoration-unstable-v1-server-protocol.h',
     'xdg-decoration-unstable-v1-protocol.c',
   ],
+  'xdg-foreign-v2': [
+    protocols_dir / 'unstable/xdg-foreign/xdg-foreign-unstable-v2.xml',
+    'xdg-foreign-unstable-v2-server-protocol.h',
+    'xdg-foreign-unstable-v2-protocol.c',
+  ],
   'xdg-output': [
     protocols_dir / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
     'xdg-output-unstable-v1-server-protocol.h',
@@ -366,6 +371,7 @@ vortex_src = files(
   'src/protocols/xdg_output.c',
   'src/protocols/xdg_decoration.c',
   'src/protocols/xdg_activation.c',
+  'src/protocols/xdg_foreign.c',
   'src/protocols/linux_dmabuf.c',
   'src/protocols/linux_explicit_sync.c',
   'src/protocols/linux_drm_syncobj.c',
