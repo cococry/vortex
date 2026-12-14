@@ -22,6 +22,8 @@
 
 #define _POSIX_C_SOURCE 200809L
 #include "wl_data_device.h"
+#include "data_control.h"
+#include "primary_selection.h"
 #include "src/core/content_update.h"
 #include "src/core/scene.h"
 #include "src/core/surface.h"
@@ -352,26 +354,7 @@ static void _get_data_device(struct wl_client   *client,
 static void _destroy_data_source(struct wl_resource *resource) {
   struct vt_data_source_t *source = wl_resource_get_user_data(resource);
 
-  if (source->set_selection && source->seat->selection.source == source) {
-    source->seat->selection.source = NULL;
-    _selection_send_to_focus(source->seat);
-  }
-
-  if (source->offer) {
-    source->offer->source = NULL;
-    source->offer = NULL;
-  }
-
-  if (source->seat && source->seat->drag.source == source) {
-    source->seat->drag.source = NULL;
-    vt_proto_wl_data_device_drag_cancel(source->seat);
-  }
-
-  wl_signal_emit(&source->destroy_signal, source);
-
-  vt_data_mime_types_finish(&source->mime_types);
-
-  free(source);
+  vt_data_source_destroy(source);
 }
 
 static void _unbind_data_device(struct wl_resource *resource) {
@@ -457,18 +440,7 @@ static void _data_device_set_selection(struct wl_client *client,
     return;
   }
 
-  struct vt_data_source_t *old = seat->selection.source;
-  seat->selection.source = source;
-  seat->selection.have_serial = true;
-  seat->selection.serial = serial;
-  if (source) {
-    source->seat = seat;
-    source->set_selection = true;
-  }
-
-  _selection_send_to_focus(seat);
-  if (old)
-    old->cancel(old);
+  vt_proto_wl_data_device_set_selection(seat, source, serial);
 }
 
 static void _destroy_resource(struct wl_client *client, struct wl_resource *res) {
@@ -704,6 +676,31 @@ static void _selection_send_to_focus(struct vt_seat_t *seat) {
   }
 }
 
+void vt_data_source_destroy(struct vt_data_source_t *source) {
+  if (source->seat && source->seat->selection.source == source) {
+    source->seat->selection.source = NULL;
+    _selection_send_to_focus(source->seat);
+    vt_proto_data_control_selection_changed(source->seat, false);
+  }
+
+  vt_proto_primary_selection_source_destroyed(source);
+  if (source->offer) {
+    source->offer->source = NULL;
+    source->offer = NULL;
+  }
+
+  if (source->seat && source->seat->drag.source == source) {
+    source->seat->drag.source = NULL;
+    vt_proto_wl_data_device_drag_cancel(source->seat);
+  }
+
+  wl_signal_emit(&source->destroy_signal, source);
+
+  vt_data_mime_types_finish(&source->mime_types);
+
+  free(source);
+}
+
 bool vt_data_mime_types_add(struct wl_array *mime_types, const char *type) {
   char *copy = strdup(type);
   if (!copy)
@@ -736,6 +733,24 @@ void vt_data_mime_types_finish(struct wl_array *mime_types) {
   }
 
   wl_array_release(mime_types);
+}
+
+void vt_proto_wl_data_device_set_selection(struct vt_seat_t *seat,
+                                           struct vt_data_source_t *source,
+                                           uint32_t serial) {
+  struct vt_data_source_t *old = seat->selection.source;
+  seat->selection.source = source;
+  seat->selection.have_serial = true;
+  seat->selection.serial = serial;
+  if (source) {
+    source->seat = seat;
+    source->set_selection = true;
+  }
+
+  _selection_send_to_focus(seat);
+  vt_proto_data_control_selection_changed(seat, false);
+  if (old)
+    old->cancel(old);
 }
 
 void vt_proto_wl_data_device_focus_changed(struct vt_seat_t *seat) {

@@ -258,6 +258,11 @@ protocols = {
     'linux-drm-syncobj-v1-server-protocol.h',
     'linux-drm-syncobj-v1-protocol.c',
   ],
+  'ext-data-control': [
+    protocols_dir / 'staging/ext-data-control/ext-data-control-v1.xml',
+    'ext-data-control-v1-server-protocol.h',
+    'ext-data-control-v1-protocol.c',
+  ],
   'primary-selection': [
     protocols_dir / 'unstable/primary-selection/primary-selection-unstable-v1.xml',
     'primary-selection-unstable-v1-server-protocol.h',
@@ -523,6 +528,7 @@ vortex_src = files(
   'src/protocols/pointer_warp.c',
   'src/protocols/pointer_gestures.c',
   'src/protocols/primary_selection.c',
+  'src/protocols/data_control.c',
   'src/protocols/wl_data_device.c',
   'src/protocols/wl_subcompositor.c',
   'src/protocols/wl_shm.c',

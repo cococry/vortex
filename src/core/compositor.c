@@ -30,6 +30,7 @@
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
 #include "src/protocols/commit_timing.h"
+#include "src/protocols/data_control.h"
 #include "src/protocols/cursor_shape.h"
 #include "src/protocols/fifo.h"
 #include "src/protocols/foreign_toplevel_list.h"
@@ -919,6 +920,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_primary_selection_init(c)) {
     VT_ERROR(c->log, "Cannot initialize primary selection protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_data_control_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize data control protocol.");
     goto error;
   }
 

@@ -22,6 +22,7 @@
 
 #define _GNU_SOURCE
 #include "security_context.h"
+#include "ext-data-control-v1-server-protocol.h"
 #include "ext-foreign-toplevel-list-v1-server-protocol.h"
 #include "security-context-v1-server-protocol.h"
 #include "vt-background-v1-server-protocol.h"
@@ -160,6 +161,7 @@ static bool _security_context_global_filter(const struct wl_client *client,
   const struct wl_interface *iface = wl_global_get_interface(global);
   if (iface == &wp_security_context_manager_v1_interface ||
       iface == &ext_foreign_toplevel_list_v1_interface ||
+      iface == &ext_data_control_manager_v1_interface ||
       iface == &vt_background_shell_v1_interface)
     return vt_proto_security_context_client_trusted(client);
 

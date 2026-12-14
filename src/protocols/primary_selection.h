@@ -23,8 +23,10 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 struct vt_compositor_t;
+struct vt_data_source_t;
 struct vt_seat_t;
 struct wl_client;
 
@@ -32,3 +34,8 @@ bool vt_proto_primary_selection_init(struct vt_compositor_t *comp);
 
 void vt_proto_primary_selection_focus_changed(struct vt_seat_t *seat,
                                               struct wl_client *old_client);
+
+void vt_proto_primary_selection_set(struct vt_seat_t *seat,
+                                     struct vt_data_source_t *source, uint32_t serial);
+
+void vt_proto_primary_selection_source_destroyed(struct vt_data_source_t *source);

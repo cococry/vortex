@@ -21,6 +21,7 @@
  */
 
 #include "primary_selection.h"
+#include "data_control.h"
 #include "primary-selection-unstable-v1-server-protocol.h"
 #include "src/core/core_types.h"
 #include "wl_data_device.h"
@@ -31,14 +32,8 @@
 
 #define PRIMARY_SELECTION_SERIAL_MAX_AGE_MS 5000
 
-struct vt_primary_selection_source_t {
-  struct wl_resource *res;
-  struct vt_seat_t   *seat;
-  struct wl_array     mime_types;
-};
-
 struct vt_primary_selection_offer_t {
-  struct vt_primary_selection_source_t *source;
+  struct vt_data_source_t *source;
   struct wl_list link;
 };
 
@@ -50,6 +45,11 @@ static void _primary_source_unbind(struct wl_resource *res);
 
 static void _primary_source_offer(struct wl_client *client,
                                    struct wl_resource *res, const char *mime);
+
+static void _primary_source_send(struct vt_data_source_t *source,
+                                  const char *mime, int32_t fd);
+
+static void _primary_source_cancel(struct vt_data_source_t *source);
 
 static void _primary_offer_unbind(struct wl_resource *res);
 
@@ -113,22 +113,25 @@ static void _primary_clear_offers(struct vt_seat_t *seat) {
 }
 
 static void _primary_source_unbind(struct wl_resource *res) {
-  struct vt_primary_selection_source_t *source = wl_resource_get_user_data(res);
-  if (source->seat && source->seat->primary_selection.source == source) {
-    source->seat->primary_selection.source = NULL;
-    _primary_send_to_focus(source->seat);
-  }
-
-  vt_data_mime_types_finish(&source->mime_types);
-  free(source);
+  vt_data_source_destroy(wl_resource_get_user_data(res));
 }
 
 static void _primary_source_offer(struct wl_client *client,
                                    struct wl_resource *res, const char *mime) {
   (void)client;
-  struct vt_primary_selection_source_t *source = wl_resource_get_user_data(res);
+  struct vt_data_source_t *source = wl_resource_get_user_data(res);
   if (!vt_data_mime_types_add(&source->mime_types, mime))
     wl_resource_post_no_memory(res);
+}
+
+static void _primary_source_send(struct vt_data_source_t *source,
+                                  const char *mime, int32_t fd) {
+  zwp_primary_selection_source_v1_send_send(source->resource, mime, fd);
+  close(fd);
+}
+
+static void _primary_source_cancel(struct vt_data_source_t *source) {
+  zwp_primary_selection_source_v1_send_cancelled(source->resource);
 }
 
 static void _primary_offer_unbind(struct wl_resource *res) {
@@ -142,15 +145,17 @@ static void _primary_offer_receive(struct wl_client *client,
                                     int fd) {
   (void)client;
   struct vt_primary_selection_offer_t *offer = wl_resource_get_user_data(res);
-  if (offer->source && vt_data_mime_types_contains(&offer->source->mime_types, mime))
-    zwp_primary_selection_source_v1_send_send(offer->source->res, mime, fd);
+  if (offer->source && vt_data_mime_types_contains(&offer->source->mime_types, mime)) {
+    offer->source->send(offer->source, mime, fd);
+    return;
+  }
 
   close(fd);
 }
 
 static void _primary_offer_send(struct vt_seat_t *seat,
                                  struct wl_resource *device) {
-  struct vt_primary_selection_source_t *source = seat->primary_selection.source;
+  struct vt_data_source_t *source = seat->primary_selection.source;
   if (!source) {
     zwp_primary_selection_device_v1_send_selection(device, NULL);
     return;
@@ -209,21 +214,12 @@ static void _primary_set_selection(struct wl_client *client,
       (int32_t)(serial - seat->primary_selection.serial) < 0)
     return;
 
-  struct vt_primary_selection_source_t *replacement =
+  struct vt_data_source_t *replacement =
       source ? wl_resource_get_user_data(source) : NULL;
-  struct vt_primary_selection_source_t *old = seat->primary_selection.source;
   if (replacement && replacement->seat)
     return;
 
-  seat->primary_selection.have_serial = true;
-  seat->primary_selection.serial = serial;
-  seat->primary_selection.source = replacement;
-  if (replacement)
-    replacement->seat = seat;
-
-  _primary_send_to_focus(seat);
-  if (old)
-    zwp_primary_selection_source_v1_send_cancelled(old->res);
+  vt_proto_primary_selection_set(seat, replacement, serial);
 }
 
 static void _primary_device_unbind(struct wl_resource *res) {
@@ -253,23 +249,26 @@ static void _primary_get_device(struct wl_client *client, struct wl_resource *re
 
 static void _primary_create_source(struct wl_client *client,
                                     struct wl_resource *res, uint32_t id) {
-  struct vt_primary_selection_source_t *source = calloc(1, sizeof(*source));
+  struct vt_data_source_t *source = calloc(1, sizeof(*source));
   if (!source) {
     wl_resource_post_no_memory(res);
     return;
   }
 
-  source->res = wl_resource_create(
+  source->resource = wl_resource_create(
       client, &zwp_primary_selection_source_v1_interface,
       wl_resource_get_version(res), id);
-  if (!source->res) {
+  if (!source->resource) {
     free(source);
     wl_resource_post_no_memory(res);
     return;
   }
 
+  wl_signal_init(&source->destroy_signal);
   wl_array_init(&source->mime_types);
-  wl_resource_set_implementation(source->res, &source_impl, source,
+  source->send = _primary_source_send;
+  source->cancel = _primary_source_cancel;
+  wl_resource_set_implementation(source->resource, &source_impl, source,
                                  _primary_source_unbind);
 }
 
@@ -302,4 +301,29 @@ void vt_proto_primary_selection_focus_changed(struct vt_seat_t *seat,
   }
 
   _primary_send_to_focus(seat);
+}
+
+void vt_proto_primary_selection_set(struct vt_seat_t *seat,
+                                     struct vt_data_source_t *source, uint32_t serial) {
+  struct vt_data_source_t *old = seat->primary_selection.source;
+  seat->primary_selection.have_serial = true;
+  seat->primary_selection.serial = serial;
+  seat->primary_selection.source = source;
+  if (source)
+    source->seat = seat;
+
+  _primary_send_to_focus(seat);
+  vt_proto_data_control_selection_changed(seat, true);
+  if (old)
+    old->cancel(old);
+}
+
+void vt_proto_primary_selection_source_destroyed(struct vt_data_source_t *source) {
+  struct vt_seat_t *seat = source->seat;
+  if (!seat || seat->primary_selection.source != source)
+    return;
+
+  seat->primary_selection.source = NULL;
+  _primary_send_to_focus(seat);
+  vt_proto_data_control_selection_changed(seat, true);
 }

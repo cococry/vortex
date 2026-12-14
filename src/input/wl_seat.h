@@ -103,6 +103,7 @@ struct vt_seat_t {
   struct wl_list    gesture_objects, active_gestures;
   struct vt_pointer_constraint_t *pointer_constraint;
   struct wl_list    drag_resources;
+  struct wl_list    data_control_devices;
 
   struct {
     struct vt_data_source_t *source;
@@ -117,10 +118,10 @@ struct vt_seat_t {
   uint32_t input_serial_next, input_serial_count;
 
   struct {
-    struct vt_primary_selection_source_t *source;
-    struct wl_list                        devices, offers;
-    uint32_t                              serial;
-    bool                                  have_serial;
+    struct vt_data_source_t *source;
+    struct wl_list           devices, offers;
+    uint32_t                 serial;
+    bool                     have_serial;
   } primary_selection;
 
   struct {

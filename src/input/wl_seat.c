@@ -492,6 +492,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   wl_signal_init(&seat->pointer_position);
 
   wl_list_init(&seat->drag_resources);
+  wl_list_init(&seat->data_control_devices);
   wl_list_init(&seat->selection.offers);
   wl_list_init(&seat->primary_selection.devices);
   wl_list_init(&seat->primary_selection.offers);
