@@ -85,6 +85,8 @@ struct vt_output_t {
 
   struct wl_list       presented_surfaces;
   struct wl_list presentation_feedbacks;
+  uint32_t presentation_refresh_ns;
+  bool presentation_fixed_rate;
   struct wl_list fifo_pending, fifo_inflight;
   struct vt_session_lock_surface_t *lock_surface;
   uint64_t lock_submitted_epoch, lock_presented_epoch;

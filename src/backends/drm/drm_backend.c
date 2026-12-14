@@ -166,6 +166,8 @@ static bool
 _drm_handle_cursor_commit_for_device(struct vt_drm_backend_state_t *drm,
                                      struct vt_output_t            *output);
 
+static uint32_t _drm_mode_refresh_ns(const drmModeModeInfo *mode);
+
 static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output);
 
 static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output);
@@ -207,6 +209,23 @@ static struct vt_output_implementation_t drm_output_impl = {
     .acquire_render_buffer = _drm_acquire_render_buffer,
     .move_cursor = _drm_output_move_cursor,
     .update_cursor_image = _drm_output_update_cursor_image};
+
+static uint32_t _drm_mode_refresh_ns(const drmModeModeInfo *mode) {
+  if (!mode->clock || !mode->htotal || !mode->vtotal)
+    return 0;
+
+  double interval = 1000000.0 * mode->htotal * mode->vtotal / mode->clock;
+  if (mode->flags & DRM_MODE_FLAG_INTERLACE)
+    interval *= 0.5;
+
+  if (mode->flags & DRM_MODE_FLAG_DBLSCAN)
+    interval *= 2;
+
+  if (mode->vscan > 1)
+    interval *= mode->vscan;
+
+  return interval < UINT32_MAX - 0.5 ? (uint32_t)(interval + 0.5) : 0;
+}
 
 static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output) {
   struct vt_output_t *output = drm_output->base;
@@ -2316,6 +2335,7 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
 
   drm_output->conn_id = conn->connector_id;
   drm_output->mode = *selected_drm;
+  output->presentation_refresh_ns = _drm_mode_refresh_ns(&drm_output->mode);
   drm_output->needs_modeset = true;
   drm_output->connector_seen = true;
 
@@ -3267,6 +3287,7 @@ static bool _drm_output_sync_refresh(struct vt_drm_output_state_t *drm_output) {
 
   _drm_invalidate_device_layer_plans(drm_output->drm_backend);
   drm_output->mode = *match;
+  output->presentation_refresh_ns = _drm_mode_refresh_ns(&drm_output->mode);
   drm_output->needs_modeset = true;
 
   struct vt_output_mode_t *mode;
@@ -3523,6 +3544,8 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
   drm_output->needs_modeset = false;
   drm_output->pending_out_fence_fd = commit.out_fence_fd;
   drm_output->presentation_vsync = !commit.async;
+  output->presentation_fixed_rate =
+      drm->impl->atomic || !drm_output->crtc->props[VT_DRM_CRTC_VRR_ENABLED];
   vt_proto_presentation_submit(output);
   vt_proto_session_lock_output_submitted(output);
   if (!commit.async)

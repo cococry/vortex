@@ -34,6 +34,7 @@
 struct vt_presentation_feedback_t {
   struct wl_resource *res;
   struct wl_list link;
+  bool zero_copy;
 };
 
 static void _presentation_destroy(struct wl_client *client,
@@ -111,7 +112,11 @@ static void _presentation_bind(struct wl_client *client, void *data,
 }
 
 bool vt_proto_presentation_init(struct vt_compositor_t *comp) {
+#ifdef WP_PRESENTATION_FEEDBACK_KIND_FIXED_RATE_SINCE_VERSION
+  int version = VT_MIN(wp_presentation_interface.version, 3);
+#else
   int version = VT_MIN(wp_presentation_interface.version, 2);
+#endif
   return wl_global_create(comp->wl.dsp, &wp_presentation_interface, version,
                           NULL, _presentation_bind) != NULL;
 }
@@ -137,6 +142,20 @@ void vt_proto_presentation_submit(struct vt_output_t *output) {
          !vt_scene_frame_surface_visible(comp->scene, surf, output)))
       continue;
 
+    bool zero_copy = false;
+    for (size_t i = 0; i < comp->scene->n_layers; i++) {
+      const struct vt_output_layer_state_t *layer = &comp->scene->layers[i];
+      if (layer->surface == surf && layer->accepted && layer->use == surf->current_buf_use) {
+        zero_copy = true;
+        break;
+      }
+    }
+
+    struct vt_presentation_feedback_t *feedback;
+    wl_list_for_each(feedback, &surf->presentation_feedbacks, link) {
+      feedback->zero_copy = zero_copy;
+    }
+
     wl_list_insert_list(output->presentation_feedbacks.prev,
                         &surf->presentation_feedbacks);
     wl_list_init(&surf->presentation_feedbacks);
@@ -156,9 +175,7 @@ void vt_proto_presentation_presented(struct vt_output_t *output, uint64_t sec,
   if (hardware_completion)
     flags |= WP_PRESENTATION_FEEDBACK_KIND_HW_COMPLETION;
 
-  uint32_t refresh = output->refresh_rate > 1
-                         ? (uint32_t)(1000000000.0 / output->refresh_rate + 0.5)
-                         : 0;
+  uint32_t refresh = output->presentation_refresh_ns;
   struct vt_presentation_feedback_t *feedback, *tmp;
   wl_list_for_each_safe(feedback, tmp, &output->presentation_feedbacks, link) {
     struct wl_client *client = wl_resource_get_client(feedback->res);
@@ -168,9 +185,21 @@ void vt_proto_presentation_presented(struct vt_output_t *output, uint64_t sec,
         wp_presentation_feedback_send_sync_output(feedback->res, res);
     }
 
+    uint32_t surface_flags = flags;
+    if (feedback->zero_copy)
+      surface_flags |= WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY;
+
+    uint32_t version = wl_resource_get_version(feedback->res);
+#ifdef WP_PRESENTATION_FEEDBACK_KIND_FIXED_RATE_SINCE_VERSION
+    if (version >= WP_PRESENTATION_FEEDBACK_KIND_FIXED_RATE_SINCE_VERSION &&
+        output->presentation_fixed_rate && refresh && vsync)
+      surface_flags |= WP_PRESENTATION_FEEDBACK_KIND_FIXED_RATE;
+#endif
+
+    uint32_t interval = version == 1 && !output->presentation_fixed_rate ? 0 : refresh;
     wp_presentation_feedback_send_presented(feedback->res, sec >> 32, sec, nsec,
-                                             refresh, sequence >> 32, sequence,
-                                             flags);
+                                             interval, sequence >> 32, sequence,
+                                             surface_flags);
     wl_resource_destroy(feedback->res);
   }
 }

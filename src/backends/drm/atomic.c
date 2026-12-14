@@ -517,7 +517,9 @@ static drmModeAtomicReq *_atomic_build_req(struct vt_drm_backend_state_t *drm,
         !_atomic_add_prop(drm, req, crtc->id, crtc->props[VT_DRM_CRTC_MODE_ID],
                           *mode_blob) ||
         !_atomic_add_prop(drm, req, crtc->id, crtc->props[VT_DRM_CRTC_ACTIVE],
-                          commit->active ? 1 : 0)) {
+                          commit->active ? 1 : 0) ||
+        (crtc->props[VT_DRM_CRTC_VRR_ENABLED] &&
+         !_atomic_add_prop(drm, req, crtc->id, crtc->props[VT_DRM_CRTC_VRR_ENABLED], 0))) {
       goto fail;
     }
   }
@@ -754,7 +756,9 @@ drm_atomic_create_test_req(struct vt_drm_backend_state_t *drm,
         !_atomic_add_prop(drm, req, crtc->id, crtc->props[VT_DRM_CRTC_MODE_ID],
                           *mode_blob) ||
         !_atomic_add_prop(drm, req, crtc->id, crtc->props[VT_DRM_CRTC_ACTIVE],
-                          1)) {
+                          1) ||
+        (crtc->props[VT_DRM_CRTC_VRR_ENABLED] &&
+         !_atomic_add_prop(drm, req, crtc->id, crtc->props[VT_DRM_CRTC_VRR_ENABLED], 0))) {
       goto fail;
     }
 
