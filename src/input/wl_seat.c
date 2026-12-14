@@ -98,6 +98,9 @@ static void _send_pointer_enter(struct vt_pointer_t *ptr,
                                 struct vt_surface_t *surf, double sx,
                                 double sy);
 
+static void _send_pointer_position(struct vt_seat_t *seat, uint32_t time,
+                                   double sx, double sy, bool warp);
+
 static void _seat_update_cursor_image(struct vt_seat_t *seat);
 
 static void _seat_update_cursor_position(struct vt_seat_t *seat);
@@ -151,12 +154,47 @@ static void _seat_record_input_serial(struct vt_seat_t *seat, uint32_t serial) {
     seat->input_serial_count++;
 }
 
+static void _send_pointer_position(struct vt_seat_t *seat, uint32_t time,
+                                   double sx, double sy, bool warp) {
+  VT_PROFILE_SCOPE();
+  struct wl_client *client = seat->ptr_focus.client;
+  if (!client || !seat->ptr_focus.surf || !seat->ptr_focus.surf->res)
+    return;
+
+  wl_fixed_t x = wl_fixed_from_double(sx), y = wl_fixed_from_double(sy);
+  if (warp && seat->pointer_surface_x == x && seat->pointer_surface_y == y)
+    return;
+
+  seat->pointer_surface_x = x;
+  seat->pointer_surface_y = y;
+
+  struct vt_pointer_t *ptr;
+  wl_list_for_each(ptr, &seat->pointers, link) {
+    if (!ptr->res || wl_resource_get_client(ptr->res) != client)
+      continue;
+
+#ifdef WL_POINTER_WARP_SINCE_VERSION
+    if (warp && wl_resource_get_version(ptr->res) >= WL_POINTER_WARP_SINCE_VERSION)
+      wl_pointer_send_warp(ptr->res, x, y);
+    else
+#endif
+      wl_pointer_send_motion(ptr->res, time, x, y);
+
+    if (wl_resource_get_version(ptr->res) >= WL_POINTER_FRAME_SINCE_VERSION)
+      wl_pointer_send_frame(ptr->res);
+  }
+}
+
 void _wl_seat_bind(struct wl_client *client, void *data, uint32_t version,
                    uint32_t id) {
   struct vt_seat_t *seat = data;
 
   struct wl_resource *resource =
       wl_resource_create(client, &wl_seat_interface, version, id);
+  if (!resource) {
+    wl_client_post_no_memory(client);
+    return;
+  }
 
   wl_resource_set_implementation(resource, &seat_impl, seat, NULL);
 
@@ -538,9 +576,13 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   /* Outputs already exist when the seat is initialized. */
   _seat_refresh_cursor(seat);
 
-  // advertise chair
-  seat->global = wl_global_create(seat->comp->wl.dsp, &wl_seat_interface, 9,
-                                  seat, _wl_seat_bind);
+#ifdef WL_POINTER_WARP_SINCE_VERSION
+  const int seat_version = WL_POINTER_WARP_SINCE_VERSION;
+#else
+  const int seat_version = 9;
+#endif
+  seat->global = wl_global_create(seat->comp->wl.dsp, &wl_seat_interface,
+                                  seat_version, seat, _wl_seat_bind);
   if (!seat->global) {
     vt_seat_root_cursor_finish(seat);
     return false;
@@ -616,9 +658,9 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
                       seat->_last_mods.locked != mod_states.locked ||
                       seat->_last_mods.group != mod_states.group;
 
+  uint32_t serial = wl_display_next_serial(seat->comp->wl.dsp);
   uint32_t modifiers_serial =
       mods_changed ? wl_display_next_serial(seat->comp->wl.dsp) : 0;
-  uint32_t serial = wl_display_next_serial(seat->comp->wl.dsp);
   bool serial_sent = false;
   struct vt_keyboard_t *kbd;
   wl_list_for_each(kbd, &seat->keyboards, link) {
@@ -628,17 +670,17 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
     if (wl_resource_get_client(kbd->res) != client)
       continue;
 
-    if (mods_changed) {
-      wl_keyboard_send_modifiers(kbd->res, modifiers_serial,
-                                 mod_states.depressed, mod_states.latched,
-                                 mod_states.locked, mod_states.group);
-    }
-
     serial_sent = true;
     wl_keyboard_send_key(
         kbd->res, serial, time, keycode - 8,
         state == VT_KEY_STATE_PRESSED ? WL_KEYBOARD_KEY_STATE_PRESSED
                                       : WL_KEYBOARD_KEY_STATE_RELEASED);
+
+    if (mods_changed) {
+      wl_keyboard_send_modifiers(kbd->res, modifiers_serial,
+                                 mod_states.depressed, mod_states.latched,
+                                 mod_states.locked, mod_states.group);
+    }
   }
   if (serial_sent)
     _seat_record_input_serial(seat, serial);
@@ -667,32 +709,6 @@ static void _send_pointer_enter(struct vt_pointer_t *ptr,
 
   if (wl_resource_get_version(ptr->res) >= WL_POINTER_FRAME_SINCE_VERSION)
     wl_pointer_send_frame(ptr->res);
-}
-
-static void _send_pointer_motion(struct vt_seat_t *seat, uint32_t time,
-                                 double sx, double sy) {
-  VT_PROFILE_SCOPE();
-  struct wl_client    *client = seat->ptr_focus.client;
-  struct vt_surface_t *surf = seat->ptr_focus.surf;
-
-  if (!client || !surf || !surf->res)
-    return;
-
-  struct vt_pointer_t *ptr;
-  wl_list_for_each(ptr, &seat->pointers, link) {
-    if (!ptr->res)
-      continue;
-
-    if (wl_resource_get_client(ptr->res) != client)
-      continue;
-
-    wl_pointer_send_motion(ptr->res, time, wl_fixed_from_double(sx),
-                           wl_fixed_from_double(sy));
-
-    if (wl_resource_get_version(ptr->res) >= WL_POINTER_FRAME_SINCE_VERSION) {
-      wl_pointer_send_frame(ptr->res);
-    }
-  }
 }
 
 bool vt_seat_pointer_cursor_allowed(struct vt_pointer_t *pointer,
@@ -957,7 +973,7 @@ static void _seat_update_pointer_position(struct vt_seat_t *seat, double x,
   const struct vt_box_t *bounds =
       surf ? vt_scene_node_get_global_bounds(surf->scene_node) : NULL;
   if (bounds)
-    _send_pointer_motion(seat, time, x - bounds->x, y - bounds->y);
+    _send_pointer_position(seat, time, x - bounds->x, y - bounds->y, !from_input);
 
   if (surf && surf->pointer_constraint)
     vt_proto_pointer_constraints_update(seat);
@@ -968,6 +984,20 @@ void vt_seat_pointer_warp(struct vt_seat_t *seat, double x, double y) {
   if (_seat_constrain_pointer(seat, &clamped_x, &clamped_y) &&
       clamped_x == x && clamped_y == y)
     _seat_update_pointer_position(seat, x, y, vt_util_get_time_msec(), false);
+}
+
+void vt_seat_pointer_geometry_changed(struct vt_seat_t *seat) {
+  if (!seat || !seat->pointer_inside || seat->drag.origin)
+    return;
+
+  vt_window_manager_repick_pointer(&seat->comp->wm);
+  struct vt_surface_t *surf = seat->ptr_focus.surf;
+  if (!surf || !surf->scene_node)
+    return;
+
+  const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
+  _send_pointer_position(seat, vt_util_get_time_msec(), seat->pointer_x - box->x,
+                           seat->pointer_y - box->y, true);
 }
 
 void vt_seat_handle_pointer_motion(struct vt_seat_t *seat, double x, double y,
@@ -1362,6 +1392,8 @@ void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,
 
   seat->ptr_focus.surf = surf;
   seat->ptr_focus.client = new_client;
+  seat->pointer_surface_x = wl_fixed_from_double(sx);
+  seat->pointer_surface_y = wl_fixed_from_double(sy);
 
   if (old_client != new_client) {
     seat->cursor.surf = NULL;

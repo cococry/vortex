@@ -1068,8 +1068,10 @@ void vt_scene_node_set_position(struct vt_scene_node_t *node, int32_t x,
   vt_scene_node_damage_whole(node->comp, node);
   _scene_node_update_surface_feedback(node);
   vt_scene_node_schedule_surface_outputs(node);
-  if (node->type == VT_SCENE_NODE_SURFACE)
+  if (node->type == VT_SCENE_NODE_SURFACE) {
     vt_proto_xdg_surface_position_changed(node->surf);
+    vt_seat_pointer_geometry_changed(node->comp->seat);
+  }
 }
 
 void vt_scene_node_schedule_surface_outputs(struct vt_scene_node_t *node) {

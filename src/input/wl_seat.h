@@ -162,6 +162,7 @@ struct vt_seat_t {
   struct vt_kb_modifier_states_t _last_mods;
 
   double pointer_x, pointer_y;
+  wl_fixed_t pointer_surface_x, pointer_surface_y;
 
   struct vt_seat_cursor_t       cursor;
   struct vt_surface_t          *cursor_output_surface;
@@ -202,6 +203,8 @@ bool vt_seat_validate_input_serial_age(const struct vt_seat_t *seat,
                                        struct wl_client *client,
                                        uint32_t serial, uint32_t now,
                                        uint32_t max_age);
+
+void vt_seat_pointer_geometry_changed(struct vt_seat_t *seat);
 
 void vt_seat_pointer_warp(struct vt_seat_t *seat, double x, double y);
 
