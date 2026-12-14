@@ -29,6 +29,7 @@
 #include "wl_seat.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/primary_selection.h"
+#include "src/protocols/surface_outputs.h"
 #include "src/protocols/wl_data_device.h"
 
 #include <float.h>
@@ -727,6 +728,14 @@ static void _seat_damage_cursor_change(struct vt_seat_t *seat) {
     };
     _seat_damage_software_cursor_box(seat, &seat->cursor_box);
   }
+
+  struct vt_surface_t *cursor = seat->cursor_box_valid && image.surf->res
+                                   ? image.surf : NULL;
+  if (seat->cursor_output_surface != cursor)
+    vt_proto_surface_outputs_schedule(seat->cursor_output_surface);
+
+  seat->cursor_output_surface = cursor;
+  vt_proto_surface_outputs_schedule(cursor);
 }
 
 static void _seat_refresh_cursor(struct vt_seat_t *seat) {

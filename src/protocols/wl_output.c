@@ -21,6 +21,7 @@
  */
 
 #include "wl_output.h"
+#include "surface_outputs.h"
 #include "xdg_output.h"
 #include "src/core/core_types.h"
 
@@ -99,6 +100,8 @@ static void _bind_output(struct wl_client *client, void *data, uint32_t version,
 
   if (version >= WL_OUTPUT_DONE_SINCE_VERSION)
     wl_output_send_done(res);
+
+  vt_proto_surface_outputs_new_resource(output, res);
   VT_TRACE(output->backend->comp->log,
            "Binding wl_output: "
            "output=%p resource=%p client=%p id=%u version=%u "
@@ -150,6 +153,7 @@ void vt_proto_wl_output_update(struct vt_output_t *output) {
 
 void vt_proto_wl_output_fini(struct vt_output_t *output) {
   vt_proto_xdg_output_fini(output);
+  vt_proto_surface_outputs_forget_output(output);
 
   struct wl_resource *res, *tmp;
   wl_resource_for_each_safe(res, tmp, &output->proto.resources) {

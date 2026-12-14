@@ -128,6 +128,8 @@ struct vt_surface_t *vt_scene_surface_at(struct vt_scene_t *scene, double x,
 void vt_scene_node_set_position(struct vt_scene_node_t *node, int32_t x,
                                 int32_t y);
 
+void vt_scene_node_schedule_surface_outputs(struct vt_scene_node_t *node);
+
 void vt_scene_node_mark_geometry_dirty(struct vt_scene_node_t *node);
 
 void vt_scene_node_update_global_bounds(struct vt_scene_node_t *node);

@@ -114,6 +114,7 @@ struct vt_output_t {
     struct wl_global *global;
     struct wl_list    resources;
     struct wl_list    xdg_outputs;
+    struct wl_list    surface_memberships;
   } proto;
 
   uint32_t transform;

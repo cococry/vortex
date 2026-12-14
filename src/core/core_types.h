@@ -149,6 +149,8 @@ struct vt_compositor_t {
   struct vt_scene_t *scene;
 
   struct wl_list surfaces;
+  struct wl_list surface_outputs_tracked, surface_outputs_dirty;
+  struct wl_event_source *surface_outputs_update;
 
   bool running, suspended;
   bool sent_frame_cbs, any_frame_cb_pending;

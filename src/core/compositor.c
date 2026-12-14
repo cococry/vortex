@@ -34,6 +34,7 @@
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/relative_pointer.h"
+#include "src/protocols/surface_outputs.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_fixes.h"
 #include "src/protocols/wl_subcompositor.h"
@@ -657,8 +658,12 @@ void _vt_comp_wl_surface_create(struct wl_client   *client,
     return;
   }
 
-  if (!vt_proto_wl_surface_init(surf, client, id, 4)) {
+  if (!vt_proto_wl_surface_init(surf, client, id,
+                                wl_resource_get_version(resource))) {
     VT_ERROR(c->log, "wl_compositor.surface_create: Failed to create surface.");
+    vt_surface_pending_state_fini(&surf->pending);
+    vt_surface_applied_state_fini(&surf->applied);
+    free(surf);
     return;
   }
 
@@ -779,13 +784,15 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
   VT_TRACE(c->log, "Sucessfully created wayland display.");
 
   wl_list_init(&c->surfaces);
+  wl_list_init(&c->surface_outputs_tracked);
+  wl_list_init(&c->surface_outputs_dirty);
 
   if (!(c->wl.evloop = wl_display_get_event_loop(c->wl.dsp))) {
     VT_ERROR(c->log, "Cannot get wayland event loop.");
     goto error;
   }
 
-  if (!wl_global_create(c->wl.dsp, &wl_compositor_interface, 4, c,
+  if (!wl_global_create(c->wl.dsp, &wl_compositor_interface, 6, c,
                         _vt_comp_wl_bind)) {
     VT_ERROR(c->log, "Cannot create Wayland compositor global.");
     goto error;
@@ -906,6 +913,7 @@ static void _handle_output_changed_backend(struct vt_backend_t *backend,
     return;
 
   vt_proto_wl_output_update(output);
+  vt_proto_surface_outputs_layout_changed(backend->comp);
   vt_proto_xdg_shell_output_changed(backend->comp, output, false);
 
   if (!vt_output_resize_background(output))

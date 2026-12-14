@@ -31,6 +31,7 @@
 #include "src/core/surface.h"
 #include "src/core/util.h"
 #include "src/input/wl_seat.h"
+#include "src/protocols/surface_outputs.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_subcompositor.h"
 #include "src/protocols/xdg_decoration.h"
@@ -510,9 +511,13 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
 
   vt_subsurface_surface_destroy(surf);
 
+  vt_proto_surface_outputs_forget_surface(surf);
   surf->res = NULL;
 
   struct vt_seat_t *seat = surf->comp->seat;
+  if (seat && seat->cursor_output_surface == surf)
+    seat->cursor_output_surface = NULL;
+
   if (seat && seat->drag.icon == surf)
     seat->drag.icon = NULL;
 
@@ -661,7 +666,7 @@ bool vt_proto_wl_surface_init(struct vt_surface_t *surf,
       wl_resource_create(client, &wl_surface_interface, version, id);
 
   if (!res) {
-    VT_WL_OUT_OF_MEMORY(_proto.comp, client);
+    VT_WL_OUT_OF_MEMORY(surf->comp, client);
     return false;
   }
   wl_resource_set_implementation(res, &surface_impl, surf,
@@ -669,6 +674,7 @@ bool vt_proto_wl_surface_init(struct vt_surface_t *surf,
   surf->res = res;
 
   _proto.comp = surf->comp;
+  vt_proto_surface_outputs_track(surf);
 
   return true;
 }

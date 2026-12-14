@@ -157,6 +157,8 @@ struct vt_surface_t {
   } proto_state;
 
   struct wl_list link;
+  struct wl_list output_memberships, outputs_tracked_link, outputs_dirty_link;
+  int32_t preferred_buffer_scale;
 
   bool damaged;
   bool mapped;

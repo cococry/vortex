@@ -22,6 +22,7 @@
 
 #include "scene.h"
 #include "src/protocols/idle_notify.h"
+#include "src/protocols/surface_outputs.h"
 #include <drm/drm_fourcc.h>
 #include "core/buffer.h"
 #include "pixman.h"
@@ -691,6 +692,7 @@ bool vt_scene_node_reparent(struct vt_compositor_t *c,
   vt_scene_node_mark_geometry_dirty(node);
   vt_scene_node_damage_whole(c, node);
   _scene_node_update_surface_feedback(node);
+  vt_scene_node_schedule_surface_outputs(node);
 
   return true;
 }
@@ -992,8 +994,21 @@ void vt_scene_node_set_position(struct vt_scene_node_t *node, int32_t x,
   vt_scene_node_mark_geometry_dirty(node);
   vt_scene_node_damage_whole(node->comp, node);
   _scene_node_update_surface_feedback(node);
+  vt_scene_node_schedule_surface_outputs(node);
   if (node->type == VT_SCENE_NODE_SURFACE)
     vt_proto_xdg_surface_position_changed(node->surf);
+}
+
+void vt_scene_node_schedule_surface_outputs(struct vt_scene_node_t *node) {
+  if (!node)
+    return;
+
+  if (node->type == VT_SCENE_NODE_SURFACE)
+    vt_proto_surface_outputs_schedule(node->surf);
+
+  for (uint32_t i = 0; i < node->child_count; i++) {
+    vt_scene_node_schedule_surface_outputs(node->childs[i]);
+  }
 }
 
 void vt_scene_node_mark_geometry_dirty(struct vt_scene_node_t *node) {

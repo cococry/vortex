@@ -153,6 +153,7 @@ struct vt_seat_t {
   double pointer_x, pointer_y;
 
   struct vt_seat_cursor_t       cursor;
+  struct vt_surface_t          *cursor_output_surface;
   struct vt_seat_cursor_image_t cursor_shapes[VT_CURSOR_SHAPE_COUNT];
   struct vt_box_t         cursor_box;
   bool                    cursor_box_valid;

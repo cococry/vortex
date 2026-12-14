@@ -71,6 +71,7 @@ struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,
   wl_list_init(&output->link_local);
   wl_list_init(&output->proto.resources);
   wl_list_init(&output->proto.xdg_outputs);
+  wl_list_init(&output->proto.surface_memberships);
 
   output->backend = backend;
   output->impl = impl;

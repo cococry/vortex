@@ -28,6 +28,7 @@
 #include "src/core/scene.h"
 #include "src/core/surface_addon.h"
 #include "src/core/util.h"
+#include "src/protocols/surface_outputs.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_subcompositor.h"
 #include <string.h>
@@ -51,6 +52,9 @@ bool vt_surface_init(struct vt_surface_t *surf) {
   wl_list_init(&surf->addons);
 
   wl_list_init(&surf->link);
+  wl_list_init(&surf->output_memberships);
+  wl_list_init(&surf->outputs_tracked_link);
+  wl_list_init(&surf->outputs_dirty_link);
   wl_list_init(&surf->frame_callbacks);
 
   surf->role.impl = NULL;
@@ -76,6 +80,7 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
   if (damage_scene && vt_surface_effectively_mapped(surf))
     vt_scene_node_damage_whole(surf->comp, surf->scene_node);
   surf->mapped = mapped;
+  vt_scene_node_schedule_surface_outputs(surf->scene_node);
   vt_scene_invalidate_layer_plans(surf->comp);
 
   struct vt_window_manager_t *wm = &surf->comp->wm;
