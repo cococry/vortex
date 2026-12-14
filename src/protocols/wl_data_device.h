@@ -35,7 +35,9 @@ struct vt_data_offer_t {
   struct wl_list                         selection_link;
   uint32_t                               dnd_actions;
   enum wl_data_device_manager_dnd_action preferred_dnd_action;
-  bool                                   in_ask;
+  uint32_t                               action;
+  bool                                   drag, dropped, accepted;
+  bool                                   action_sent, in_ask, finished;
 };
 
 struct vt_data_source_t {
@@ -67,3 +69,12 @@ bool vt_data_mime_types_add(struct wl_array *mime_types, const char *type);
 bool vt_data_mime_types_contains(struct wl_array *mime_types, const char *type);
 
 void vt_data_mime_types_finish(struct wl_array *mime_types);
+
+void vt_proto_wl_data_device_drag_motion(struct vt_seat_t *seat, uint32_t time);
+
+void vt_proto_wl_data_device_drag_release(struct vt_seat_t *seat);
+
+void vt_proto_wl_data_device_drag_cancel(struct vt_seat_t *seat);
+
+void vt_proto_wl_data_device_surface_unavailable(struct vt_seat_t *seat,
+                                                 struct vt_surface_t *surf);

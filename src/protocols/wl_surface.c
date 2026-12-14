@@ -31,6 +31,7 @@
 #include "src/core/surface.h"
 #include "src/core/util.h"
 #include "src/input/wl_seat.h"
+#include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_subcompositor.h"
 #include "src/protocols/xdg_decoration.h"
 #include "src/render/renderer.h"
@@ -511,10 +512,18 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
 
   surf->res = NULL;
 
-  if (surf->mapped)
+  struct vt_seat_t *seat = surf->comp->seat;
+  if (seat && seat->drag.icon == surf)
+    seat->drag.icon = NULL;
+
+  if (surf->mapped) {
     vt_surface_set_mapped(surf, false);
-  else
+  } else {
+    if (seat)
+      vt_proto_wl_data_device_surface_unavailable(seat, surf);
+
     vt_window_manager_surface_unavailable(&surf->comp->wm, surf);
+  }
 
   if (surf->comp->seat) {
     struct vt_seat_t *seat = surf->comp->seat;

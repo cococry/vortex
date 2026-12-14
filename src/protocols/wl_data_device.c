@@ -22,6 +22,9 @@
 
 #define _POSIX_C_SOURCE 200809L
 #include "wl_data_device.h"
+#include "src/core/content_update.h"
+#include "src/core/scene.h"
+#include "src/core/surface.h"
 #include <string.h>
 #include <unistd.h>
 
@@ -29,6 +32,22 @@
   (WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY |                                    \
    WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE |                                    \
    WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK)
+
+static struct vt_data_offer_t *_offer_create(struct wl_resource *device,
+                                              struct vt_data_source_t *source);
+
+static bool _drag_icon_apply(struct vt_surface_t *surf,
+                             struct vt_content_update_t *cu);
+
+static void _drag_icon_position(struct vt_seat_t *seat);
+
+static void _drag_clear_focus(struct vt_seat_t *seat, bool dropped);
+
+static void _drag_end(struct vt_seat_t *seat, bool drop);
+
+static void _drag_offer_update_action(struct vt_data_offer_t *offer);
+
+static void _drag_offer_finish(struct vt_data_offer_t *offer);
 
 static void _create_data_source(struct wl_client *client,
                                 struct wl_resource *res, uint32_t id);
@@ -119,6 +138,155 @@ static const struct wl_data_offer_interface data_offer_interface = {
     .set_actions = _offer_set_actions,
 };
 
+static const struct vt_surface_role_impl_t drag_icon_impl = {
+    .type = VT_SURFACE_ROLE_DRAG_ICON,
+    .apply = _drag_icon_apply,
+};
+
+static struct vt_data_offer_t *_offer_create(struct wl_resource *device,
+                                              struct vt_data_source_t *source) {
+  struct vt_data_offer_t *offer = calloc(1, sizeof(*offer));
+  if (!offer) {
+    wl_resource_post_no_memory(device);
+    return NULL;
+  }
+
+  struct wl_resource *res = wl_resource_create(
+      wl_resource_get_client(device), &wl_data_offer_interface,
+      wl_resource_get_version(device), 0);
+  if (!res) {
+    free(offer);
+    wl_resource_post_no_memory(device);
+    return NULL;
+  }
+
+  offer->source = source;
+  offer->resource = res;
+  wl_list_init(&offer->selection_link);
+  wl_resource_set_implementation(res, &data_offer_interface, offer,
+                                 _offer_unbind);
+  wl_data_device_send_data_offer(device, res);
+
+  char **type;
+  wl_array_for_each(type, &source->mime_types) {
+    wl_data_offer_send_offer(res, *type);
+  }
+
+  return offer;
+}
+
+static bool _drag_icon_apply(struct vt_surface_t *surf,
+                             struct vt_content_update_t *cu) {
+  struct vt_seat_t *seat = surf->role.data;
+  if (!seat || !cu->state.offset_set)
+    return true;
+
+  seat->drag.icon_x += cu->state.offset_x;
+  seat->drag.icon_y += cu->state.offset_y;
+  _drag_icon_position(seat);
+
+  return true;
+}
+
+static void _drag_icon_position(struct vt_seat_t *seat) {
+  if (!seat->drag.icon || !seat->drag.icon->scene_node)
+    return;
+
+  int64_t x = (int64_t)seat->pointer_x + seat->drag.icon_x;
+  int64_t y = (int64_t)seat->pointer_y + seat->drag.icon_y;
+  vt_scene_node_set_position(seat->drag.icon->scene_node,
+                             VT_MAX(INT32_MIN, VT_MIN(INT32_MAX, x)),
+                             VT_MAX(INT32_MIN, VT_MIN(INT32_MAX, y)));
+}
+
+static void _drag_clear_focus(struct vt_seat_t *seat, bool dropped) {
+  if (seat->drag.device && !dropped)
+    wl_data_device_send_leave(seat->drag.device);
+
+  struct vt_data_source_t *source = seat->drag.source;
+  if (source && source->offer && !dropped) {
+    struct vt_data_offer_t *old = source->offer;
+    old->source = NULL;
+    source->offer = NULL;
+    source->accept(source, 0, NULL);
+    if (old->action && wl_resource_get_version(source->resource) >=
+                           WL_DATA_SOURCE_ACTION_SINCE_VERSION)
+      wl_data_source_send_action(source->resource, WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE);
+  }
+
+  seat->drag.device = NULL;
+  seat->drag.target = NULL;
+}
+
+static void _drag_end(struct vt_seat_t *seat, bool drop) {
+  struct vt_data_source_t *source = seat->drag.source;
+  struct vt_data_offer_t *offer = source ? source->offer : NULL;
+  bool legacy = offer && wl_resource_get_version(offer->resource) < 3;
+  bool valid = drop && seat->drag.device &&
+               (!source || (offer && (legacy || offer->accepted) &&
+                            offer->action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE));
+  if (valid) {
+    wl_data_device_send_drop(seat->drag.device);
+    if (offer) {
+      offer->dropped = true;
+      if (wl_resource_get_version(source->resource) >=
+          WL_DATA_SOURCE_DND_DROP_PERFORMED_SINCE_VERSION)
+        wl_data_source_send_dnd_drop_performed(source->resource);
+    }
+  }
+
+  _drag_clear_focus(seat, valid);
+  if (!valid && source)
+    source->cancel(source);
+
+  if (seat->drag.icon) {
+    vt_scene_node_damage_whole(seat->comp, seat->drag.icon->scene_node);
+    seat->drag.icon->role.data = NULL;
+    vt_scene_invalidate_layer_plans(seat->comp);
+  }
+
+  memset(&seat->drag, 0, sizeof(seat->drag));
+  vt_window_manager_repick_pointer(&seat->comp->wm);
+}
+
+static void _drag_offer_update_action(struct vt_data_offer_t *offer) {
+  struct vt_data_source_t *source = offer->source;
+  uint32_t actions = source->dnd_actions & offer->dnd_actions;
+  uint32_t action = WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE;
+  if (actions & offer->preferred_dnd_action)
+    action = offer->preferred_dnd_action;
+  else if (actions)
+    action = actions & (0u - actions);
+
+  if (offer->action == action && offer->action_sent)
+    return;
+
+  offer->action_sent = true;
+  offer->action = action;
+  if (offer->dropped)
+    return;
+
+  if (wl_resource_get_version(offer->resource) >= WL_DATA_OFFER_ACTION_SINCE_VERSION)
+    wl_data_offer_send_action(offer->resource, action);
+
+  if (wl_resource_get_version(source->resource) >= WL_DATA_SOURCE_ACTION_SINCE_VERSION)
+    wl_data_source_send_action(source->resource, action);
+}
+
+static void _drag_offer_finish(struct vt_data_offer_t *offer) {
+  struct vt_data_source_t *source = offer->source;
+  if (wl_resource_get_version(source->resource) >= WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION) {
+    if (offer->in_ask)
+      wl_data_source_send_action(source->resource, offer->action);
+
+    wl_data_source_send_dnd_finished(source->resource);
+  }
+
+  source->offer = NULL;
+  offer->source = NULL;
+  offer->finished = true;
+}
+
 static void _create_data_source(struct wl_client   *client,
                                 struct wl_resource *resource, uint32_t id) {
   struct vt_data_source_t *source;
@@ -189,6 +357,16 @@ static void _destroy_data_source(struct wl_resource *resource) {
     _selection_send_to_focus(source->seat);
   }
 
+  if (source->offer) {
+    source->offer->source = NULL;
+    source->offer = NULL;
+  }
+
+  if (source->seat && source->seat->drag.source == source) {
+    source->seat->drag.source = NULL;
+    vt_proto_wl_data_device_drag_cancel(source->seat);
+  }
+
   wl_signal_emit(&source->destroy_signal, source);
 
   vt_data_mime_types_finish(&source->mime_types);
@@ -198,19 +376,59 @@ static void _destroy_data_source(struct wl_resource *resource) {
 
 static void _unbind_data_device(struct wl_resource *resource) {
   wl_list_remove(wl_resource_get_link(resource));
+  struct vt_seat_t *seat = wl_resource_get_user_data(resource);
+  if (seat && seat->drag.device == resource) {
+    seat->drag.device = NULL;
+    _drag_clear_focus(seat, false);
+  }
 }
 
-static void _data_device_start_drag(struct wl_client   *client,
-                                   struct wl_resource *resource,
-                                   struct wl_resource *source,
-                                   struct wl_resource *origin,
-                                   struct wl_resource *icon, uint32_t serial) {
-  (void)client;
-  (void)resource;
-  (void)source;
-  (void)origin;
-  (void)icon;
-  (void)serial;
+static void _data_device_start_drag(struct wl_client *client,
+                                    struct wl_resource *res,
+                                    struct wl_resource *source_res,
+                                    struct wl_resource *origin_res,
+                                    struct wl_resource *icon_res,
+                                    uint32_t serial) {
+  struct vt_seat_t *seat = wl_resource_get_user_data(res);
+  struct vt_surface_t *origin = wl_resource_get_user_data(origin_res);
+  if (!seat || !origin || seat->drag.origin ||
+      seat->implicit_grab.origin != origin || seat->implicit_grab.serial != serial)
+    return;
+
+  struct vt_data_source_t *source =
+      source_res ? wl_resource_get_user_data(source_res) : NULL;
+  if (source && source->seat) {
+    wl_resource_post_error(res, WL_DATA_DEVICE_ERROR_USED_SOURCE,
+                           "data source has already been used");
+    return;
+  }
+
+  struct vt_surface_t *icon = icon_res ? wl_resource_get_user_data(icon_res) : NULL;
+  if (icon && !vt_surface_set_role(icon, &drag_icon_impl, seat)) {
+    wl_resource_post_error(res, WL_DATA_DEVICE_ERROR_ROLE,
+                           "drag icon surface already has another role");
+    return;
+  }
+
+  seat->drag.origin = origin;
+  seat->drag.source = source;
+  seat->drag.icon = icon;
+  seat->drag.client = client;
+  seat->drag.button = seat->implicit_grab.button;
+  seat->implicit_grab.origin = NULL;
+
+  if (source) {
+    source->seat = seat;
+    if (wl_resource_get_version(source->resource) < WL_DATA_SOURCE_SET_ACTIONS_SINCE_VERSION)
+      source->dnd_actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+  }
+
+  vt_seat_set_pointer_focus(seat, NULL, 0, 0);
+  _drag_icon_position(seat);
+  if (icon)
+    vt_scene_node_damage_whole(seat->comp, icon->scene_node);
+
+  vt_proto_wl_data_device_drag_motion(seat, vt_util_get_time_msec());
 }
 
 static void _data_device_set_selection(struct wl_client *client,
@@ -338,17 +556,36 @@ static void _manager_bind(struct wl_client *client, void *data,
 static void _offer_accept(struct wl_client *client, struct wl_resource *res,
                            uint32_t serial, const char *mime_type) {
   (void)client;
-  (void)res;
-  (void)serial;
-  (void)mime_type;
+  struct vt_data_offer_t *offer = wl_resource_get_user_data(res);
+  if (!offer->drag)
+    return;
+
+  if (offer->finished) {
+    wl_resource_post_error(res, WL_DATA_OFFER_ERROR_INVALID_FINISH,
+                           "drag has already finished");
+    return;
+  }
+
+  struct vt_data_source_t *source = offer->source;
+  if (!source || (offer->dropped && !offer->in_ask))
+    return;
+
+  if (mime_type && !vt_data_mime_types_contains(&source->mime_types, mime_type))
+    mime_type = NULL;
+
+  offer->accepted = mime_type != NULL;
+  source->accept(source, serial, mime_type);
 }
 
 static void _offer_receive(struct wl_client *client, struct wl_resource *res,
                             const char *mime_type, int32_t fd) {
   (void)client;
   struct vt_data_offer_t *offer = wl_resource_get_user_data(res);
-  if (offer->source &&
-      vt_data_mime_types_contains(&offer->source->mime_types, mime_type)) {
+  if (offer->finished) {
+    wl_resource_post_error(res, WL_DATA_OFFER_ERROR_INVALID_FINISH,
+                           "drag has already finished");
+  } else if (offer->source &&
+             vt_data_mime_types_contains(&offer->source->mime_types, mime_type)) {
     offer->source->send(offer->source, mime_type, fd);
     return;
   }
@@ -358,23 +595,75 @@ static void _offer_receive(struct wl_client *client, struct wl_resource *res,
 
 static void _offer_finish(struct wl_client *client, struct wl_resource *res) {
   (void)client;
-  wl_resource_post_error(res, WL_DATA_OFFER_ERROR_INVALID_FINISH,
-                         "cannot finish a clipboard offer");
+  struct vt_data_offer_t *offer = wl_resource_get_user_data(res);
+  if (!offer->drag || !offer->dropped || offer->finished || !offer->accepted ||
+      offer->action == WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE ||
+      offer->action == WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK) {
+    wl_resource_post_error(res, WL_DATA_OFFER_ERROR_INVALID_FINISH,
+                           "cannot finish this data offer");
+    return;
+  }
+
+  if (offer->source)
+    _drag_offer_finish(offer);
+  else
+    offer->finished = true;
 }
 
 static void _offer_set_actions(struct wl_client *client, struct wl_resource *res,
                                 uint32_t actions, uint32_t preferred_action) {
   (void)client;
-  (void)actions;
-  (void)preferred_action;
-  wl_resource_post_error(res, WL_DATA_OFFER_ERROR_INVALID_OFFER,
-                         "cannot set actions on a clipboard offer");
+  struct vt_data_offer_t *offer = wl_resource_get_user_data(res);
+  if (!offer->drag || offer->finished) {
+    wl_resource_post_error(res, WL_DATA_OFFER_ERROR_INVALID_OFFER,
+                           "cannot set actions on this data offer");
+    return;
+  }
+
+  if (actions & ~ALL_ACTIONS) {
+    wl_resource_post_error(res, WL_DATA_OFFER_ERROR_INVALID_ACTION_MASK,
+                           "invalid action mask %u", actions);
+    return;
+  }
+
+  if ((preferred_action & ~actions) || (preferred_action & (preferred_action - 1))) {
+    wl_resource_post_error(res, WL_DATA_OFFER_ERROR_INVALID_ACTION,
+                           "invalid preferred action %u", preferred_action);
+    return;
+  }
+
+  if (!offer->source || (offer->dropped && !offer->in_ask))
+    return;
+
+  if (offer->dropped &&
+      (!preferred_action || preferred_action == WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK ||
+       !(preferred_action & offer->source->dnd_actions))) {
+    wl_resource_post_error(res, WL_DATA_OFFER_ERROR_INVALID_ACTION,
+                           "ask must be resolved to a supported action");
+    return;
+  }
+
+  offer->dnd_actions = actions;
+  offer->preferred_dnd_action = preferred_action;
+  _drag_offer_update_action(offer);
 }
 
 static void _offer_unbind(struct wl_resource *res) {
   struct vt_data_offer_t *offer = wl_resource_get_user_data(res);
-  wl_list_remove(&offer->selection_link);
+  if (offer->drag && offer->source) {
+    struct vt_data_source_t *source = offer->source;
+    if (offer->dropped && wl_resource_get_version(res) < 3) {
+      _drag_offer_finish(offer);
+    } else {
+      source->offer = NULL;
+      if (offer->dropped)
+        source->cancel(source);
+      else
+        source->accept(source, 0, NULL);
+    }
+  }
 
+  wl_list_remove(&offer->selection_link);
   free(offer);
 }
 
@@ -395,34 +684,12 @@ static void _selection_send_offer(struct vt_seat_t *seat,
     return;
   }
 
-  struct vt_data_offer_t *offer = calloc(1, sizeof(*offer));
-  if (!offer) {
-    wl_resource_post_no_memory(device);
+  struct vt_data_offer_t *offer = _offer_create(device, source);
+  if (!offer)
     return;
-  }
 
-  struct wl_resource *res = wl_resource_create(
-      wl_resource_get_client(device), &wl_data_offer_interface,
-      wl_resource_get_version(device), 0);
-  if (!res) {
-    free(offer);
-    wl_resource_post_no_memory(device);
-    return;
-  }
-
-  offer->source = source;
-  offer->resource = res;
   wl_list_insert(&seat->selection.offers, &offer->selection_link);
-  wl_resource_set_implementation(res, &data_offer_interface, offer,
-                                 _offer_unbind);
-  wl_data_device_send_data_offer(device, res);
-
-  char **type;
-  wl_array_for_each(type, &source->mime_types) {
-    wl_data_offer_send_offer(res, *type);
-  }
-
-  wl_data_device_send_selection(device, res);
+  wl_data_device_send_selection(device, offer->resource);
 }
 
 static void _selection_send_to_focus(struct vt_seat_t *seat) {
@@ -473,6 +740,97 @@ void vt_data_mime_types_finish(struct wl_array *mime_types) {
 
 void vt_proto_wl_data_device_focus_changed(struct vt_seat_t *seat) {
   _selection_send_to_focus(seat);
+}
+
+void vt_proto_wl_data_device_drag_motion(struct vt_seat_t *seat, uint32_t time) {
+  _drag_icon_position(seat);
+  struct vt_surface_t *target = seat->pointer_inside
+      ? vt_scene_surface_at(seat->comp->scene, seat->pointer_x, seat->pointer_y)
+      : NULL;
+  if (target && !target->res)
+    target = NULL;
+
+  if (target != seat->drag.target || (target && !seat->drag.device)) {
+    _drag_clear_focus(seat, false);
+    if (!target)
+      return;
+
+    struct wl_client *client = wl_resource_get_client(target->res);
+    if (!seat->drag.source && client != seat->drag.client)
+      return;
+
+    struct wl_resource *device;
+    wl_resource_for_each(device, &seat->drag_resources) {
+      if (wl_resource_get_client(device) != client)
+        continue;
+
+      struct vt_data_offer_t *offer = NULL;
+      if (seat->drag.source) {
+        offer = _offer_create(device, seat->drag.source);
+        if (!offer)
+          return;
+
+        offer->drag = true;
+        seat->drag.source->offer = offer;
+        if (wl_resource_get_version(offer->resource) >=
+            WL_DATA_OFFER_SOURCE_ACTIONS_SINCE_VERSION) {
+          wl_data_offer_send_source_actions(offer->resource,
+                                            seat->drag.source->dnd_actions);
+        } else {
+          offer->dnd_actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+        }
+      }
+
+      const struct vt_box_t *box = vt_scene_node_get_global_bounds(target->scene_node);
+      wl_data_device_send_enter(device, wl_display_next_serial(seat->comp->wl.dsp),
+                                 target->res, wl_fixed_from_double(seat->pointer_x - box->x),
+                                 wl_fixed_from_double(seat->pointer_y - box->y),
+                                 offer ? offer->resource : NULL);
+      if (offer)
+        _drag_offer_update_action(offer);
+
+      seat->drag.device = device;
+      seat->drag.target = target;
+      return;
+    }
+
+    return;
+  }
+
+  if (target && seat->drag.device) {
+    const struct vt_box_t *box = vt_scene_node_get_global_bounds(target->scene_node);
+    wl_data_device_send_motion(seat->drag.device, time,
+                                wl_fixed_from_double(seat->pointer_x - box->x),
+                                wl_fixed_from_double(seat->pointer_y - box->y));
+  }
+}
+
+void vt_proto_wl_data_device_drag_release(struct vt_seat_t *seat) {
+  struct vt_data_source_t *source = seat->drag.source;
+  if (source && source->offer)
+    source->offer->in_ask = source->offer->action == WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+
+  _drag_end(seat, true);
+}
+
+void vt_proto_wl_data_device_drag_cancel(struct vt_seat_t *seat) {
+  if (seat->drag.button < KEY_CNT)
+    seat->consumed_buttons[seat->drag.button / 32] |=
+        UINT32_C(1) << (seat->drag.button % 32);
+
+  _drag_end(seat, false);
+}
+
+void vt_proto_wl_data_device_surface_unavailable(struct vt_seat_t *seat,
+                                                 struct vt_surface_t *surf) {
+  if (seat->implicit_grab.origin == surf)
+    seat->implicit_grab.origin = NULL;
+
+  if (seat->drag.origin == surf) {
+    vt_proto_wl_data_device_drag_cancel(seat);
+  } else if (seat->drag.target == surf) {
+    _drag_clear_focus(seat, false);
+  }
 }
 
 bool vt_proto_wl_data_device_init(struct vt_compositor_t *comp) {

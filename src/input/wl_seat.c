@@ -548,6 +548,15 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
 
   vt_proto_idle_notify_activity(seat);
 
+  if (keycode == KEY_ESC + 8 &&
+      (seat->drag.origin || seat->drag_escape_pressed)) {
+    seat->drag_escape_pressed = state == VT_KEY_STATE_PRESSED;
+    if (seat->drag.origin && seat->drag_escape_pressed)
+      vt_proto_wl_data_device_drag_cancel(seat);
+
+    return;
+  }
+
   struct vt_input_backend_t *backend = seat->comp->input_backend;
   xkb_state_update_key(backend->kb_state, keycode,
                        state == VT_KEY_STATE_PRESSED ? XKB_KEY_DOWN
@@ -895,6 +904,11 @@ static void _seat_update_pointer_position(struct vt_seat_t *seat, double x,
   _seat_damage_cursor_change(seat);
   _seat_update_cursor_position(seat);
 
+  if (seat->drag.origin) {
+    vt_proto_wl_data_device_drag_motion(seat, time);
+    return;
+  }
+
   vt_util_emit_signal(&seat->pointer_position, &event);
 
   struct vt_surface_t   *surf = seat->ptr_focus.surf;
@@ -924,6 +938,11 @@ void vt_seat_handle_pointer_leave(struct vt_seat_t *seat) {
     return;
 
   seat->pointer_inside = false;
+  if (seat->drag.origin) {
+    vt_proto_wl_data_device_drag_motion(seat, vt_util_get_time_msec());
+    return;
+  }
+
   struct vt_seat_pointer_position_event_t event = {0};
   vt_util_emit_signal(&seat->pointer_position, &event);
 }
@@ -935,6 +954,26 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
     return;
 
   vt_proto_idle_notify_activity(seat);
+
+  if (seat->drag.origin) {
+    if (button < KEY_CNT) {
+      uint32_t mask = UINT32_C(1) << (button % 32);
+      if (pressed)
+        seat->consumed_buttons[button / 32] |= mask;
+      else
+        seat->consumed_buttons[button / 32] &= ~mask;
+    }
+
+    if (!pressed && button == seat->drag.button)
+      vt_proto_wl_data_device_drag_release(seat);
+
+    return;
+  }
+
+  bool ends_grab = !pressed && seat->implicit_grab.origin &&
+                   button == seat->implicit_grab.button;
+  if (ends_grab)
+    seat->implicit_grab.origin = NULL;
 
   uint32_t *consumed =
       button < KEY_CNT ? &seat->consumed_buttons[button / 32] : NULL;
@@ -989,6 +1028,15 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
 
   if (serial_sent && client == seat->kb_focus.client)
     _seat_record_input_serial(seat, serial);
+
+  if (serial_sent && pressed && !seat->implicit_grab.origin) {
+    seat->implicit_grab.origin = surf;
+    seat->implicit_grab.serial = serial;
+    seat->implicit_grab.button = button;
+  }
+
+  if (ends_grab)
+    vt_window_manager_repick_pointer(&seat->comp->wm);
 }
 
 void vt_seat_handle_pointer_axis(struct vt_seat_t                     *seat,
@@ -1218,6 +1266,9 @@ void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,
   if (!seat)
     return;
   struct vt_surface_t *old = seat->ptr_focus.surf;
+
+  if ((surf && seat->drag.origin) || seat->implicit_grab.origin)
+    return;
 
   if (old == surf)
     return;

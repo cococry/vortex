@@ -28,6 +28,7 @@
 #include "src/core/scene.h"
 #include "src/core/surface_addon.h"
 #include "src/core/util.h"
+#include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_subcompositor.h"
 #include <string.h>
 #include <wayland-server-protocol.h>
@@ -79,8 +80,12 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
 
   struct vt_window_manager_t *wm = &surf->comp->wm;
   /* Restore focus while the role still has its parent relationship. */
-  if (!mapped)
+  if (!mapped) {
+    if (surf->comp->seat)
+      vt_proto_wl_data_device_surface_unavailable(surf->comp->seat, surf);
+
     vt_window_manager_surface_unavailable(wm, surf);
+  }
 
   if (surf->role.impl && surf->role.impl->mapping_changed) {
     surf->role.impl->mapping_changed(surf, mapped);
@@ -336,7 +341,7 @@ bool vt_surface_effectively_mapped(struct vt_surface_t *surf) {
       return false;
   }
 
-  return true;
+  return !vt_surface_has_role(surf, VT_SURFACE_ROLE_DRAG_ICON) || surf->role.data;
 }
 
 static bool _content_update_enqueue(struct vt_content_update_t *cu) {

@@ -126,6 +126,21 @@ struct vt_seat_t {
     uint64_t       last_activity;
   } idle;
 
+  struct {
+    struct vt_surface_t *origin;
+    uint32_t             serial, button;
+  } implicit_grab;
+
+  struct {
+    struct vt_surface_t     *origin, *target, *icon;
+    struct wl_client        *client;
+    struct vt_data_source_t *source;
+    struct wl_resource      *device;
+    uint32_t                 button;
+    int64_t                  icon_x, icon_y;
+  } drag;
+  bool drag_escape_pressed;
+
   struct vt_seat_focus_t kb_focus, ptr_focus;
 
   struct vt_compositor_t *comp;

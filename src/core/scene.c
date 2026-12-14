@@ -288,8 +288,10 @@ children:
   for (uint32_t i = 0; i < node->child_count; i++) {
     struct vt_scene_node_t *child = node->childs[i];
     if (child->type == VT_SCENE_NODE_SURFACE && child->surf &&
-        vt_surface_has_role(child->surf, VT_SURFACE_ROLE_SUBSURFACE))
+        (vt_surface_has_role(child->surf, VT_SURFACE_ROLE_SUBSURFACE) ||
+         vt_surface_has_role(child->surf, VT_SURFACE_ROLE_DRAG_ICON)))
       continue;
+
     _scene_node_accumulate_layers(scene, output, child, x, y);
   }
 }
@@ -314,6 +316,10 @@ static void _scene_accumulate_layers(struct vt_scene_t  *scene,
   }
 
   _scene_node_accumulate_layers(scene, output, scene->root, 0, 0);
+  struct vt_seat_t    *seat = scene->root->comp->seat;
+  struct vt_surface_t *icon = seat ? seat->drag.icon : NULL;
+  if (icon && icon->scene_node && vt_surface_effectively_mapped(icon))
+    _scene_node_accumulate_layers(scene, output, icon->scene_node, 0, 0);
 }
 
 static bool _scene_clear_is_fallback(struct vt_scene_t  *scene,
@@ -900,7 +906,8 @@ static struct vt_surface_t *_scene_pick_surface(struct vt_scene_node_t *node,
       continue;
 
     if (child->type == VT_SCENE_NODE_SURFACE && child->surf &&
-        vt_surface_has_role(child->surf, VT_SURFACE_ROLE_CURSOR)) {
+        (vt_surface_has_role(child->surf, VT_SURFACE_ROLE_CURSOR) ||
+         vt_surface_has_role(child->surf, VT_SURFACE_ROLE_DRAG_ICON))) {
       continue;
     }
 
