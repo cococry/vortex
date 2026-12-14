@@ -39,6 +39,8 @@ struct vt_content_update_t {
   size_t                              subsurface_stack_count;
 
   struct vt_surface_state_pending_t state;
+  int32_t width, height;
+  bool viewport_changed;
 
   enum vt_content_update_type_t type;
 

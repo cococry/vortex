@@ -211,6 +211,7 @@ void vt_surface_pending_state_move(struct vt_surface_state_pending_t *dst,
 
   dst->buffer_scale = src->buffer_scale;
   dst->buffer_scale_changed = src->buffer_scale_changed;
+  dst->viewport = src->viewport;
 
   dst->buffer_attached = src->buffer_attached;
 
@@ -411,6 +412,19 @@ bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
   if (!surf)
     return false;
 
+  uint32_t buffer_width = surf->committed_buffer_width;
+  uint32_t buffer_height = surf->committed_buffer_height;
+  if (surf->pending.buffer_attached) {
+    struct vt_buffer_t *buffer = surf->pending.buf;
+    buffer_width = buffer ? buffer->width : 0;
+    buffer_height = buffer ? buffer->height : 0;
+  }
+
+  int32_t width, height;
+  if (!vt_proto_viewporter_compute_size(surf, buffer_width, buffer_height,
+                                        &width, &height))
+    return false;
+
   bool effectively_sync = vt_surface_effectively_synchronized(surf);
 
   struct vt_content_update_t *cu = vt_content_update_create(
@@ -421,6 +435,9 @@ bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
              "Failed to allocate content update for surface %p", (void *)surf);
     return false;
   }
+
+  cu->width = width;
+  cu->height = height;
 
   if (!vt_subsurface_capture_stacking(cu)) {
     VT_ERROR(surf->comp->log,
@@ -472,6 +489,9 @@ bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
         (void *)cu, (void *)surf);
     goto fail;
   }
+
+  surf->committed_buffer_width = buffer_width;
+  surf->committed_buffer_height = buffer_height;
 
   if (cu->type == VT_CU_SYNC)
     return true;
@@ -534,51 +554,89 @@ void vt_surface_frame_done(struct vt_surface_t *surf,
   }
 }
 
-bool vt_surface_compute_final_size(const struct vt_surface_t *surf,
-                                   uint32_t                   buffer_scale,
-                                   uint32_t buffer_transform, int32_t *o_w,
-                                   int32_t *o_h) {
-  VT_PROFILE_SCOPE();
-  if (!surf || !o_w || !o_h)
+bool vt_surface_has_buffer_mapping(const struct vt_surface_t *surf) {
+  return surf->applied.viewport.width || surf->applied.viewport.dst_width ||
+         surf->applied.buffer_scale != 1 ||
+         surf->applied.buffer_transform != WL_OUTPUT_TRANSFORM_NORMAL;
+}
+
+void vt_surface_source_pixels(const struct vt_surface_t *surf,
+                              double *x, double *y, double *width, double *height) {
+  const struct vt_viewport_t *viewport = &surf->applied.viewport;
+  if (viewport->width) {
+    double scale = surf->applied.buffer_scale / 256.0;
+    *x = viewport->x * scale;
+    *y = viewport->y * scale;
+    *width = viewport->width * scale;
+    *height = viewport->height * scale;
+  } else {
+    const struct vt_buffer_t *buffer = vt_surface_get_buffer(surf);
+    bool swapped = surf->applied.buffer_transform & 1;
+    *x = *y = 0;
+    *width = swapped ? buffer->height : buffer->width;
+    *height = swapped ? buffer->width : buffer->height;
+  }
+}
+
+void vt_surface_buffer_rect(const struct vt_surface_t *surf,
+                             const struct vt_box_t *src, double coords[4]) {
+  const int32_t width = surf->applied.width, height = surf->applied.height;
+  uint32_t transform = surf->applied.buffer_transform;
+  const struct vt_buffer_t *buffer = vt_surface_get_buffer(surf);
+  double vx, vy, vw, vh;
+  vt_surface_source_pixels(surf, &vx, &vy, &vw, &vh);
+  double x[2] = {vx + src->x * (vw / width),
+                 vx + (src->x + src->width) * (vw / width)};
+  double y[2] = {vy + src->y * (vh / height),
+                 vy + (src->y + src->height) * (vh / height)};
+
+  for (int i = 0; i < 2; i++) {
+    double bx = x[i], by = y[i];
+    if (transform & WL_OUTPUT_TRANSFORM_FLIPPED)
+      bx = ((transform & 1) ? buffer->height : buffer->width) - bx;
+
+    switch (transform & 3) {
+    case WL_OUTPUT_TRANSFORM_90:
+      coords[2 * i] = by;
+      coords[2 * i + 1] = buffer->height - bx;
+      break;
+    case WL_OUTPUT_TRANSFORM_180:
+      coords[2 * i] = buffer->width - bx;
+      coords[2 * i + 1] = buffer->height - by;
+      break;
+    case WL_OUTPUT_TRANSFORM_270:
+      coords[2 * i] = buffer->width - by;
+      coords[2 * i + 1] = bx;
+      break;
+    default:
+      coords[2 * i] = bx;
+      coords[2 * i + 1] = by;
+      break;
+    }
+  }
+}
+
+bool vt_surface_texture_uv(const struct vt_surface_t *surf,
+                            const struct vt_box_t *src, float uv[4]) {
+  const int32_t width = surf->applied.width, height = surf->applied.height;
+  uint32_t transform = surf->applied.buffer_transform;
+  if (!surf->applied.viewport.width && transform == WL_OUTPUT_TRANSFORM_NORMAL) {
+    uv[0] = (float)src->x / width;
+    uv[1] = (float)src->y / height;
+    uv[2] = (float)(src->x + src->width) / width;
+    uv[3] = (float)(src->y + src->height) / height;
     return false;
-
-  struct vt_buffer_t *buf = vt_surface_get_buffer(surf);
-
-  if (!buf) {
-    *o_w = 0;
-    *o_h = 0;
-    return true;
   }
 
-  uint32_t buffer_w = buf->width;
-  uint32_t buffer_h = buf->height;
+  const struct vt_buffer_t *buffer = vt_surface_get_buffer(surf);
+  double coords[4];
+  vt_surface_buffer_rect(surf, src, coords);
+  uv[0] = coords[0] / buffer->width;
+  uv[1] = coords[1] / buffer->height;
+  uv[2] = coords[2] / buffer->width;
+  uv[3] = coords[3] / buffer->height;
 
-  switch (buffer_transform) {
-  case WL_OUTPUT_TRANSFORM_90:
-  case WL_OUTPUT_TRANSFORM_270:
-  case WL_OUTPUT_TRANSFORM_FLIPPED_90:
-  case WL_OUTPUT_TRANSFORM_FLIPPED_270: {
-    int32_t tmp = buffer_w;
-    buffer_w = buffer_h;
-    buffer_h = tmp;
-    break;
-  }
-
-  default:
-    break;
-  }
-
-  if (buffer_w % buffer_scale != 0 || buffer_h % buffer_scale != 0) {
-    return false;
-  }
-
-  buffer_w /= buffer_scale;
-  buffer_h /= buffer_scale;
-
-  *o_w = buffer_w;
-  *o_h = buffer_h;
-
-  return true;
+  return transform & 1;
 }
 
 bool vt_surface_set_role(struct vt_surface_t                 *surf,

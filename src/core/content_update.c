@@ -35,6 +35,7 @@
 #include <wayland-util.h>
 
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -152,14 +153,6 @@ _content_update_prepare_dag_recursive(struct vt_content_update_t *cu) {
 
   /* If a content update fails any part of preperation, it must not be applied.
    */
-  {
-    int32_t _w, _h;
-    if (!vt_surface_compute_final_size(cu->surf, cu->state.buffer_scale,
-                                       cu->state.buffer_transform, &_w, &_h)) {
-      return false;
-    }
-  }
-
   if (!_content_update_prepare_buffer(cu))
     return false;
 
@@ -196,14 +189,9 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
   if (pending->buffer_transform_changed)
     surf->applied.buffer_transform = pending->buffer_transform;
 
-  bool compute_success = vt_surface_compute_final_size(
-      surf, surf->applied.buffer_scale, surf->applied.buffer_transform,
-      &surf->applied.width, &surf->applied.height);
-
-  assert(compute_success);
-  if (!compute_success) {
-    return false;
-  }
+  surf->applied.width = cu->width;
+  surf->applied.height = cu->height;
+  surf->applied.viewport = pending->viewport;
 
   if (pending->input_region_changed) {
     pixman_region32_copy(&surf->applied.input_region, &pending->input_region);
@@ -232,24 +220,25 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
                                    surf->applied.width, surf->applied.height);
     int             count;
     pixman_box32_t *rects = pixman_region32_rectangles(&clipped, &count);
-    int32_t         scale = surf->applied.buffer_scale;
-
-    uint32_t transform = surf->applied.buffer_transform;
-    /* inverses the transform */
-    if (!(transform & WL_OUTPUT_TRANSFORM_FLIPPED))
-      transform = (4 - transform) & 3;
-
-    for (int i = 0; i < count; i++) {
-      struct vt_box_t box = {rects[i].x1 * scale, rects[i].y1 * scale,
-                             (rects[i].x2 - rects[i].x1) * scale,
-                             (rects[i].y2 - rects[i].y1) * scale};
-
-      box = vt_util_transform_box(box, transform, surf->applied.width * scale,
-                                  surf->applied.height * scale);
-
-      pixman_region32_union_rect(&surf->applied.damage, &surf->applied.damage,
-                                 box.x, box.y, box.width, box.height);
+    if (count && vt_surface_has_buffer_mapping(surf)) {
+      int pad = surf->applied.viewport.width || surf->applied.viewport.dst_width;
+      for (int i = 0; i < count; i++) {
+        struct vt_box_t box = {rects[i].x1, rects[i].y1,
+                               rects[i].x2 - rects[i].x1,
+                               rects[i].y2 - rects[i].y1};
+        double coords[4];
+        vt_surface_buffer_rect(surf, &box, coords);
+        int32_t x1 = VT_MAX(0, floor(VT_MIN(coords[0], coords[2])) - pad);
+        int32_t y1 = VT_MAX(0, floor(VT_MIN(coords[1], coords[3])) - pad);
+        int32_t x2 = VT_MIN(buf->width, ceil(VT_MAX(coords[0], coords[2])) + pad);
+        int32_t y2 = VT_MIN(buf->height, ceil(VT_MAX(coords[1], coords[3])) + pad);
+        pixman_region32_union_rect(&surf->applied.damage, &surf->applied.damage,
+                                   x1, y1, x2 - x1, y2 - y1);
+      }
+    } else {
+      pixman_region32_union(&surf->applied.damage, &surf->applied.damage, &clipped);
     }
+
     pixman_region32_fini(&clipped);
     pixman_region32_intersect_rect(&surf->applied.damage, &surf->applied.damage,
                                    0, 0, buf->width, buf->height);
@@ -270,6 +259,8 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
 
   struct vt_surface_t *surf = cu->surf;
 
+  cu->viewport_changed = memcmp(&surf->applied.viewport, &cu->state.viewport,
+                                 sizeof(surf->applied.viewport)) != 0;
   struct vt_box_t old_bounds = {0};
   bool            was_mapped = vt_surface_effectively_mapped(surf);
   if (surf->scene_node)
@@ -280,6 +271,13 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
 
   if (!applied)
     return false;
+
+  if (cu->viewport_changed) {
+    struct vt_buffer_t *buffer = vt_surface_get_buffer(surf);
+    if (buffer)
+      pixman_region32_union_rect(&surf->applied.damage, &surf->applied.damage,
+                                 0, 0, buffer->width, buffer->height);
+  }
 
   if (surf->role.impl && surf->role.impl->apply) {
     bool role_applied = surf->role.impl->apply(surf, cu);
@@ -307,11 +305,11 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
     if (geometry_changed)
       vt_proto_surface_outputs_schedule(surf);
 
-    if (geometry_changed || cu->state.buffer_transform_changed ||
+    if (geometry_changed || cu->viewport_changed || cu->state.buffer_transform_changed ||
         cu->state.buffer_scale_changed)
       vt_scene_invalidate_layer_plans(surf->comp);
 
-    if (was_mapped != mapped || geometry_changed ||
+    if (was_mapped != mapped || geometry_changed || cu->viewport_changed ||
         cu->state.buffer_transform_changed || cu->state.buffer_scale_changed) {
       if (was_mapped)
         vt_scene_damage_box(surf->comp, &old_bounds);

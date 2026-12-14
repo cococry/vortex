@@ -417,7 +417,8 @@ void vt_proto_pointer_constraints_apply(struct vt_content_update_t *cu) {
 
   struct vt_pointer_constraint_state_t *snapshot = cu->pointer_constraint;
   bool changed = cu->state.input_region_changed || cu->state.buffer_attached ||
-                 cu->state.buffer_scale_changed || cu->state.buffer_transform_changed;
+                 cu->state.buffer_scale_changed || cu->state.buffer_transform_changed ||
+                 cu->viewport_changed;
   if (snapshot && snapshot->constraint == constraint) {
     if (snapshot->region_changed) {
       constraint->region_set = snapshot->region_set;

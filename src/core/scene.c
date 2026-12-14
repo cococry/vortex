@@ -25,6 +25,7 @@
 #include "src/protocols/pointer_constraints.h"
 #include "src/protocols/surface_outputs.h"
 #include <drm/drm_fourcc.h>
+#include <math.h>
 #include "core/buffer.h"
 #include "pixman.h"
 #include "src/core/compositor.h"
@@ -316,6 +317,8 @@ static void _scene_accumulate_layers(struct vt_scene_t  *scene,
       /* route client backgrounds through surface rendering */
       bg->type = VT_OUTPUT_LAYER_SURFACE;
       bg->surface = output->background.owner->surface;
+      bg->src = (struct vt_box_t){.width = bg->surface->applied.width,
+                                  .height = bg->surface->applied.height};
     }
   }
 
@@ -619,6 +622,15 @@ void vt_scene_node_damage_buffer(struct vt_compositor_t  *comp,
     return;
   uint32_t          transform = surf->applied.buffer_transform;
   int32_t           scale = surf->applied.buffer_scale;
+  bool cropped = surf->applied.viewport.width || surf->applied.viewport.dst_width;
+  double source_x = 0, source_y = 0, ratio_x = 1, ratio_y = 1;
+  if (cropped) {
+    double source_width, source_height;
+    vt_surface_source_pixels(surf, &source_x, &source_y, &source_width, &source_height);
+    ratio_x = surf->applied.width / source_width;
+    ratio_y = surf->applied.height / source_height;
+  }
+
   pixman_region32_t local;
   pixman_region32_init(&local);
   int             count;
@@ -627,6 +639,20 @@ void vt_scene_node_damage_buffer(struct vt_compositor_t  *comp,
     struct vt_box_t box = {rects[i].x1, rects[i].y1, rects[i].x2 - rects[i].x1,
                            rects[i].y2 - rects[i].y1};
     box = vt_util_transform_box(box, transform, buf->width, buf->height);
+    if (cropped) {
+      /* linear sampling can reach the texels just outside a damaged edge */
+      double x1 = VT_MAX(0.0, floor((box.x - source_x - 1) * ratio_x));
+      double y1 = VT_MAX(0.0, floor((box.y - source_y - 1) * ratio_y));
+      double x2 = VT_MIN(surf->applied.width,
+                        ceil((box.x + box.width - source_x + 1) * ratio_x));
+      double y2 = VT_MIN(surf->applied.height,
+                        ceil((box.y + box.height - source_y + 1) * ratio_y));
+      if (x2 > x1 && y2 > y1)
+        pixman_region32_union_rect(&local, &local, x1, y1, x2 - x1, y2 - y1);
+
+      continue;
+    }
+
     int32_t x2 = (box.x + box.width + scale - 1) / scale;
     int32_t y2 = (box.y + box.height + scale - 1) / scale;
     box.x /= scale;

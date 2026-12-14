@@ -37,6 +37,7 @@
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/relative_pointer.h"
 #include "src/protocols/surface_outputs.h"
+#include "src/protocols/viewporter.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_fixes.h"
 #include "src/protocols/wl_subcompositor.h"
@@ -832,6 +833,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_cursor_shape_init(c)) {
     VT_ERROR(c->log, "Cannot initialize cursor shape protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_viewporter_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize viewporter protocol.");
     goto error;
   }
 

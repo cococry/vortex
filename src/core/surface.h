@@ -25,6 +25,7 @@
 #include "../core/buffer.h"
 #include "../protocols/linux_dmabuf.h"
 #include "../protocols/linux_explicit_sync.h"
+#include "../protocols/viewporter.h"
 #include "scene.h"
 #include <wayland-server.h>
 #define VT_MAX_FRAME_CBS 8
@@ -45,6 +46,7 @@ struct vt_surface_state_applied_t {
 
   int32_t buffer_transform;
   int32_t buffer_scale;
+  struct vt_viewport_t viewport;
 
   int32_t width;
   int32_t height;
@@ -65,6 +67,7 @@ struct vt_surface_state_pending_t {
 
   bool    buffer_scale_changed;
   int32_t buffer_scale;
+  struct vt_viewport_t viewport;
 
   bool                buffer_attached;
   struct vt_buffer_t *buf;
@@ -136,6 +139,9 @@ struct vt_surface_t {
   struct vt_compositor_t *comp;
 
   struct vt_surface_role_t role;
+
+  struct wl_resource *viewport;
+  uint32_t committed_buffer_width, committed_buffer_height;
 
   struct vt_surface_state_pending_t pending;
   struct vt_surface_state_applied_t applied;
@@ -214,10 +220,18 @@ void vt_surface_set_pending_buffer_release(struct vt_surface_t        *surf,
 
 void vt_surface_frame_done(struct vt_surface_t *surf, uint32_t frame_time_msec);
 
-bool vt_surface_compute_final_size(const struct vt_surface_t *surf,
-                                   uint32_t                   buffer_scale,
-                                   uint32_t buffer_transform, int32_t *o_w,
-                                   int32_t *o_h);
+bool vt_surface_has_buffer_mapping(const struct vt_surface_t *surf);
+
+struct vt_box_t;
+
+void vt_surface_buffer_rect(const struct vt_surface_t *surf,
+                             const struct vt_box_t *src, double coords[4]);
+
+bool vt_surface_texture_uv(const struct vt_surface_t *surf,
+                            const struct vt_box_t *src, float uv[4]);
+
+void vt_surface_source_pixels(const struct vt_surface_t *surf,
+                              double *x, double *y, double *width, double *height);
 
 bool vt_surface_set_role(struct vt_surface_t                 *surf,
                          const struct vt_surface_role_impl_t *impl, void *data);

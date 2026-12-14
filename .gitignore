@@ -5,6 +5,7 @@ subprojects/cglm-*/
 subprojects/packagecache/
 subprojects/libliftoff/
 subprojects/runara/
+subprojects/runara-vortex/
 subprojects/tracy/
 *.tracy
 **/**.log

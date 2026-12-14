@@ -263,6 +263,11 @@ protocols = {
     'primary-selection-unstable-v1-server-protocol.h',
     'primary-selection-unstable-v1-protocol.c',
   ],
+  'viewporter': [
+    protocols_dir / 'stable/viewporter/viewporter.xml',
+    'viewporter-server-protocol.h',
+    'viewporter-protocol.c',
+  ],
   'pointer-warp': [
     protocols_dir / 'staging/pointer-warp/pointer-warp-v1.xml',
     'pointer-warp-v1-server-protocol.h',
@@ -439,6 +444,7 @@ vortex_src = files(
   'src/protocols/linux_explicit_sync.c',
   'src/protocols/linux_drm_syncobj.c',
   'src/protocols/wl_surface.c',
+  'src/protocols/viewporter.c',
   'src/protocols/surface_outputs.c',
   'src/protocols/surface_release.c',
   'src/protocols/vt_background.c',

@@ -1371,11 +1371,10 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
 }
 
 static bool _vk_draw_use(struct vt_renderer_t *r, struct vt_output_t *output,
-                         struct vt_buffer_use_t *use, uint32_t width,
-                         uint32_t height, struct vt_box_t *src,
-                         struct vt_box_t *dst) {
+                         struct vt_buffer_use_t *use, const float uv[4],
+                         bool swap_uv_axes, struct vt_box_t *dst) {
   VT_PROFILE_SCOPE();
-  if (!r || !r->user_data || !use || !src || !dst || !width || !height)
+  if (!r || !r->user_data || !use || !dst)
     return false;
 
   struct vt_vk_backend_state_t *vk = r->user_data;
@@ -1396,10 +1395,8 @@ static bool _vk_draw_use(struct vt_renderer_t *r, struct vt_output_t *output,
     return false;
 
   struct rn_image_t image = texture->rn;
-  image.uv[0] = (float)src->x / width;
-  image.uv[1] = (float)src->y / height;
-  image.uv[2] = (float)(src->x + src->width) / width;
-  image.uv[3] = (float)(src->y + src->height) / height;
+  memcpy(image.uv, uv, sizeof(image.uv));
+  image.swap_uv_axes = swap_uv_axes;
   struct rn_rect_t rect = {dst->x, dst->y, dst->width, dst->height};
   rn_color_t       tint = {1, 1, 1, 1};
   return _vk_runara_check(r, rn_draw_texture(r->runara, &image, rect, tint),
@@ -1411,8 +1408,14 @@ void renderer_draw_buffer_vk(struct vt_renderer_t   *r,
                              struct vt_buffer_use_t *use, struct vt_box_t *src,
                              struct vt_box_t *dst) {
   VT_PROFILE_SCOPE();
-  if (use && use->buf)
-    _vk_draw_use(r, output, use, use->buf->width, use->buf->height, src, dst);
+  if (!use || !use->buf || !use->buf->width || !use->buf->height || !src)
+    return;
+
+  float uv[4] = {(float)src->x / use->buf->width,
+                 (float)src->y / use->buf->height,
+                 (float)(src->x + src->width) / use->buf->width,
+                 (float)(src->y + src->height) / use->buf->height};
+  _vk_draw_use(r, output, use, uv, false, dst);
 }
 
 void renderer_draw_surface_vk(struct vt_renderer_t *r,
@@ -1420,9 +1423,13 @@ void renderer_draw_surface_vk(struct vt_renderer_t *r,
                               struct vt_surface_t  *surface,
                               struct vt_box_t *src, struct vt_box_t *dst) {
   VT_PROFILE_SCOPE();
-  if (!surface ||
-      !_vk_draw_use(r, output, surface->current_buf_use, surface->applied.width,
-                    surface->applied.height, src, dst))
+  if (!surface || !surface->current_buf_use || !src ||
+      !surface->applied.width || !surface->applied.height)
+    return;
+
+  float uv[4];
+  bool swap_uv_axes = vt_surface_texture_uv(surface, src, uv);
+  if (!_vk_draw_use(r, output, surface->current_buf_use, uv, swap_uv_axes, dst))
     return;
 
   vt_output_track_presented_surface(output, surface);

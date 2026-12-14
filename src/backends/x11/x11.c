@@ -170,8 +170,7 @@ static bool _x11_update_cursor_image(struct vt_output_t     *output,
     struct vt_surface_t *surface = cursor.surf;
     /* X cursors follow the host pointer. Unsupported surface geometry or
      * fenced/GPU-only buffers keep using the compositor's cursor path. */
-    native = surface && surface->applied.buffer_scale == 1 &&
-             surface->applied.buffer_transform == WL_OUTPUT_TRANSFORM_NORMAL &&
+    native = surface && !vt_surface_has_buffer_mapping(surface) &&
              output->current_scale == 1 &&
              output->transform == WL_OUTPUT_TRANSFORM_NORMAL &&
              !use->acquire_source && use->acquire_fence_fd < 0 &&
