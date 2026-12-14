@@ -136,7 +136,8 @@ static const struct vt_surface_role_impl_t surface_role_cursor_impl = {
 static void _seat_record_input_serial(struct vt_seat_t *seat, uint32_t serial) {
   const size_t capacity =
       sizeof(seat->input_serials) / sizeof(*seat->input_serials);
-  seat->input_serials[seat->input_serial_next] = serial;
+  seat->input_serials[seat->input_serial_next].value = serial;
+  seat->input_serials[seat->input_serial_next].time = vt_util_get_time_msec();
   seat->input_serial_next = (seat->input_serial_next + 1) % capacity;
   if (seat->input_serial_count < capacity)
     seat->input_serial_count++;
@@ -1114,12 +1115,19 @@ static void _send_kb_enter(struct vt_seat_t *seat, struct vt_surface_t *surf) {
 
 bool vt_seat_validate_input_serial(const struct vt_seat_t *seat,
                                    struct wl_client *client, uint32_t serial) {
+  return vt_seat_validate_input_serial_age(seat, client, serial, 0, UINT32_MAX);
+}
+
+bool vt_seat_validate_input_serial_age(const struct vt_seat_t *seat,
+                                       struct wl_client *client,
+                                       uint32_t serial, uint32_t now,
+                                       uint32_t max_age) {
   if (!client || seat->kb_focus.client != client)
     return false;
 
   for (uint32_t i = 0; i < seat->input_serial_count; i++) {
-    if (seat->input_serials[i] == serial)
-      return true;
+    if (seat->input_serials[i].value == serial)
+      return now - seat->input_serials[i].time <= max_age;
   }
 
   return false;

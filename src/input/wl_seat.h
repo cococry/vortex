@@ -106,7 +106,9 @@ struct vt_seat_t {
     bool                     have_serial;
   } selection;
 
-  uint32_t input_serials[32];
+  struct {
+    uint32_t value, time;
+  } input_serials[32];
   uint32_t input_serial_next, input_serial_count;
 
   struct vt_seat_focus_t kb_focus, ptr_focus;
@@ -151,6 +153,11 @@ bool vt_seat_init(struct vt_seat_t *seat);
 
 bool vt_seat_validate_input_serial(const struct vt_seat_t *seat,
                                    struct wl_client *client, uint32_t serial);
+
+bool vt_seat_validate_input_serial_age(const struct vt_seat_t *seat,
+                                       struct wl_client *client,
+                                       uint32_t serial, uint32_t now,
+                                       uint32_t max_age);
 
 struct vt_seat_cursor_image_t vt_seat_get_cursor_image(struct vt_seat_t *seat);
 

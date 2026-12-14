@@ -187,6 +187,9 @@ struct vt_box_t vt_util_transform_box(struct vt_box_t box, uint32_t transform,
 
 uint64_t vt_util_get_time_msec(void);
 
+#define VT_RANDOM_TOKEN_SIZE 33
+bool vt_util_random_token(char name[VT_RANDOM_TOKEN_SIZE]);
+
 void vt_util_arena_init(struct vt_arena_t *a, size_t capacity);
 
 void *vt_util_alloc(struct vt_arena_t *a, size_t size);

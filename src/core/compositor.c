@@ -34,6 +34,7 @@
 #include "src/protocols/wl_subcompositor.h"
 #include "src/protocols/wl_surface.h"
 #include "src/protocols/wl_output.h"
+#include "src/protocols/xdg_activation.h"
 #include "src/protocols/xdg_decoration.h"
 #include "src/protocols/xdg_output.h"
 #include "src/protocols/xdg_shell.h"
@@ -790,6 +791,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_xdg_shell_init(c, 7)) {
     VT_ERROR(c->log, "Cannot initialize XDG shell protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_xdg_activation_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize XDG activation protocol.");
     goto error;
   }
 

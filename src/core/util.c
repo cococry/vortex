@@ -34,6 +34,7 @@
 #include <fcntl.h>
 #include <stdbool.h>
 #include <sys/mman.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -47,6 +48,26 @@ uint64_t vt_util_get_time_msec(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+bool vt_util_random_token(char name[VT_RANDOM_TOKEN_SIZE]) {
+  uint8_t bytes[(VT_RANDOM_TOKEN_SIZE / 2)];
+  ssize_t n;
+  do {
+    n = getrandom(bytes, sizeof(bytes), 0);
+  } while (n < 0 && errno == EINTR);
+
+  if (n != (ssize_t)sizeof(bytes))
+    return false;
+
+  const char alphabet[] = "0123456789abcdef";
+  for (size_t i = 0; i < sizeof(bytes); i++) {
+    name[2 * i] = alphabet[bytes[i] >> 4];
+    name[2 * i + 1] = alphabet[bytes[i] & 15];
+  }
+
+  name[sizeof(bytes) * 2] = '\0';
+  return true;
 }
 
 void vt_util_arena_init(struct vt_arena_t *a, size_t capacity) {
