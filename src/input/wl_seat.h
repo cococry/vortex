@@ -141,7 +141,7 @@ struct vt_seat_t {
     uint32_t                 button;
     int64_t                  icon_x, icon_y;
   } drag;
-  bool drag_escape_pressed;
+  bool drag_escape_pressed, shortcut_toggle_pressed;
 
   struct vt_seat_focus_t kb_focus, ptr_focus;
 

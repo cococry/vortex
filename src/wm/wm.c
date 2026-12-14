@@ -25,6 +25,7 @@
 #include "core/scene.h"
 #include "core/surface.h"
 #include "input/wl_seat.h"
+#include "protocols/keyboard_shortcuts_inhibit.h"
 #include "protocols/wl_subcompositor.h"
 #include "protocols/xdg_shell.h"
 #include <assert.h>
@@ -425,6 +426,7 @@ static void _wm_handle_pointer_button(struct wl_listener *listener,
 
   struct vt_input_backend_t *input = wm->comp->input_backend;
   if (wm->layout == VT_WINDOW_LAYOUT_FLOATING &&
+      !vt_proto_keyboard_shortcuts_inhibit_active(wm->comp->seat) &&
       (event->button == BTN_LEFT || event->button == BTN_RIGHT) && input &&
       input->kb_state && input->mods.alt &&
       (xkb_state_serialize_mods(input->kb_state, XKB_STATE_MODS_DEPRESSED) &

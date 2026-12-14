@@ -157,6 +157,7 @@ struct vt_surface_t {
 
   struct wl_list addons;
   struct vt_pointer_constraint_t *pointer_constraint;
+  struct vt_keyboard_inhibitor_t *shortcuts_inhibitor;
 
   struct {
     struct vt_linux_dmabuf_v1_surface_state_t        *linux_dmabuf_v1;

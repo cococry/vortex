@@ -28,6 +28,7 @@
 #include "root_cursor.h"
 #include "wl_seat.h"
 #include "src/protocols/idle_notify.h"
+#include "src/protocols/keyboard_shortcuts_inhibit.h"
 #include "src/protocols/pointer_constraints.h"
 #include "src/protocols/primary_selection.h"
 #include "src/protocols/surface_outputs.h"
@@ -571,7 +572,23 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
            "INPUT: Got key event: keycode: %i, state: %i, mods: %08x", keycode,
            state, mod_states.depressed);
 
-  if (_wl_handle_global_keybind(seat, keycode, state, mod_states.depressed))
+  if (keycode == KEY_ESC + 8) {
+    if (seat->shortcut_toggle_pressed) {
+      seat->shortcut_toggle_pressed = state == VT_KEY_STATE_PRESSED;
+      return;
+    }
+
+    uint32_t mask = backend->mods.alt | backend->mods.shift;
+    if (state == VT_KEY_STATE_PRESSED && backend->mods.alt && backend->mods.shift &&
+        (mod_states.depressed & mask) == mask &&
+        vt_proto_keyboard_shortcuts_inhibit_toggle(seat)) {
+      seat->shortcut_toggle_pressed = true;
+      return;
+    }
+  }
+
+  if (!vt_proto_keyboard_shortcuts_inhibit_active(seat) &&
+      _wl_handle_global_keybind(seat, keycode, state, mod_states.depressed))
     return;
 
   VT_TRACE(seat->comp->log,
@@ -1277,10 +1294,10 @@ void vt_seat_set_keyboard_focus(struct vt_seat_t    *seat,
     vt_proto_primary_selection_focus_changed(seat, old_client);
   }
 
-  if (!surf)
-    return;
+  if (surf)
+    _send_kb_enter(seat, surf);
 
-  _send_kb_enter(seat, surf);
+  vt_proto_keyboard_shortcuts_inhibit_focus(seat, old);
 }
 
 void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,

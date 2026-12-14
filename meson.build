@@ -288,6 +288,11 @@ protocols = {
     'relative-pointer-unstable-v1-server-protocol.h',
     'relative-pointer-unstable-v1-protocol.c',
   ],
+  'keyboard-shortcuts-inhibit': [
+    protocols_dir / 'unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml',
+    'keyboard-shortcuts-inhibit-unstable-v1-server-protocol.h',
+    'keyboard-shortcuts-inhibit-unstable-v1-protocol.c',
+  ],
   'idle-inhibit': [
     protocols_dir / 'unstable/idle-inhibit/idle-inhibit-unstable-v1.xml',
     'idle-inhibit-unstable-v1-server-protocol.h',
@@ -459,6 +464,7 @@ vortex_src = files(
   'src/protocols/cursor_shape.c',
   'src/protocols/idle_notify.c',
   'src/protocols/idle_inhibit.c',
+  'src/protocols/keyboard_shortcuts_inhibit.c',
   'src/protocols/relative_pointer.c',
   'src/protocols/pointer_constraints.c',
   'src/protocols/pointer_warp.c',

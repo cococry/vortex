@@ -33,6 +33,7 @@
 #include "src/protocols/fractional_scale.h"
 #include "src/protocols/idle_inhibit.h"
 #include "src/protocols/idle_notify.h"
+#include "src/protocols/keyboard_shortcuts_inhibit.h"
 #include "src/protocols/pointer_constraints.h"
 #include "src/protocols/pointer_warp.h"
 #include "src/protocols/primary_selection.h"
@@ -819,6 +820,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
   if (!wl_global_create(c->wl.dsp, &wl_compositor_interface, compositor_version,
                         c, _vt_comp_wl_bind)) {
     VT_ERROR(c->log, "Cannot create Wayland compositor global.");
+    goto error;
+  }
+
+  if (!vt_proto_keyboard_shortcuts_inhibit_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize keyboard shortcuts inhibitor protocol.");
     goto error;
   }
 
