@@ -439,7 +439,8 @@ static void _data_device_set_selection(struct wl_client *client,
 
   struct vt_data_source_t *source =
       source_resource ? wl_resource_get_user_data(source_resource) : NULL;
-  if (source && source->seat) {
+  /* GTK 3 can re-announce the current source after adding MIME types. */
+  if (source && source->seat && source != seat->selection.source) {
     wl_resource_post_error(res, WL_DATA_DEVICE_ERROR_USED_SOURCE,
                            "data source has already been used");
     return;
@@ -761,7 +762,7 @@ void vt_proto_wl_data_device_set_selection(struct vt_seat_t *seat,
 
   _selection_send_to_focus(seat);
   vt_proto_data_control_selection_changed(seat, false);
-  if (old)
+  if (old && old != source)
     old->cancel(old);
 }
 
