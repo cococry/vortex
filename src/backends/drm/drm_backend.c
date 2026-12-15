@@ -168,6 +168,8 @@ _drm_handle_cursor_commit_for_device(struct vt_drm_backend_state_t *drm,
 
 static uint32_t _drm_mode_refresh_ns(const drmModeModeInfo *mode);
 
+static const drmModeModeInfo *_drm_pick_output_mode(const drmModeConnector *conn);
+
 static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output);
 
 static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output);
@@ -225,6 +227,37 @@ static uint32_t _drm_mode_refresh_ns(const drmModeModeInfo *mode) {
     interval *= mode->vscan;
 
   return interval < UINT32_MAX - 0.5 ? (uint32_t)(interval + 0.5) : 0;
+}
+
+static const drmModeModeInfo *_drm_pick_output_mode(const drmModeConnector *conn) {
+  if (conn->count_modes <= 0)
+    return NULL;
+
+  const drmModeModeInfo *preferred = &conn->modes[0];
+  for (int i = 0; i < conn->count_modes; i++) {
+    if (conn->modes[i].type & DRM_MODE_TYPE_PREFERRED) {
+      preferred = &conn->modes[i];
+      break;
+    }
+  }
+
+  /* keep the preferred resolution and look for the fastest timing */
+  const drmModeModeInfo *selected = preferred;
+  uint32_t              interval = _drm_mode_refresh_ns(selected);
+  for (int i = 0; i < conn->count_modes; i++) {
+    const drmModeModeInfo *mode = &conn->modes[i];
+    if (mode->hdisplay != preferred->hdisplay ||
+        mode->vdisplay != preferred->vdisplay)
+      continue;
+
+    uint32_t candidate_interval = _drm_mode_refresh_ns(mode);
+    if (candidate_interval && (!interval || candidate_interval < interval)) {
+      selected = mode;
+      interval = candidate_interval;
+    }
+  }
+
+  return selected;
 }
 
 static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output) {
@@ -2300,9 +2333,13 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
   wl_list_init(&output->physical.modes);
   wl_list_init(&output->presented_surfaces);
 
-  struct vt_output_mode_t *fallback = NULL;
+  const drmModeModeInfo *selected_drm = _drm_pick_output_mode(conn);
+  if (!selected_drm) {
+    VT_ERROR(comp->log, "Connector %u has no modes", conn->connector_id);
+    return false;
+  }
+
   struct vt_output_mode_t *selected = NULL;
-  drmModeModeInfo         *selected_drm = NULL;
 
   for (int j = 0; j < conn->count_modes; j++) {
     drmModeModeInfo         *drm_mode = &conn->modes[j];
@@ -2312,23 +2349,8 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
     if (!mode)
       return false;
 
-    if (!fallback)
-      fallback = mode;
-
-    if (!selected && (drm_mode->type & DRM_MODE_TYPE_PREFERRED)) {
+    if (drm_mode == selected_drm)
       selected = mode;
-      selected_drm = drm_mode;
-    }
-  }
-
-  if (!fallback) {
-    VT_ERROR(comp->log, "Connector %u has no modes", conn->connector_id);
-    return false;
-  }
-
-  if (!selected) {
-    selected = fallback;
-    selected_drm = &conn->modes[0];
   }
 
   selected->flags |= WL_OUTPUT_MODE_CURRENT;
