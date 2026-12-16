@@ -50,7 +50,7 @@ Vortex supports configuring which sink backends and rendering backends are built
 
 Simple test of vortex:
 ```bash
-./build/vortex &
+XCURSOR_THEME=Adwaita ./build/vortex &
 sleep 1
 WAYLAND_DISPLAY=wayland-1 weston-simple-shm
 ```
@@ -127,3 +127,34 @@ Vortex handles the following environment variables:
 | `VT_DRM_NO_LAYER_PLAN_CACHE` | Disable layer-plan caching, reevaluating Liftoff each frame (Worse performance, but more realiable). |
 
 ---
+
+### Profiling
+
+vortex has a complete profiling suite that allows you to profile vortex as well as compare its performance with [dwl](https://codeberg.org/dwl/dwl). 
+
+For profiling and comparing the performance of a specific workload:
+```console
+/scripts/profile-compare.sh --seconds 10 --repeats 1 -- ./workload.sh
+``` 
+
+`--repeat` specifies how many repeated runs of the workload should be executed, while `--seconds` specifies the number of seconds that each run lasts.  
+You can also omit the workload and it will by default use a workload that runs `weston-simple-dmabuf-egl` on both compositors. 
+
+If you want to profile individual functions of vortex, use the prebuilt tracy UI with a profiled build of vortex.
+
+Build vortex with profiling enabled:
+```console
+meson setup build -Dbackends=all -Drenderers=all -Dbuildtype=release -Dprofiling=true
+```
+
+Run the precompiled Tracy binary:
+```console
+./prebuilt/tracy-profiler
+```
+
+Then run vortex (order matters):
+```console
+XCURSOR_THEME=Adwaita ./build/vortex
+```
+
+Then, in tracy, select vortex for monitoring. 
