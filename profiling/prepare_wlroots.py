@@ -29,7 +29,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'git@github.com:cococry/dwl-profiled'
-REVISION = 'ffc51f8c0e019f9974476ad356b3b667a1af8fc1'
+REVISION = '3922199a177e997723f7c9609b2a9fd0efa0dd05'
 CHECKOUT = ROOT / 'profiling/dwl'
 
 
