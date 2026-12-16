@@ -278,6 +278,9 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   cu->viewport_changed = memcmp(&surf->applied.viewport, &cu->state.viewport,
                                  sizeof(surf->applied.viewport)) != 0;
   cu->alpha_changed = surf->applied.alpha_factor != cu->state.alpha_factor;
+  bool opaque_changed = cu->state.opaque_region_changed &&
+                        !pixman_region32_equal(&surf->applied.opaque_region,
+                                                &cu->state.opaque_region);
   bool content_type_changed = surf->applied.content_type != cu->state.content_type;
   struct vt_box_t old_bounds = {0};
   bool            was_mapped = vt_surface_effectively_mapped(surf);
@@ -315,32 +318,8 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   vt_scene_node_mark_geometry_dirty(surf->scene_node);
 
   vt_surface_set_mapped(surf, surf->current_buf_use != NULL);
-  if (cu->state.fifo_set_barrier)
-    vt_proto_fifo_apply(surf);
   if (surf->pointer_constraint)
     vt_proto_pointer_constraints_apply(cu);
-
-  if (!wl_list_empty(&surf->presentation_feedbacks)) {
-    if (!vt_surface_effectively_mapped(surf)) {
-      vt_proto_presentation_discard(&surf->presentation_feedbacks);
-    } else if (!pixman_region32_not_empty(&surf->applied.damage)) {
-      if (vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR)) {
-        struct vt_seat_t *seat = surf->comp->seat;
-        if (seat && seat->cursor_box_valid && seat->cursor_output_surface == surf)
-          vt_scene_damage_box(surf->comp, &seat->cursor_box);
-      } else {
-        struct vt_output_t *output =
-            vt_scene_node_primary_output(surf->comp, surf->scene_node);
-        if (output) {
-          const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
-          int32_t x = VT_MAX(box->x, output->x) - output->x;
-          int32_t y = VT_MAX(box->y, output->y) - output->y;
-          vt_output_damage_logical(output, (struct vt_box_t){x, y, 1, 1});
-          vt_comp_schedule_repaint(surf->comp, output);
-        }
-      }
-    }
-  }
 
   if (surf->proto_state.linux_dmabuf_v1)
     vt_proto_linux_dmabuf_v1_update_surface_feedback(surf);
@@ -353,7 +332,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
       vt_proto_surface_outputs_schedule(surf);
 
     if (geometry_changed || cu->viewport_changed || cu->state.buffer_transform_changed ||
-        cu->state.buffer_scale_changed || cu->alpha_changed)
+        cu->state.buffer_scale_changed || cu->alpha_changed || opaque_changed)
       vt_scene_invalidate_layer_plans(surf->comp);
 
     if (was_mapped != mapped || geometry_changed || cu->viewport_changed ||
@@ -363,11 +342,15 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
       if (mapped)
         vt_scene_node_damage_whole(surf->comp, surf->scene_node);
     } else if (mapped) {
-      if (cu->alpha_changed)
-        vt_scene_damage_box(surf->comp, &bounds);
-      else
+      if (cu->alpha_changed || opaque_changed) {
+        pixman_region32_t damage;
+        pixman_region32_init_rect(&damage, 0, 0, bounds.width, bounds.height);
+        vt_scene_node_damage_region(surf->comp, surf->scene_node, &damage);
+        pixman_region32_fini(&damage);
+      } else {
         vt_scene_node_damage_buffer(surf->comp, surf->scene_node,
                                     &surf->applied.damage);
+      }
     }
     /* A callback-only commit still needs presentation pacing, without
      * inventing pixel damage on unrelated outputs. */
@@ -375,8 +358,33 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
         (content_type_changed || !wl_list_empty(&surf->frame_callbacks))) {
       struct vt_output_t *output =
           vt_scene_node_primary_output(surf->comp, surf->scene_node);
-      if (output)
+      if (output && !vt_scene_surface_occluded_on_output(surf, output))
         vt_comp_schedule_repaint(surf->comp, output);
+    }
+  }
+
+  if (cu->state.fifo_set_barrier)
+    vt_proto_fifo_apply(surf);
+
+  if (!wl_list_empty(&surf->presentation_feedbacks)) {
+    if (!vt_surface_effectively_mapped(surf)) {
+      vt_proto_presentation_discard(&surf->presentation_feedbacks);
+    } else if (!pixman_region32_not_empty(&surf->applied.damage)) {
+      if (vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR)) {
+        struct vt_seat_t *seat = surf->comp->seat;
+        if (seat && seat->cursor_box_valid && seat->cursor_output_surface == surf)
+          vt_scene_damage_box(surf->comp, &seat->cursor_box);
+      } else {
+        struct vt_output_t *output =
+            vt_scene_node_primary_output(surf->comp, surf->scene_node);
+        if (output && !vt_scene_surface_occluded_on_output(surf, output)) {
+          const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
+          int32_t x = VT_MAX(box->x, output->x) - output->x;
+          int32_t y = VT_MAX(box->y, output->y) - output->y;
+          vt_output_damage_logical(output, (struct vt_box_t){x, y, 1, 1});
+          vt_comp_schedule_repaint(surf->comp, output);
+        }
+      }
     }
   }
 

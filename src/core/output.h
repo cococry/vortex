@@ -79,6 +79,7 @@ struct vt_output_mode_t {
 };
 
 struct vt_session_lock_surface_t;
+struct vt_scene_occlusion_t;
 
 struct vt_output_t {
   struct vt_output_implementation_t *impl;
@@ -117,6 +118,9 @@ struct vt_output_t {
   struct wl_event_source *commit_source;
 
   pixman_region32_t damage;
+  struct vt_scene_occlusion_t *scene_occlusion;
+  size_t scene_occlusion_count, scene_occlusion_capacity;
+  bool scene_occlusion_valid;
 
   bool     had_scanout_layers;
   uint64_t layer_plan_generation;
@@ -186,6 +190,8 @@ bool vt_output_configure_scale(struct vt_compositor_t *comp, const char *value);
 void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width, uint32_t height);
 
 struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output, struct vt_box_t box);
+struct vt_box_t vt_output_damage_to_pixels(const struct vt_output_t *output,
+                                          struct vt_box_t box);
 
 void vt_output_damage_logical(struct vt_output_t *output, struct vt_box_t box);
 

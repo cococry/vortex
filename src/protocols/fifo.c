@@ -176,7 +176,7 @@ void vt_proto_fifo_apply(struct vt_surface_t *surf) {
   wl_list_remove(&surf->fifo.link);
   wl_list_insert(&output->fifo_pending, &surf->fifo.link);
 
-  if (!output->needs_repaint) {
+  if (!output->needs_repaint && !vt_scene_surface_occluded_on_output(surf, output)) {
     const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
     int32_t x = VT_MAX(box->x, output->x) - output->x;
     int32_t y = VT_MAX(box->y, output->y) - output->y;

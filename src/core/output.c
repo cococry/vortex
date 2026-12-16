@@ -135,6 +135,7 @@ void vt_output_fini(struct vt_output_t *output) {
   }
 
   pixman_region32_fini(&output->damage);
+  vt_scene_output_finish_occlusion(output);
 
   vt_proto_xdg_shell_output_changed(output->backend->comp, output, true);
   vt_proto_fifo_output_removed(output);
@@ -234,6 +235,7 @@ void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width, uint32
   output->logical_height = VT_MAX(1, ((uint64_t)height * 120 + scale / 2) / scale);
   output->pixels_per_logical_x = (double)width / output->logical_width;
   output->pixels_per_logical_y = (double)height / output->logical_height;
+  output->scene_occlusion_valid = false;
 }
 
 struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output, struct vt_box_t box) {
@@ -247,19 +249,23 @@ struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output, struct vt_
   return (struct vt_box_t){x1, y1, x2 - x1, y2 - y1};
 }
 
-void vt_output_damage_logical(struct vt_output_t *output, struct vt_box_t box) {
-  if (output->scale_120 == 120) {
-    pixman_region32_union_rect(&output->damage, &output->damage, box.x, box.y,
-                               box.width, box.height);
-    return;
-  }
+struct vt_box_t vt_output_damage_to_pixels(const struct vt_output_t *output,
+                                          struct vt_box_t box) {
+  if (output->scale_120 == 120)
+    return box;
 
   /* round damage out so a small changed region still covers its edge pixels */
   int32_t x1 = floor(box.x * output->pixels_per_logical_x);
   int32_t y1 = floor(box.y * output->pixels_per_logical_y);
   int32_t x2 = ceil(((double)box.x + box.width) * output->pixels_per_logical_x);
   int32_t y2 = ceil(((double)box.y + box.height) * output->pixels_per_logical_y);
-  pixman_region32_union_rect(&output->damage, &output->damage, x1, y1, x2 - x1, y2 - y1);
+  return (struct vt_box_t){x1, y1, x2 - x1, y2 - y1};
+}
+
+void vt_output_damage_logical(struct vt_output_t *output, struct vt_box_t box) {
+  box = vt_output_damage_to_pixels(output, box);
+  pixman_region32_union_rect(&output->damage, &output->damage, box.x, box.y,
+                             box.width, box.height);
 }
 
 bool vt_output_init_geom(struct vt_output_t *output, uint32_t width,

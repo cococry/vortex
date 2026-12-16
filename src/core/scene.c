@@ -37,14 +37,20 @@
 #include "src/protocols/wl_subcompositor.h"
 #include "src/protocols/xdg_shell.h"
 #include "src/render/renderer.h"
-#include <math.h>
 #include <runara/runara.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wayland-util.h>
 
 #define _SCENE_CHILD_CAP_INIT 4
 
 #define _SUBSYS_NAME "SCENE"
+
+struct vt_scene_occlusion_t {
+  uintptr_t surface;
+  pixman_region32_t covered;
+  bool hidden;
+};
 
 static struct vt_output_layer_state_t *
 _scene_push_layer(struct vt_scene_t *scene);
@@ -53,10 +59,22 @@ static bool _scene_node_is_layer_candidate(struct vt_scene_node_t *node);
 static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
                                           struct vt_output_t     *output,
                                           struct vt_scene_node_t *node,
-                                          int32_t parent_x, int32_t parent_y);
+                                          int32_t parent_x, int32_t parent_y,
+                                          bool cull);
 
 static void _scene_accumulate_layers(struct vt_scene_t  *scene,
-                                     struct vt_output_t *output);
+                                     struct vt_output_t *output, bool cull);
+static bool _scene_add_opaque_coverage(const struct vt_output_layer_state_t *layer,
+                                       pixman_region32_t *covered,
+                                       pixman_region32_t *opaque);
+static int _scene_compare_occlusion(const void *a, const void *b);
+static void _scene_update_occlusion(const struct vt_scene_t *scene,
+                                    struct vt_output_t *output);
+static const struct vt_scene_occlusion_t *
+_scene_find_occlusion(const struct vt_output_t *output, const struct vt_surface_t *surf);
+static const struct vt_scene_occlusion_t *
+_scene_get_occlusion(struct vt_output_t *output, const struct vt_surface_t *surf);
+static void _scene_cull_layers(struct vt_scene_t *scene, struct vt_output_t *output);
 static void _scene_render_layers(struct vt_scene_t  *scene,
                                  struct vt_output_t *output);
 static void _composite_pass(struct vt_scene_t  *scene,
@@ -239,7 +257,8 @@ _scene_node_fullscreen_area(const struct vt_scene_node_t *node) {
 static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
                                           struct vt_output_t     *output,
                                           struct vt_scene_node_t *node,
-                                          int32_t parent_x, int32_t parent_y) {
+                                          int32_t parent_x, int32_t parent_y,
+                                          bool cull) {
   VT_PROFILE_SCOPE();
   if (!scene || !output || !node)
     return;
@@ -267,7 +286,7 @@ static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
   if (node->type == VT_SCENE_NODE_SURFACE && node->surf) {
     wl_list_for_each(sub, &node->surf->subsurface.stacking, stacking_link) {
       if (sub->below_parent)
-        _scene_node_accumulate_layers(scene, output, sub->scene_node, x, y);
+        _scene_node_accumulate_layers(scene, output, sub->scene_node, x, y, cull);
     }
   }
 
@@ -275,9 +294,11 @@ static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
     if (!_scene_node_on_output(node, output))
       goto children;
 
-    if (node->type == VT_SCENE_NODE_SURFACE &&
-        !_scene_node_push_surface_layer(scene, output, node)) {
-      goto children;
+    if (node->type == VT_SCENE_NODE_SURFACE) {
+      const struct vt_scene_occlusion_t *entry =
+          cull ? _scene_find_occlusion(output, node->surf) : NULL;
+      if (!entry || !entry->hidden)
+        _scene_node_push_surface_layer(scene, output, node);
     } else if (node->type == VT_SCENE_NODE_BUFFER &&
                !_scene_node_push_buffer_layer(scene, node)) {
       goto children;
@@ -288,7 +309,7 @@ children:
   if (node->type == VT_SCENE_NODE_SURFACE && node->surf) {
     wl_list_for_each(sub, &node->surf->subsurface.stacking, stacking_link) {
       if (!sub->below_parent)
-        _scene_node_accumulate_layers(scene, output, sub->scene_node, x, y);
+        _scene_node_accumulate_layers(scene, output, sub->scene_node, x, y, cull);
     }
   }
   for (uint32_t i = 0; i < node->child_count; i++) {
@@ -298,12 +319,12 @@ children:
          vt_surface_has_role(child->surf, VT_SURFACE_ROLE_DRAG_ICON)))
       continue;
 
-    _scene_node_accumulate_layers(scene, output, child, x, y);
+    _scene_node_accumulate_layers(scene, output, child, x, y, cull);
   }
 }
 
 static void _scene_accumulate_layers(struct vt_scene_t  *scene,
-                                     struct vt_output_t *output) {
+                                     struct vt_output_t *output, bool cull) {
   VT_PROFILE_SCOPE();
   assert(scene && scene->root);
 
@@ -311,7 +332,7 @@ static void _scene_accumulate_layers(struct vt_scene_t  *scene,
   if (output->backend->comp->session_lock.active) {
     struct vt_surface_t *surf = vt_proto_session_lock_output_surface(output);
     if (surf)
-      _scene_node_accumulate_layers(scene, output, surf->scene_node, 0, 0);
+      _scene_node_accumulate_layers(scene, output, surf->scene_node, 0, 0, cull);
 
     return;
   }
@@ -330,11 +351,180 @@ static void _scene_accumulate_layers(struct vt_scene_t  *scene,
     }
   }
 
-  _scene_node_accumulate_layers(scene, output, scene->root, 0, 0);
+  _scene_node_accumulate_layers(scene, output, scene->root, 0, 0, cull);
   struct vt_seat_t    *seat = scene->root->comp->seat;
   struct vt_surface_t *icon = seat ? seat->drag.icon : NULL;
   if (icon && icon->scene_node && vt_surface_effectively_mapped(icon))
-    _scene_node_accumulate_layers(scene, output, icon->scene_node, 0, 0);
+    _scene_node_accumulate_layers(scene, output, icon->scene_node, 0, 0, cull);
+}
+
+static bool _scene_add_opaque_coverage(const struct vt_output_layer_state_t *layer,
+                                       pixman_region32_t *covered,
+                                       pixman_region32_t *opaque) {
+  struct vt_surface_t *surf = layer->surface;
+  /* a drag icon can move without invalidating the window stacking order */
+  if (!surf || !layer->use || surf->applied.alpha_factor != UINT32_MAX ||
+      vt_surface_has_role(surf, VT_SURFACE_ROLE_DRAG_ICON))
+    return true;
+
+  const struct vt_box_t *src = &layer->src, *dst = &layer->dst;
+  if (src->width <= 0 || src->height <= 0 || dst->width <= 0 || dst->height <= 0)
+    return true;
+
+  struct vt_shm_attr_t shm;
+  struct vt_dmabuf_attr_t dmabuf;
+  bool solid;
+  if (vt_buffer_get_shm(layer->use->buf, &shm)) {
+    if (shm.format != WL_SHM_FORMAT_XRGB8888 && shm.format != WL_SHM_FORMAT_ARGB8888)
+      return true;
+
+    solid = shm.format == WL_SHM_FORMAT_XRGB8888;
+  } else if (vt_buffer_get_dmabuf(layer->use->buf, &dmabuf)) {
+    solid = dmabuf.format == DRM_FORMAT_XRGB8888 ||
+            dmabuf.format == DRM_FORMAT_XBGR8888 ||
+            dmabuf.format == DRM_FORMAT_RGB565;
+  } else {
+    return true;
+  }
+
+  if (solid)
+    return pixman_region32_union_rect(covered, covered, dst->x, dst->y,
+                                      dst->width, dst->height);
+
+  if (!pixman_region32_intersect_rect(opaque, &surf->applied.opaque_region,
+                                      src->x, src->y, src->width, src->height))
+    return false;
+
+  if (src->width == dst->width && src->height == dst->height) {
+    pixman_region32_translate(opaque, dst->x - src->x, dst->y - src->y);
+    return pixman_region32_union(covered, covered, opaque);
+  }
+
+  /* only count pixels fully inside the opaque region on scaled outputs */
+  double scale_x = (double)dst->width / src->width;
+  double scale_y = (double)dst->height / src->height;
+  int count;
+  const pixman_box32_t *rects = pixman_region32_rectangles(opaque, &count);
+  for (int i = 0; i < count; i++) {
+    int32_t x1 = dst->x + ceil((rects[i].x1 - src->x) * scale_x);
+    int32_t y1 = dst->y + ceil((rects[i].y1 - src->y) * scale_y);
+    int32_t x2 = dst->x + floor((rects[i].x2 - src->x) * scale_x);
+    int32_t y2 = dst->y + floor((rects[i].y2 - src->y) * scale_y);
+    if (x2 > x1 && y2 > y1 &&
+        !pixman_region32_union_rect(covered, covered, x1, y1, x2 - x1, y2 - y1))
+      return false;
+  }
+
+  return true;
+}
+
+static int _scene_compare_occlusion(const void *a, const void *b) {
+  const struct vt_scene_occlusion_t *left = a, *right = b;
+  return (left->surface > right->surface) - (left->surface < right->surface);
+}
+
+static void _scene_update_occlusion(const struct vt_scene_t *scene,
+                                    struct vt_output_t *output) {
+  for (size_t i = 0; i < output->scene_occlusion_count; i++)
+    pixman_region32_fini(&output->scene_occlusion[i].covered);
+
+  output->scene_occlusion_count = 0;
+  if (scene->n_layers > output->scene_occlusion_capacity) {
+    struct vt_scene_occlusion_t *entries =
+        realloc(output->scene_occlusion, scene->n_layers * sizeof(*entries));
+    if (!entries)
+      return;
+
+    output->scene_occlusion = entries;
+    output->scene_occlusion_capacity = scene->n_layers;
+  }
+
+  pixman_region32_t covered, opaque;
+  pixman_region32_init(&covered);
+  pixman_region32_init(&opaque);
+  for (size_t i = scene->n_layers; i > 0; i--) {
+    const struct vt_output_layer_state_t *layer = &scene->layers[i - 1];
+    if (!layer->surface)
+      continue;
+
+    const struct vt_box_t *dst = &layer->dst;
+    pixman_box32_t box = {dst->x, dst->y, dst->x + dst->width, dst->y + dst->height};
+    pixman_region_overlap_t overlap = pixman_region32_contains_rectangle(&covered, &box);
+    if (overlap != PIXMAN_REGION_OUT) {
+      struct vt_scene_occlusion_t *entry =
+          &output->scene_occlusion[output->scene_occlusion_count++];
+      entry->surface = (uintptr_t)layer->surface;
+      entry->hidden = overlap == PIXMAN_REGION_IN;
+      pixman_region32_init(&entry->covered);
+      if (entry->hidden)
+        continue;
+
+      if (!pixman_region32_intersect_rect(&entry->covered, &covered,
+                                          dst->x, dst->y, dst->width, dst->height))
+        goto finish;
+    }
+
+    if (!_scene_add_opaque_coverage(layer, &covered, &opaque))
+      goto finish;
+  }
+
+  if (output->scene_occlusion_count > 1)
+    qsort(output->scene_occlusion, output->scene_occlusion_count,
+          sizeof(*output->scene_occlusion), _scene_compare_occlusion);
+
+  output->scene_occlusion_valid = true;
+
+finish:
+  pixman_region32_fini(&opaque);
+  pixman_region32_fini(&covered);
+}
+
+static const struct vt_scene_occlusion_t *
+_scene_find_occlusion(const struct vt_output_t *output, const struct vt_surface_t *surf) {
+  if (!surf || !output->scene_occlusion_valid || !output->scene_occlusion_count)
+    return NULL;
+
+  struct vt_scene_occlusion_t key = {.surface = (uintptr_t)surf};
+  return bsearch(&key, output->scene_occlusion, output->scene_occlusion_count,
+                 sizeof(key), _scene_compare_occlusion);
+}
+
+static const struct vt_scene_occlusion_t *
+_scene_get_occlusion(struct vt_output_t *output, const struct vt_surface_t *surf) {
+  if (!surf || !surf->comp->scene)
+    return NULL;
+
+  if (!output->scene_occlusion_valid) {
+    struct vt_scene_t scene = {.root = surf->comp->scene->root,
+                               .renderer = surf->comp->scene->renderer};
+    _scene_accumulate_layers(&scene, output, false);
+    _scene_update_occlusion(&scene, output);
+    free(scene.layers);
+  }
+
+  return _scene_find_occlusion(output, surf);
+}
+
+static void _scene_cull_layers(struct vt_scene_t *scene, struct vt_output_t *output) {
+  _scene_update_occlusion(scene, output);
+
+  if (!output->scene_occlusion_valid || !output->scene_occlusion_count)
+    return;
+
+  size_t kept = 0;
+  for (size_t i = 0; i < scene->n_layers; i++) {
+    const struct vt_scene_occlusion_t *entry =
+        _scene_find_occlusion(output, scene->layers[i].surface);
+    if (entry && entry->hidden)
+      continue;
+
+    if (kept != i)
+      scene->layers[kept] = scene->layers[i];
+
+    kept++;
+  }
+
+  scene->n_layers = kept;
 }
 
 static bool _scene_clear_is_fallback(struct vt_scene_t  *scene,
@@ -615,18 +805,70 @@ void vt_scene_node_damage_region(struct vt_compositor_t  *comp,
   if (!node || !damage)
     return;
   const struct vt_box_t *bounds = vt_scene_node_get_global_bounds(node);
-  pixman_region32_t      clipped;
+  pixman_region32_t      clipped, pixels;
   pixman_region32_init(&clipped);
-  pixman_region32_intersect_rect(&clipped, damage, 0, 0, bounds->width,
-                                 bounds->height);
+  pixman_region32_init(&pixels);
+  if (!pixman_region32_intersect_rect(&clipped, damage, 0, 0, bounds->width,
+                                      bounds->height)) {
+    vt_scene_damage_box(comp, bounds);
+    goto finish;
+  }
+
   int             count;
   pixman_box32_t *rects = pixman_region32_rectangles(&clipped, &count);
-  for (int i = 0; i < count; i++) {
-    struct vt_box_t box = {bounds->x + rects[i].x1, bounds->y + rects[i].y1,
-                           rects[i].x2 - rects[i].x1,
-                           rects[i].y2 - rects[i].y1};
-    vt_scene_damage_box(comp, &box);
+  if (!count)
+    goto finish;
+
+  struct vt_output_t *output;
+  wl_list_for_each(output, &comp->outputs, link_global) {
+    int64_t x = (int64_t)bounds->x - output->x;
+    int64_t y = (int64_t)bounds->y - output->y;
+    if (x >= output->logical_width || x + bounds->width <= 0 ||
+        y >= output->logical_height || y + bounds->height <= 0)
+      continue;
+
+    const struct vt_scene_occlusion_t *entry =
+        node->type == VT_SCENE_NODE_SURFACE
+            ? _scene_get_occlusion(output, node->surf)
+            : NULL;
+    if (entry && entry->hidden)
+      continue;
+
+    pixman_region32_clear(&pixels);
+    bool ok = true;
+    for (int i = 0; i < count; i++) {
+      int64_t x1 = VT_MAX(0, x + rects[i].x1);
+      int64_t y1 = VT_MAX(0, y + rects[i].y1);
+      int64_t x2 = VT_MIN(output->logical_width, x + rects[i].x2);
+      int64_t y2 = VT_MIN(output->logical_height, y + rects[i].y2);
+      if (x2 <= x1 || y2 <= y1)
+        continue;
+
+      struct vt_box_t box = vt_output_damage_to_pixels(
+          output, (struct vt_box_t){x1, y1, x2 - x1, y2 - y1});
+      if (!pixman_region32_union_rect(&pixels, &pixels, box.x, box.y,
+                                       box.width, box.height)) {
+        ok = false;
+        break;
+      }
+    }
+
+    if (!ok ||
+        (entry && !pixman_region32_subtract(&pixels, &pixels, &entry->covered))) {
+      vt_output_damage_whole(output);
+      continue;
+    }
+
+    if (pixman_region32_not_empty(&pixels)) {
+      if (!pixman_region32_union(&output->damage, &output->damage, &pixels))
+        vt_output_damage_whole(output);
+      else
+        vt_comp_schedule_repaint(comp, output);
+    }
   }
+
+finish:
+  pixman_region32_fini(&pixels);
   pixman_region32_fini(&clipped);
 }
 
@@ -853,7 +1095,11 @@ void vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output) {
   scene->n_layers = 0;
   output->frame_rendered = false;
 
-  _scene_accumulate_layers(scene, output);
+  bool have_occlusion = output->scene_occlusion_valid;
+  _scene_accumulate_layers(scene, output,
+                           have_occlusion && output->scene_occlusion_count != 0);
+  if (!have_occlusion)
+    _scene_cull_layers(scene, output);
 
   bool reused = output->backend->impl.reuse_output_layers &&
                 output->backend->impl.reuse_output_layers(
@@ -1186,13 +1432,30 @@ void vt_scene_invalidate_layer_plans(struct vt_compositor_t *comp) {
    */
   struct vt_output_t *output;
   wl_list_for_each(output, &comp->outputs, link_global) {
+    output->scene_occlusion_valid = false;
     vt_output_invalidate_layer_plan(output);
   }
 }
 
+void vt_scene_output_finish_occlusion(struct vt_output_t *output) {
+  for (size_t i = 0; i < output->scene_occlusion_count; i++)
+    pixman_region32_fini(&output->scene_occlusion[i].covered);
+
+  free(output->scene_occlusion);
+  output->scene_occlusion = NULL;
+  output->scene_occlusion_count = 0;
+  output->scene_occlusion_capacity = 0;
+  output->scene_occlusion_valid = false;
+}
+
+bool vt_scene_surface_occluded_on_output(struct vt_surface_t *surf,
+                                         struct vt_output_t *output) {
+  const struct vt_scene_occlusion_t *entry = _scene_get_occlusion(output, surf);
+  return entry && entry->hidden;
+}
+
 bool vt_scene_frame_surface_visible(struct vt_scene_t *scene,
-                                    struct vt_surface_t *surf,
-                                    const struct vt_output_t *output) {
+                                    struct vt_surface_t *surf) {
   pixman_region32_t covered, opaque;
   pixman_region32_init(&covered);
   pixman_region32_init(&opaque);
@@ -1213,45 +1476,9 @@ bool vt_scene_frame_surface_visible(struct vt_scene_t *scene,
       break;
     }
 
-    if (above->applied.alpha_factor != UINT32_MAX)
-      continue;
-
-    struct vt_shm_attr_t shm = {0};
-    struct vt_dmabuf_attr_t dmabuf = {0};
-    struct vt_buffer_t *buffer = vt_surface_get_buffer(above);
-    bool solid = (vt_buffer_get_shm(buffer, &shm) &&
-                  (shm.format == WL_SHM_FORMAT_XRGB8888 ||
-                   shm.format == WL_SHM_FORMAT_RGB565)) ||
-                 (vt_buffer_get_dmabuf(buffer, &dmabuf) &&
-                  (dmabuf.format == DRM_FORMAT_XRGB8888 ||
-                   dmabuf.format == DRM_FORMAT_XBGR8888 ||
-                   dmabuf.format == DRM_FORMAT_RGB565));
-    if (solid) {
-      pixman_region32_union_rect(&covered, &covered, dst->x, dst->y,
-                                 dst->width, dst->height);
-    } else {
-      const struct vt_box_t *src = &layer->src;
-      pixman_region32_intersect_rect(&opaque, &above->applied.opaque_region,
-                                     src->x, src->y, src->width, src->height);
-      if (output->scale_120 == 120) {
-        pixman_region32_translate(&opaque, dst->x - src->x, dst->y - src->y);
-        pixman_region32_union(&covered, &covered, &opaque);
-        continue;
-      }
-
-      /* count only physical pixels fully inside the scaled opaque region */
-      int count;
-      const pixman_box32_t *rects = pixman_region32_rectangles(&opaque, &count);
-      double scale_x = (double)dst->width / src->width;
-      double scale_y = (double)dst->height / src->height;
-      for (int j = 0; j < count; j++) {
-        int32_t x1 = dst->x + ceil((rects[j].x1 - src->x) * scale_x);
-        int32_t y1 = dst->y + ceil((rects[j].y1 - src->y) * scale_y);
-        int32_t x2 = dst->x + floor((rects[j].x2 - src->x) * scale_x);
-        int32_t y2 = dst->y + floor((rects[j].y2 - src->y) * scale_y);
-        if (x2 > x1 && y2 > y1)
-          pixman_region32_union_rect(&covered, &covered, x1, y1, x2 - x1, y2 - y1);
-      }
+    if (!_scene_add_opaque_coverage(layer, &covered, &opaque)) {
+      visible = surf->applied.alpha_factor != 0;
+      break;
     }
   }
 
@@ -1274,8 +1501,8 @@ bool vt_scene_surface_visible(struct vt_surface_t *surf) {
     if (!vt_util_box_intersects_output(&bounds, output))
       continue;
 
-    _scene_accumulate_layers(&scene, output);
-    if (vt_scene_frame_surface_visible(&scene, surf, output)) {
+    _scene_accumulate_layers(&scene, output, false);
+    if (vt_scene_frame_surface_visible(&scene, surf)) {
       visible = true;
       break;
     }
