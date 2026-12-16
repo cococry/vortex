@@ -766,7 +766,7 @@ vt_scene_node_create_buffer(struct vt_compositor_t *c,
 
 bool vt_scene_node_destroy(struct vt_compositor_t *c,
                            struct vt_scene_node_t *node) {
-  vt_scene_invalidate_layer_plans(c);
+  vt_scene_invalidate_visibility(c);
 
   if (node->type == VT_SCENE_NODE_BUFFER && node->use) {
     vt_buffer_use_unref(&node->use);
@@ -1004,7 +1004,7 @@ bool vt_scene_node_add_child(struct vt_compositor_t *c,
 
   node->childs[node->child_count++] = child;
   child->parent = node;
-  vt_scene_invalidate_layer_plans(c);
+  vt_scene_invalidate_visibility(c);
 
   return true;
 }
@@ -1025,7 +1025,7 @@ bool vt_scene_node_remove_child(struct vt_scene_node_t *parent,
       parent->childs[j] = parent->childs[j + 1];
 
     parent->child_count--;
-    vt_scene_invalidate_layer_plans(parent->comp);
+    vt_scene_invalidate_visibility(parent->comp);
 
     if (parent->child_count == 0) {
       free(parent->childs);
@@ -1057,7 +1057,7 @@ void vt_scene_node_raise_to_top(struct vt_scene_node_t *node) {
             (parent->child_count - i - 1) * sizeof(*parent->childs));
     parent->childs[parent->child_count - 1] = node;
 
-    vt_scene_invalidate_layer_plans(node->comp);
+    vt_scene_invalidate_visibility(node->comp);
     /* damage the whole scene node that just moved to the top */
     vt_scene_node_damage_whole(node->comp, node);
 
@@ -1306,7 +1306,7 @@ void vt_scene_node_set_position(struct vt_scene_node_t *node, int32_t x,
     return;
 
   vt_scene_node_damage_whole(node->comp, node);
-  vt_scene_invalidate_layer_plans(node->comp);
+  vt_scene_invalidate_visibility(node->comp);
   node->x = x;
   node->y = y;
 
@@ -1425,16 +1425,14 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
   return best;
 }
 
-void vt_scene_invalidate_layer_plans(struct vt_compositor_t *comp) {
+void vt_scene_invalidate_visibility(struct vt_compositor_t *comp) {
   vt_proto_idle_notify_visibility_changed(comp->seat);
 
   /* we cover both old and new subtree visibility, including unmapped children.
    */
   struct vt_output_t *output;
-  wl_list_for_each(output, &comp->outputs, link_global) {
+  wl_list_for_each(output, &comp->outputs, link_global)
     output->scene_occlusion_valid = false;
-    vt_output_invalidate_layer_plan(output);
-  }
 }
 
 void vt_scene_output_finish_occlusion(struct vt_output_t *output) {

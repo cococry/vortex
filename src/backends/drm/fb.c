@@ -36,6 +36,7 @@
 struct drm_gbm_fb_t {
   int      drm_fd;
   uint32_t id;
+  struct vt_drm_fb_layout_t layout;
 };
 
 static void _drm_fb_gbm_destroy(struct gbm_bo *bo, void *data);
@@ -83,6 +84,7 @@ static bool _drm_fb_add(struct vt_drm_backend_state_t *drm,
   assert(num_planes > 0 && num_planes <= 4);
 
   int ret = -1;
+  uint64_t fb_modifier = DRM_FORMAT_MOD_INVALID;
 
   if (drm->caps[VT_DRM_CAP_ADDFB2_MODIFIERS] &&
       modifier != DRM_FORMAT_MOD_INVALID) {
@@ -94,6 +96,8 @@ static bool _drm_fb_add(struct vt_drm_backend_state_t *drm,
     ret = drmModeAddFB2WithModifiers(drm->drm_fd, width, height, format,
                                      handles, strides, offsets, modifiers,
                                      &fb->id, DRM_MODE_FB_MODIFIERS);
+    if (ret == 0)
+      fb_modifier = modifier;
   }
 
   if (ret != 0 && (modifier == DRM_FORMAT_MOD_INVALID ||
@@ -115,6 +119,12 @@ static bool _drm_fb_add(struct vt_drm_backend_state_t *drm,
     return false;
   }
 
+  fb->layout = (struct vt_drm_fb_layout_t){
+      .modifier = fb_modifier, .width = width, .height = height,
+      .format = format, .num_planes = num_planes,
+  };
+  memcpy(fb->layout.strides, strides, num_planes * sizeof(*strides));
+  memcpy(fb->layout.offsets, offsets, num_planes * sizeof(*offsets));
   return true;
 }
 
@@ -229,6 +239,7 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
   struct drm_gbm_fb_t *cached = cacheable ? gbm_bo_get_user_data(bo) : NULL;
   if (cached) {
     fb->id = cached->id;
+    fb->layout = cached->layout;
     fb->cached = true;
     fb->_gbm_bo = bo;
     fb->_gbm_surface = surf;
@@ -276,7 +287,8 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
     cached = malloc(sizeof(*cached));
     if (cached) {
       /* the surface can hand us the same BO again after we unlock it */
-      *cached = (struct drm_gbm_fb_t){.drm_fd = drm->drm_fd, .id = fb->id};
+      *cached = (struct drm_gbm_fb_t){
+          .drm_fd = drm->drm_fd, .id = fb->id, .layout = fb->layout};
       gbm_bo_set_user_data(bo, cached, _drm_fb_gbm_destroy);
       fb->cached = true;
     }

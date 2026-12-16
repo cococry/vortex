@@ -254,7 +254,7 @@ static void _drag_end(struct vt_seat_t *seat, bool drop) {
   if (seat->drag.icon) {
     vt_scene_node_damage_whole(seat->comp, seat->drag.icon->scene_node);
     seat->drag.icon->role.data = NULL;
-    vt_scene_invalidate_layer_plans(seat->comp);
+    vt_scene_invalidate_visibility(seat->comp);
   }
 
   memset(&seat->drag, 0, sizeof(seat->drag));

@@ -85,7 +85,7 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
     vt_scene_node_damage_whole(surf->comp, surf->scene_node);
   surf->mapped = mapped;
   vt_scene_node_schedule_surface_outputs(surf->scene_node);
-  vt_scene_invalidate_layer_plans(surf->comp);
+  vt_scene_invalidate_visibility(surf->comp);
 
   struct vt_window_manager_t *wm = &surf->comp->wm;
   /* Restore focus while the role still has its parent relationship. */
@@ -119,7 +119,7 @@ bool vt_surface_apply_buffer_use(struct vt_surface_t    *surf,
       (old && old->release && vt_buffer_release_needs_fence(old->release)) !=
           (new_use && new_use->release &&
            vt_buffer_release_needs_fence(new_use->release)))
-    vt_scene_invalidate_layer_plans(surf->comp);
+    vt_scene_invalidate_visibility(surf->comp);
 
   surf->current_buf_use = new_use;
   if (old) {
@@ -667,7 +667,7 @@ bool vt_surface_set_role(struct vt_surface_t                 *surf,
 
   /* Surface has never had a role. */
   if (!surf->role.impl) {
-    vt_scene_invalidate_layer_plans(surf->comp);
+    vt_scene_invalidate_visibility(surf->comp);
     surf->role.impl = impl;
     surf->role.data = data;
     return true;

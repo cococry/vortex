@@ -330,7 +330,7 @@ void vt_subsurface_apply_stacking(struct vt_content_update_t *cu) {
         continue;
       if (sub->stacking_link.prev != position ||
           sub->below_parent != cu->subsurface_stack[i].below_parent) {
-        vt_scene_invalidate_layer_plans(cu->surf->comp);
+        vt_scene_invalidate_visibility(cu->surf->comp);
         vt_scene_node_damage_whole(cu->surf->comp, sub->scene_node);
       }
 

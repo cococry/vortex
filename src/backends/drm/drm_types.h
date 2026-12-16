@@ -39,8 +39,15 @@ struct vt_drm_backend_master_state_t;
 struct vt_drm_backend_state_t;
 struct vt_drm_output_state_t;
 
+struct vt_drm_fb_layout_t {
+  uint64_t modifier;
+  uint32_t width, height, format, num_planes;
+  uint32_t strides[4], offsets[4];
+};
+
 struct vt_drm_framebuffer_t {
   uint32_t id;
+  struct vt_drm_fb_layout_t layout;
 
   struct vt_buffer_t *buf;
 
@@ -108,6 +115,8 @@ struct vt_drm_layer_plan_t {
   enum vt_drm_layer_role_t role;
   bool                     is_background;
   bool                     has_fb;
+  bool                     scanout_blocked;
+  struct vt_drm_fb_layout_t fb_layout;
   uint32_t                 fb_id;
   int                      acquire_fence_fd;
 };
@@ -143,6 +152,7 @@ struct vt_drm_kms_commit_t {
   bool test_only, cursor_only;
   bool async;
   bool event_pending;
+  bool used_plane_plan, plane_plan_rejected;
 
   int out_fence_fd;
   uint32_t content_type;
@@ -279,9 +289,10 @@ struct vt_drm_output_state_t {
   bool                              scanout_formats_valid;
   uint64_t                          tested_layer_plan_generation;
   bool                              layer_plan_valid, layer_plan_retry;
+  bool                              force_composition;
   struct vt_drm_layer_plan_output_t layer_plan_output;
   drmModeAtomicReq                 *layer_plan_req;
-  uint64_t                          layer_plan_req_generation;
+  struct vt_drm_fb_layout_t         layer_plan_composition_layout;
   uint32_t                          layer_plan_req_flags;
 
   bool current_valid;
@@ -301,7 +312,7 @@ struct vt_drm_output_state_t {
   struct {
     uint64_t last_us, worst_us;
     uint64_t frames, missed;
-    uint64_t direct_layers, direct_fenced;
+    uint64_t direct_layers, direct_fenced, mixed_frames;
     bool     busy;
   } frame_stats;
   bool modeset_bootstrapped;

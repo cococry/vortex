@@ -31,6 +31,7 @@ struct vt_drm_liftoff_test_layer_t {
 
   struct vt_drm_framebuffer_t fb;
   bool                        has_fb;
+  bool                        scanout_blocked;
 
   struct vt_buffer_use_t *use;
 };

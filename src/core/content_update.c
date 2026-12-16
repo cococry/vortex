@@ -333,7 +333,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
 
     if (geometry_changed || cu->viewport_changed || cu->state.buffer_transform_changed ||
         cu->state.buffer_scale_changed || cu->alpha_changed || opaque_changed)
-      vt_scene_invalidate_layer_plans(surf->comp);
+      vt_scene_invalidate_visibility(surf->comp);
 
     if (was_mapped != mapped || geometry_changed || cu->viewport_changed ||
         cu->state.buffer_transform_changed || cu->state.buffer_scale_changed) {

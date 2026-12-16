@@ -50,10 +50,20 @@ static bool _atomic_add_cached_planes(struct vt_drm_backend_state_t *drm,
   if (drmModeAtomicMerge(req, output->layer_plan_req) < 0)
     return false;
 
+  bool have_composition = false;
   struct vt_drm_layer_state_t *layer;
   wl_array_for_each(layer, &commit->layers) {
     if (layer->role == VT_DRM_LAYER_COMPOSITED)
       continue;
+
+    if (layer->role == VT_DRM_LAYER_COMPOSITED_SCENE) {
+      if (have_composition ||
+          memcmp(&layer->fb.layout, &output->layer_plan_composition_layout,
+                 sizeof(layer->fb.layout)) != 0)
+        return false;
+
+      have_composition = true;
+    }
 
     struct liftoff_layer *liftoff_layer =
         layer->role == VT_DRM_LAYER_COMPOSITED_SCENE
@@ -71,6 +81,10 @@ static bool _atomic_add_cached_planes(struct vt_drm_backend_state_t *drm,
         continue;
 
       /* libdrm keeps the last value when we replace a cached property. */
+      if (layer->acquire_fence_fd >= 0 &&
+          !plane->props[VT_DRM_PLANE_IN_FENCE_FD])
+        return false;
+
       if (drmModeAtomicAddProperty(req, plane_id,
                                    plane->props[VT_DRM_PLANE_FB_ID],
                                    layer->fb.id) < 0)
@@ -90,7 +104,8 @@ static bool _atomic_add_cached_planes(struct vt_drm_backend_state_t *drm,
       return false;
   }
 
-  return true;
+  return have_composition ==
+         (output->layer_plan_composition_layout.num_planes != 0);
 }
 
 static bool _atomic_add_prop(struct vt_drm_backend_state_t *drm,
@@ -244,7 +259,8 @@ _liftoff_set_drm_layer_props(struct vt_drm_backend_state_t     *drm,
 }
 
 static bool _atomic_prepare_liftoff(struct vt_drm_backend_state_t *drm,
-                                    struct vt_drm_kms_commit_t    *commit) {
+                                    struct vt_drm_kms_commit_t    *commit,
+                                    struct vt_drm_fb_layout_t     *composition) {
   VT_PROFILE_SCOPE();
   if (!drm || !commit || !commit->output)
     return false;
@@ -273,6 +289,7 @@ static bool _atomic_prepare_liftoff(struct vt_drm_backend_state_t *drm,
       }
 
       have_composition = true;
+      *composition = layer->fb.layout;
 
       liftoff_layer = output->liftoff_composition_layer;
 
@@ -493,6 +510,7 @@ static drmModeAtomicReq *_atomic_build_req(struct vt_drm_backend_state_t *drm,
 
   *mode_blob = 0;
   *out_fence_fd = -1;
+  commit->used_plane_plan = false;
 
   drmModeAtomicReq *req = drmModeAtomicAlloc();
   if (!req)
@@ -537,16 +555,26 @@ static drmModeAtomicReq *_atomic_build_req(struct vt_drm_backend_state_t *drm,
                         commit->content_type))
     goto fail;
 
-  if (!_atomic_prepare_liftoff(drm, commit))
-    goto fail;
-
-  bool cached = !commit->modeset && output->layer_plan_valid &&
+  bool cached = !commit->modeset && !commit->content_type_set &&
                 output->layer_plan_req &&
                 output->tested_layer_plan_generation ==
                     output->base->layer_plan_generation &&
-                output->layer_plan_req_generation ==
-                    output->base->layer_plan_generation &&
                 output->layer_plan_req_flags == flags;
+
+  if (cached) {
+    int cursor = drmModeAtomicGetCursor(req);
+    if (_atomic_add_cached_planes(drm, commit, req)) {
+      commit->used_plane_plan = true;
+    } else {
+      drmModeAtomicSetCursor(req, cursor);
+      commit->plane_plan_rejected = true;
+    }
+  }
+
+  struct vt_drm_fb_layout_t composition = {0};
+  if (!commit->used_plane_plan &&
+      !_atomic_prepare_liftoff(drm, commit, &composition))
+    goto fail;
 
   if (commit->modeset) {
     /* liftoff needs the new connector and CRTC state in its plane tests */
@@ -557,17 +585,18 @@ static drmModeAtomicReq *_atomic_build_req(struct vt_drm_backend_state_t *drm,
                (void *)output->base, strerror(-ret));
       goto fail;
     }
-  } else if (cached) {
-    if (!_atomic_add_cached_planes(drm, commit, req))
-      goto fail;
-  } else {
+  } else if (!commit->used_plane_plan) {
     /* keep only plane properties; mode blobs and out fences belong to this
      * commit. */
     drmModeAtomicReq *planes = drmModeAtomicAlloc();
     if (!planes)
       goto fail;
 
-    int ret = liftoff_output_apply(output->liftoff_output, planes, flags, NULL);
+    int ret;
+    {
+      VT_PROFILE_SCOPE_NAMED("DRM: test final planes");
+      ret = liftoff_output_apply(output->liftoff_output, planes, flags, NULL);
+    }
     if (ret == 0)
       ret = drmModeAtomicMerge(req, planes);
 
@@ -578,7 +607,7 @@ static drmModeAtomicReq *_atomic_build_req(struct vt_drm_backend_state_t *drm,
         output->tested_layer_plan_generation ==
             output->base->layer_plan_generation) {
       output->layer_plan_req = planes;
-      output->layer_plan_req_generation = output->base->layer_plan_generation;
+      output->layer_plan_composition_layout = composition;
       output->layer_plan_req_flags = flags;
     } else {
       drmModeAtomicFree(planes);
@@ -643,8 +672,9 @@ static bool _atomic_commit(struct vt_drm_backend_state_t *drm,
 
   const uint32_t max_attempts = want_async || commit->content_type_set ? 2u : 1u;
 
-  for (uint32_t attempt = 0; attempt < max_attempts; attempt++) {
+  for (uint32_t attempt = 0; attempt < max_attempts;) {
     bool use_async = want_async && attempt == 0;
+    attempt++;
 
     uint32_t flags = _atomic_commit_flags(commit, use_async);
 
@@ -708,6 +738,15 @@ static bool _atomic_commit(struct vt_drm_backend_state_t *drm,
 
     if (out_fence_fd >= 0)
       close(out_fence_fd);
+
+    if (commit->used_plane_plan) {
+      /* retry with the real buffers through the final plane test */
+      drmModeAtomicFree(output->layer_plan_req);
+      output->layer_plan_req = NULL;
+      commit->plane_plan_rejected = true;
+      attempt--;
+      continue;
+    }
 
     if (use_async) {
       VT_TRACE(drm->comp->log,

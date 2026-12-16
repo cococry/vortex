@@ -2269,7 +2269,7 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
       top->applied_maximized = cfg->maximized;
       top->applied_output_geom = cfg->output_geom;
       if (changed) {
-        vt_scene_invalidate_layer_plans(surf->comp);
+        vt_scene_invalidate_visibility(surf->comp);
         struct vt_output_t *output;
         wl_list_for_each(output, &surf->comp->outputs, link_global) {
           vt_output_damage_whole(output);

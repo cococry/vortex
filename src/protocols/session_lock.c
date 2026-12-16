@@ -139,7 +139,7 @@ static void _session_lock_maybe_confirm(struct vt_compositor_t *comp) {
 }
 
 static void _session_lock_repaint(struct vt_compositor_t *comp) {
-  vt_scene_invalidate_layer_plans(comp);
+  vt_scene_invalidate_visibility(comp);
   struct vt_output_t *output;
   wl_list_for_each(output, &comp->outputs, link_global) {
     vt_output_damage_whole(output);
