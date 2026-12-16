@@ -33,6 +33,15 @@
 
 #define _SUBSYS_NAME "DRM"
 
+static void _drm_fb_gbm_destroy(struct gbm_bo *bo, void *data);
+
+static void _drm_fb_gbm_destroy(struct gbm_bo *bo, void *data) {
+  uint32_t *id = data;
+
+  drmModeRmFB(gbm_device_get_fd(gbm_bo_get_device(bo)), *id);
+  free(id);
+}
+
 static void _drm_fb_attachment_destroy(struct vt_buffer_t *buf,
                                        const void *owner, void *data) {
   (void)buf;
@@ -209,6 +218,17 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
 
   memset(fb, 0, sizeof(*fb));
 
+  bool import = gbm_bo_get_device(bo) != drm->gbm_dev;
+  bool cacheable = surf && !import;
+  uint32_t *cached_id = cacheable ? gbm_bo_get_user_data(bo) : NULL;
+  if (cached_id) {
+    fb->id = *cached_id;
+    fb->cached = true;
+    fb->_gbm_bo = bo;
+    fb->_gbm_surface = surf;
+    return true;
+  }
+
   uint32_t width = gbm_bo_get_width(bo);
   uint32_t height = gbm_bo_get_height(bo);
   uint32_t format = gbm_bo_get_format(bo);
@@ -221,8 +241,6 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
   uint32_t handles[4] = {0};
   uint32_t strides[4] = {0};
   uint32_t offsets[4] = {0};
-
-  bool import = gbm_bo_get_device(bo) != drm->gbm_dev;
 
   if (import) {
     if (!drm_prime_import_gbm_bo(drm->drm_fd, bo, handles))
@@ -252,6 +270,16 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
     fb->owns_handles = true;
   }
 
+  if (cacheable) {
+    cached_id = malloc(sizeof(*cached_id));
+    if (cached_id) {
+      /* the surface can hand us the same BO again after we unlock it */
+      *cached_id = fb->id;
+      gbm_bo_set_user_data(bo, cached_id, _drm_fb_gbm_destroy);
+      fb->cached = true;
+    }
+  }
+
   fb->_gbm_bo = bo;
   fb->_gbm_surface = surf;
 
@@ -264,18 +292,13 @@ void drm_fb_finish(struct vt_drm_backend_state_t *drm,
   if (!drm || !fb)
     return;
 
-  if (fb->cached) {
+  if (!fb->cached) {
+    if (fb->id != 0)
+      drmModeRmFB(drm->drm_fd, fb->id);
 
-    vt_buffer_unref(&fb->buf);
-    memset(fb, 0, sizeof(*fb));
-    return;
+    if (fb->owns_handles)
+      drm_prime_close_handles(drm->drm_fd, fb->handles);
   }
-
-  if (fb->id != 0)
-    drmModeRmFB(drm->drm_fd, fb->id);
-
-  if (fb->owns_handles)
-    drm_prime_close_handles(drm->drm_fd, fb->handles);
 
   if (fb->buf)
     vt_buffer_unref(&fb->buf);

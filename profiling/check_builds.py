@@ -19,10 +19,13 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Audit the default comparison builds before acquiring measurements."""
-import json, pathlib, shlex, subprocess, hashlib
+import argparse, json, pathlib, shlex, subprocess, hashlib
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-builds=[(ROOT/'build-comparison','VT'),(ROOT/'profiling/dwl/build-comparison','WLR')]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--detailed', action='store_true')
+detailed = parser.parse_args().detailed
+directory = 'build-profiling' if detailed else 'build-comparison'
+builds=[(ROOT/directory,'VT'),(ROOT/'profiling/dwl'/directory,'WLR')]
 clients=[]
 for build,prefix in builds:
  rows=json.loads((build/'compile_commands.json').read_text())
@@ -34,17 +37,18 @@ for build,prefix in builds:
  if '.so.p' not in client['command']:raise RuntimeError(f'{build}: Tracy must be shared')
  for row in rows:
   if row['file'].endswith('.c') and not row['file'].lstrip('./').startswith('subprojects/'):
-   if '-D'+prefix+'_PROFILE_COMPARISON' not in shlex.split(row['command']):
-    raise RuntimeError(f'{build}: C source missing comparison flag: {row["file"]}')
+   has_comparison_flag = '-D'+prefix+'_PROFILE_COMPARISON' in shlex.split(row['command'])
+   if has_comparison_flag == detailed:
+    raise RuntimeError(f'{build}: C source has unexpected profiling mode: {row["file"]}')
  source=(pathlib.Path(client['directory'])/client['file']).resolve().parent
  digest=hashlib.sha256()
  for file in sorted(source.rglob('*')):
   if file.is_file() and file.suffix in ['.h','.hpp','.c','.cpp']:
    digest.update(str(file.relative_to(source)).encode());digest.update(file.read_bytes())
  clients.append(digest.hexdigest())
- print(f'{build.name}: shared Tracy -O2, C comparison flags, source {clients[-1][:16]} OK')
+ print(f'{build.name}: shared Tracy -O2, C profiling flags, source {clients[-1][:16]} OK')
 if len(set(clients))!=1:raise RuntimeError('Tracy public source trees differ')
-for binary in [ROOT/'build-comparison/vortex',ROOT/'profiling/dwl/dwl/build-comparison/dwl']:
+for binary in [ROOT/directory/'vortex',ROOT/'profiling/dwl/dwl'/directory/'dwl']:
  deps=subprocess.check_output(['ldd',str(binary)],text=True)
  if 'tracy' not in deps.lower():raise RuntimeError(f'{binary}: shared Tracy dependency missing')
-print('comparison build audit passed')
+print('Tracy build audit passed')

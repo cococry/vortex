@@ -46,7 +46,7 @@ struct vt_drm_framebuffer_t {
 
   uint32_t handles[4];
   bool     owns_handles;
-  /* we borrow the attachment's KMS resources while retaining its buffer. */
+  /* The buffer attachment or GBM BO owns the KMS resources. */
   bool cached;
 
   struct gbm_bo      *_gbm_bo;

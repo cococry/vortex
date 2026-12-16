@@ -672,10 +672,13 @@ static bool _atomic_commit(struct vt_drm_backend_state_t *drm,
       goto fail;
     }
 
-    int ret = drmModeAtomicCommit(drm->drm_fd, req, flags,
-                                  commit->test_only ? NULL : output->base);
-
-    int commit_errno = errno;
+    int ret, commit_errno;
+    {
+      VT_PROFILE_SCOPE_NAMED("DRM: atomic commit ioctl");
+      ret = drmModeAtomicCommit(drm->drm_fd, req, flags,
+                                commit->test_only ? NULL : output->base);
+      commit_errno = errno;
+    }
 
     drmModeAtomicFree(req);
 

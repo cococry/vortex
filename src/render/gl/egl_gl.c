@@ -701,7 +701,12 @@ bool _egl_buffer_use_is_ready(struct vt_renderer_t   *renderer,
   // a pending fence here makes the compositer wait on the client's GPU work
   struct pollfd pfd = {.fd = use->acquire_fence_fd, .events = POLLIN};
   egl->fenced_draws++;
-  int ready = poll(&pfd, 1, 0);
+  int ready;
+  {
+    VT_PROFILE_SCOPE_NAMED("EGL acquire fence: poll FD");
+    ready = poll(&pfd, 1, 0);
+  }
+
   if (ready > 0 && (pfd.revents & POLLIN)) {
     /* A completed acquire fence needs no GPU-side import or wait. */
     close(use->acquire_fence_fd);
@@ -717,8 +722,12 @@ bool _egl_buffer_use_is_ready(struct vt_renderer_t   *renderer,
       EGL_NONE,
   };
 
-  EGLSyncKHR egl_sync = eglCreateSyncKHR_ptr(
-      egl->egl_dsp, EGL_SYNC_NATIVE_FENCE_ANDROID, attribs);
+  EGLSyncKHR egl_sync;
+  {
+    VT_PROFILE_SCOPE_NAMED("EGL acquire fence: import FD");
+    egl_sync = eglCreateSyncKHR_ptr(egl->egl_dsp, EGL_SYNC_NATIVE_FENCE_ANDROID,
+                                    attribs);
+  }
 
   /* eglCreateSyncKHR takes ownership of the supplied native fence FD. */
   use->acquire_fence_fd = -1;
@@ -726,9 +735,16 @@ bool _egl_buffer_use_is_ready(struct vt_renderer_t   *renderer,
   if (egl_sync == EGL_NO_SYNC_KHR)
     return false;
 
-  EGLint ret = eglWaitSyncKHR_ptr(egl->egl_dsp, egl_sync, 0);
+  EGLint ret;
+  {
+    VT_PROFILE_SCOPE_NAMED("EGL acquire fence: enqueue wait");
+    ret = eglWaitSyncKHR_ptr(egl->egl_dsp, egl_sync, 0);
+  }
 
-  eglDestroySyncKHR_ptr(egl->egl_dsp, egl_sync);
+  {
+    VT_PROFILE_SCOPE_NAMED("EGL acquire fence: destroy sync");
+    eglDestroySyncKHR_ptr(egl->egl_dsp, egl_sync);
+  }
 
   return ret == EGL_TRUE;
 }
@@ -743,7 +759,10 @@ static void _egl_record_surface_release_fences(struct vt_renderer_t *renderer,
   struct egl_output_state_t *egl_output = output->user_data_render;
   int                        fence_fd = -1;
   if (end_sync != EGL_NO_SYNC_KHR) {
-    glFlush();
+    {
+      VT_PROFILE_SCOPE_NAMED("EGL release fence: flush");
+      glFlush();
+    }
 
     {
       VT_PROFILE_SCOPE_NAMED("EGL release fence: export FD");
@@ -1992,6 +2011,7 @@ bool renderer_end_frame_egl(struct vt_renderer_t *r,
     glFinish();
   } else if (egl_output->release_fence_needed) {
     if (egl->has_explicit_sync_support) {
+      VT_PROFILE_SCOPE_NAMED("EGL release fence: create sync");
       /* a fence after the swap also covers the texture reads from this frame */
       release_sync = eglCreateSyncKHR_ptr(
           egl->egl_dsp, EGL_SYNC_NATIVE_FENCE_ANDROID, (EGLint[]){EGL_NONE});

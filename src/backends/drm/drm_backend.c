@@ -241,6 +241,9 @@ static const drmModeModeInfo *_drm_pick_output_mode(const drmModeConnector *conn
     }
   }
 
+  if (getenv("VT_DRM_PREFERRED_MODE"))
+    return preferred;
+
   /* keep the preferred resolution and look for the fastest timing */
   const drmModeModeInfo *selected = preferred;
   uint32_t              interval = _drm_mode_refresh_ns(selected);

@@ -42,6 +42,14 @@ from process_cpu import ProcessCPU
 
 TOOLS = ROOT / 'profiling/.cache/tools'
 SCOPES = {'compare.frame', 'compare.client_commit'}
+BUILD_DIRS = {'profiled': 'build-comparison', 'release': 'build-control', 'detailed': 'build-profiling'}
+RENDER_ENV = (
+    'WAYLAND_DEBUG', 'MESA_LOADER_DRIVER_OVERRIDE', 'LIBGL_ALWAYS_SOFTWARE', 'GALLIUM_DRIVER',
+    'WLR_RENDERER', 'WLR_DRM_DEVICES', 'WLR_DRM_NO_ATOMIC', 'WLR_DRM_NO_MODIFIERS',
+    'WLR_RENDER_DRM_DEVICE', 'WLR_RENDERER_ALLOW_SOFTWARE', 'WLR_RENDERER_FORCE_SOFTWARE',
+    'VT_DRM_PREFERRED_MODE', 'VT_DRM_NO_ATOMIC', 'VT_DRM_NO_DIRECT_SCANOUT',
+    'VT_DRM_NO_LAYER_PLAN_CACHE', 'VT_DRM_NO_HARDWARE_CURSOR', 'VT_GL_DRM_FLIP_PROBE',
+)
 
 
 def arguments(argv=None):
@@ -66,10 +74,13 @@ Keep each workload deterministic and do not resize the compositor's host window.
 
 No backend is forced: inherited WAYLAND_DISPLAY/DISPLAY select Wayland/X11;
 without them the compositors select DRM (run from an active physical VT).
+DRM comparisons use each monitor's preferred mode for both compositors.
 Both builds use release optimization. Only the profiled build has coarse Tracy
 probes; release CPU is measured without Tracy. Mean frame time is from the coarse
 profiled runs. CPU includes all compositor threads and excludes client processes.
 Frame-stage rates describe instrumented work, not display presentation FPS.
+Use --detailed to capture function-level Tracy zones for both compositors.
+Use the default comparison runs for CPU and frame-stage measurements.
 OpenGL selects desktop GL in Vortex and GLES2 in wlroots.
 Builds default to one parallel job per CPU; override with --jobs.
 The capture/export tools have no GUI.
@@ -82,6 +93,7 @@ over SSH. Release-only Meson setup does not fetch it.
     parser.add_argument('--output', type=Path, help='New output directory; default: profiling/results/compare-TIMESTAMP')
     parser.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1, help='Parallel build jobs (default: CPU count)')
     parser.add_argument('--no-build', action='store_true', help='Use existing binaries/tools; still audit profiling configuration')
+    parser.add_argument('--detailed', action='store_true', help='Capture function-level Tracy traces instead of the coarse and release runs')
     parser.add_argument('--width', type=int, default=1024, help='X11 nested window width (default: 1024)')
     parser.add_argument('--height', type=int, default=768, help='X11 nested window height (default: 768)')
     parser.add_argument('workload', nargs=argparse.REMAINDER, help='-- SCRIPT [ARG ...]')
@@ -111,7 +123,7 @@ def backend_hint(env):
 
 
 def binary(kind, mode):
-    directory = 'build-comparison' if mode == 'profiled' else 'build-control'
+    directory = BUILD_DIRS[mode]
     return ROOT / directory / 'vortex' if kind == 'vortex' else ROOT / 'profiling/dwl/dwl' / directory / 'dwl'
 
 
@@ -298,7 +310,10 @@ def acquire(args, kind, mode, repeat, output, reference):
     try:
         if backend == 'x11':
             host = HostDisplay()
-        compositor = start(command, directory / 'compositor.log', env, processes, files)
+        compositor_env = env
+        if kind == 'vortex' and backend == 'drm':
+            compositor_env = env | {'VT_DRM_PREFERRED_MODE': '1'}
+        compositor = start(command, directory / 'compositor.log', compositor_env, processes, files)
         def new_socket():
             candidates = [name for name, inode in sockets(runtime).items() if previous.get(name) != inode]
             if len(candidates) > 1:
@@ -344,8 +359,7 @@ def acquire(args, kind, mode, repeat, output, reference):
             if module not in mapped:
                 raise RuntimeError('Vortex did not load the matching build backend module')
         else:
-            folder = 'build-comparison' if mode == 'profiled' else 'build-control'
-            module = (ROOT / 'profiling/dwl' / folder / 'libwlroots-0.21.so').resolve()
+            module = (ROOT / 'profiling/dwl' / BUILD_DIRS[mode] / 'libwlroots-0.21.so').resolve()
             if module not in mapped:
                 raise RuntimeError('dwl did not load the matching build wlroots library')
         if mode == 'release':
@@ -353,7 +367,7 @@ def acquire(args, kind, mode, repeat, output, reference):
             if any(name.startswith('Tracy') for name in names):
                 raise RuntimeError('release compositor still has Tracy threads')
         capture = None
-        if mode == 'profiled':
+        if mode != 'release':
             capture_log = directory / 'capture.log'
             capture = start(['stdbuf', '-oL', str(TOOLS / 'tracy-capture'), '-a', '127.0.0.1', '-p', str(port),
                              '-o', str(directory / 'capture.tracy')], capture_log, env, processes, files)
@@ -394,6 +408,7 @@ def acquire(args, kind, mode, repeat, output, reference):
             raise RuntimeError('output geometry changed during workload')
         metadata = dict(compositor=kind, mode=mode, repeat=repeat, backend=backend, renderer=args.renderer,
                         command=command, workload=args.workload, workload_sha256=args.workload_hash,
+                        render_environment={key: compositor_env[key] for key in RENDER_ENV if key in compositor_env},
                         binary_sha256=expected, outputs=outputs, begin_ns=begin, end_ns=end,
                         wall_seconds=(end - begin) / 1e9, cpu_seconds=(cpu_end - cpu_start) / 1e9,
                         cpu_clock_resolution=clock.resolution, wayland_display=display,
@@ -439,14 +454,19 @@ def frame_statistics(events, begin, end):
                 mean_frame_us=statistics.mean(frames) / 1000 if frames else None)
 
 
+def export_events(directory):
+    events = directory / 'events.csv'
+    with events.open('w') as stream:
+        subprocess.run([str(TOOLS / 'tracy-csvexport'), '-u', str(directory / 'capture.tracy')],
+                       stdout=stream, check=True)
+    return events
+
+
 def summarize(runs, output):
     for directory, result in runs:
         if result['mode'] != 'profiled':
             continue
-        events = directory / 'events.csv'
-        with events.open('w') as stream:
-            subprocess.run([str(TOOLS / 'tracy-csvexport'), '-u', str(directory / 'capture.tracy')],
-                           stdout=stream, check=True)
+        events = export_events(directory)
         result.update(frame_statistics(events, result['begin_ns'], result['end_ns']))
         (directory / 'run.json').write_text(json.dumps(result, indent=2) + '\n')
     rows = []
@@ -548,23 +568,31 @@ def main(argv=None):
     try:
         with (output / 'build.log').open('w') as log:
             if not args.no_build:
-                print('Building coarse-profiled/release compositors and minimal tools...', flush=True)
-                for mode in ['comparison', 'off']:
+                for mode in (['detailed'] if args.detailed else ['comparison', 'off']):
                     run_logged([sys.executable, str(ROOT / 'profiling/build.py'), '--mode', mode, '--jobs', str(args.jobs)],
                                log, f'Compositor builds: {mode}')
                 run_logged([sys.executable, str(ROOT / 'profiling/tools/build.py'), '--jobs', str(args.jobs)],
                            log, 'Capture/export tools')
-            run_logged([sys.executable, str(ROOT / 'profiling/check_builds.py')], log, 'Comparison build audit')
-            check_modes_cached(log)
-            print('[Checking release libraries and tool availability]', flush=True)
-            audit_release()
+            audit = [sys.executable, str(ROOT / 'profiling/check_builds.py')]
+            if args.detailed:
+                audit.append('--detailed')
+            run_logged(audit, log, 'Tracy build audit')
+            if args.detailed:
+                dwl = ROOT / 'profiling/dwl/dwl'
+                baseline = dwl / 'build-comparison/config.h'
+                if baseline.is_file() and baseline.read_bytes() != (dwl / 'build-profiling/config.h').read_bytes():
+                    raise RuntimeError('dwl coarse and detailed config.h files differ')
+            else:
+                check_modes_cached(log)
+                audit_release()
             for tool in ['tracy-capture', 'tracy-csvexport', 'output-info']:
                 if not (TOOLS / tool).is_file():
                     raise RuntimeError(f'missing tool {tool}; run without --no-build')
         (output / 'workload.sh').write_bytes(Path(args.workload[0]).read_bytes())
         args.workload_hash = sha256(output / 'workload.sh')
+        modes = ['detailed'] if args.detailed else ['profiled', 'release']
         args.artifact_hashes = {f'{kind}-{mode}': sha256(binary(kind, mode))
-                                for kind in ['dwl', 'vortex'] for mode in ['profiled', 'release']}
+                                for kind in ['dwl', 'vortex'] for mode in modes}
         source = subprocess.run(['git', '-C', str(ROOT), 'diff', 'HEAD'], text=True, capture_output=True, check=True)
         (output / 'source.diff').write_text(source.stdout)
         for name, checkout in [('runara', ROOT / 'subprojects/runara'), ('wlroots', ROOT / 'profiling/dwl')]:
@@ -572,7 +600,7 @@ def main(argv=None):
                 diff = subprocess.check_output(['git', '-C', str(checkout), 'diff', 'HEAD'], text=True)
                 (output / f'{name}-source.diff').write_text(diff)
         (output / 'configuration.json').write_text(json.dumps(dict(
-            backend=backend, renderer=args.renderer, seconds=args.seconds, repeats=args.repeats,
+            backend=backend, renderer=args.renderer, seconds=args.seconds, repeats=args.repeats, modes=modes,
             workload=args.workload, workload_sha256=args.workload_hash, binary_sha256=args.artifact_hashes,
             git_head=subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
             parent_display=os.environ.get('DISPLAY'), parent_wayland_display=os.environ.get('WAYLAND_DISPLAY'),
@@ -580,8 +608,7 @@ def main(argv=None):
         runs, reference = [], None
         for repeat in range(1, args.repeats + 1):
             order = ['dwl', 'vortex'] if repeat % 2 else ['vortex', 'dwl']
-            modes = ['profiled', 'release'] if repeat % 2 else ['release', 'profiled']
-            for mode in modes:
+            for mode in (modes if repeat % 2 else reversed(modes)):
                 for kind in order:
                     print(f'Run {repeat}/{args.repeats}: {kind} {mode}, {args.seconds:g}s workload', flush=True)
                     directory, result = acquire(args, kind, mode, repeat, output, reference)
@@ -592,8 +619,14 @@ def main(argv=None):
                             before['refresh_mhz'] = actual.get('refresh_mhz', 0)
                     runs.append((directory, result))
         # Export only after all acquisition ends: analysis cannot affect CPU results.
-        print('Exporting coarse captures...', flush=True)
-        summarize(runs, output)
+        if args.detailed:
+            print('Exporting detailed captures...', flush=True)
+            for directory, _ in runs:
+                export_events(directory)
+            print(f'Results: {output}', flush=True)
+        else:
+            print('Exporting coarse captures...', flush=True)
+            summarize(runs, output)
     except BaseException as error:
         (output / 'FAILED.txt').write_text(str(error) + '\n')
         raise
