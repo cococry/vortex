@@ -132,10 +132,21 @@ Vortex handles the following environment variables:
 
 vortex has a complete profiling suite that allows you to profile vortex as well as compare its performance with [dwl](https://codeberg.org/dwl/dwl). 
 
-For profiling and comparing the performance of a specific workload:
+For profiling and comparing the performance of a custom workload:
 ```console
-/scripts/profile-compare.sh --seconds 10 --repeats 1 -- ./workload.sh
-``` 
+./scripts/profile-compare.sh --seconds 10 --repeats 1 -- ./workload.sh
+```
+
+Simply create the script and provide its path to the compare script.
+
+Example workload.sh: 
+```bash
+exec weston-simple-dmabuf-egl
+sleep 1
+exec weston-simple-damage
+sleep 3
+exec weston-simple-egl
+```
 
 `--repeat` specifies how many repeated runs of the workload should be executed, while `--seconds` specifies the number of seconds that each run lasts.  
 You can also omit the workload and it will by default use a workload that runs `weston-simple-dmabuf-egl` on both compositors. 
