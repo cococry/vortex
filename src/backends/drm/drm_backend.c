@@ -141,6 +141,7 @@ _drm_build_dmabuf_feedback(struct vt_drm_backend_master_state_t *master,
 static bool _drm_suspend(struct vt_drm_backend_state_t *backend);
 static bool _drm_resume(struct vt_drm_backend_state_t *backend);
 static int  _drm_dispatch(int fd, uint32_t mask, void *data);
+static void _drm_create_render_gbm(struct vt_drm_backend_state_t *drm);
 static bool _drm_init_for_device(struct vt_compositor_t        *comp,
                                  struct vt_drm_backend_state_t *drm,
                                  struct vt_device_t            *dev);
@@ -1375,6 +1376,33 @@ static int _drm_dispatch(int fd, uint32_t mask, void *data) {
   return 0;
 }
 
+static void _drm_create_render_gbm(struct vt_drm_backend_state_t *drm) {
+  char *node = drmGetRenderDeviceNameFromFd(drm->drm_fd);
+  if (!node)
+    node = drmGetPrimaryDeviceNameFromFd(drm->drm_fd);
+
+  if (!node)
+    return;
+
+  /* PRIME imports share GEM handles on the same DRM file. Because of that, we
+   * need to open a separate file for EGL so closing KMS handles cannot
+   * invalidate Mesa's handles. */
+  int fd = open(node, O_RDWR | O_CLOEXEC);
+  if (fd >= 0) {
+    struct gbm_device *gbm = gbm_create_device(fd);
+
+    if (gbm) {
+      drm->render_fd = fd;
+      drm->native_handle = gbm;
+      VT_INFO(drm->comp->log, "Opened separate GBM rendering device %s.", node);
+    } else {
+      close(fd);
+    }
+  }
+
+  free(node);
+}
+
 static bool _drm_init_for_device(struct vt_compositor_t        *comp,
                                  struct vt_drm_backend_state_t *drm,
                                  struct vt_device_t            *dev) {
@@ -1382,6 +1410,7 @@ static bool _drm_init_for_device(struct vt_compositor_t        *comp,
     return false;
 
   drm->drm_fd = -1;
+  drm->render_fd = -1;
   drm->res = NULL;
   drm->gbm_dev = NULL;
   drm->native_handle = NULL;
@@ -1399,6 +1428,19 @@ static bool _drm_init_for_device(struct vt_compositor_t        *comp,
   drm->comp = comp;
 
   VT_TRACE(comp->log, "Initializing DRM/KMS backend...");
+
+  struct vt_drm_backend_master_state_t *drm_master =
+      BACKEND_DATA(drm->backend, struct vt_drm_backend_master_state_t);
+
+  if (!drm_master || !comp->renderer || !comp->renderer->impl.init ||
+      !comp->renderer->impl.is_handle_renderable) {
+    VT_ERROR(comp->log, "Must allocate renderer before initializing backend.");
+    _drm_terminate_for_device(drm);
+    return false;
+  }
+
+  if (!drm_master->main_drm && !comp->renderer->impl.query_render_formats)
+    _drm_create_render_gbm(drm);
 
   if (!(drm->gbm_dev = gbm_create_device(drm->drm_fd))) {
     VT_ERROR(comp->log, "cannot create GBM device (fd: %i)", drm->drm_fd);
@@ -1421,16 +1463,11 @@ static bool _drm_init_for_device(struct vt_compositor_t        *comp,
     return false;
   }
 
-  drm->native_handle = drm->gbm_dev;
-
-  struct vt_drm_backend_master_state_t *drm_master =
-      BACKEND_DATA(drm->backend, struct vt_drm_backend_master_state_t);
-
-  if (!drm_master || !comp->renderer || !comp->renderer->impl.init ||
-      !comp->renderer->impl.is_handle_renderable) {
-    VT_ERROR(comp->log, "Must allocate renderer before initializing backend.");
-    _drm_terminate_for_device(drm);
-    return false;
+  if (!drm->native_handle) {
+    drm->native_handle = drm->gbm_dev;
+    if (!drm_master->main_drm && !comp->renderer->impl.query_render_formats)
+      VT_WARN(comp->log, "Unable to open a separate GBM rendering device for %s.",
+              dev->path);
   }
 
   if (!_drm_verify_caps(drm)) {
@@ -2426,7 +2463,7 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
       return false;
   } else {
     drm_output->gbm_surf = gbm_surface_create(
-        drm_master->main_drm->gbm_dev, drm_output->mode.hdisplay,
+        drm_master->main_drm->native_handle, drm_output->mode.hdisplay,
         drm_output->mode.vdisplay, desired_format, usage);
 
     if (!drm_output->gbm_surf) {
@@ -3174,6 +3211,14 @@ static bool _drm_terminate_for_device(struct vt_drm_backend_state_t *drm) {
   }
 
   drm_fb_cache_finish(drm);
+
+  if (drm->render_fd >= 0) {
+    gbm_device_destroy(drm->native_handle);
+    close(drm->render_fd);
+    drm->render_fd = -1;
+  }
+
+  drm->native_handle = NULL;
 
   if (drm->gbm_dev) {
     gbm_device_destroy(drm->gbm_dev);
@@ -4203,8 +4248,9 @@ _drm_prepare_test_composition_layer(struct vt_drm_backend_state_t *drm,
     usage |= master->main_drm == drm ? GBM_BO_USE_SCANOUT : GBM_BO_USE_LINEAR;
 
     /* match the render surface allocation */
-    struct gbm_bo *bo = gbm_bo_create(master->main_drm->gbm_dev, output->width,
-                                      output->height, format, usage);
+    struct gbm_bo *bo =
+        gbm_bo_create(master->main_drm->native_handle, output->width,
+                      output->height, format, usage);
     if (!bo)
       return false;
     if (!drm_fb_init_from_gbm(drm, fb, bo, NULL)) {

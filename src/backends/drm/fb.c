@@ -33,13 +33,19 @@
 
 #define _SUBSYS_NAME "DRM"
 
+struct drm_gbm_fb_t {
+  int      drm_fd;
+  uint32_t id;
+};
+
 static void _drm_fb_gbm_destroy(struct gbm_bo *bo, void *data);
 
 static void _drm_fb_gbm_destroy(struct gbm_bo *bo, void *data) {
-  uint32_t *id = data;
+  (void)bo;
+  struct drm_gbm_fb_t *fb = data;
 
-  drmModeRmFB(gbm_device_get_fd(gbm_bo_get_device(bo)), *id);
-  free(id);
+  drmModeRmFB(fb->drm_fd, fb->id);
+  free(fb);
 }
 
 static void _drm_fb_attachment_destroy(struct vt_buffer_t *buf,
@@ -149,14 +155,13 @@ static bool _drm_fb_import_buffer(struct vt_drm_backend_state_t *drm,
     offsets[i] = attr.offsets[i];
   }
 
-  if (!_drm_fb_add(drm, fb, attr.width, attr.height, attr.format, handles,
-                   strides, offsets, attr.mod, attr.num_planes)) {
-    drm_prime_close_handles(drm->drm_fd, handles);
+  bool added = _drm_fb_add(drm, fb, attr.width, attr.height, attr.format,
+                           handles, strides, offsets, attr.mod, attr.num_planes);
+  /* after AddFB2 the framebuffer holds its own reference to the buffer */
+  drm_prime_close_handles(drm->drm_fd, handles);
+  if (!added)
     return false;
-  }
 
-  memcpy(fb->handles, handles, sizeof(handles));
-  fb->owns_handles = true;
   fb->buf = vt_buffer_ref(buf);
 
   return true;
@@ -218,11 +223,12 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
 
   memset(fb, 0, sizeof(*fb));
 
-  bool import = gbm_bo_get_device(bo) != drm->gbm_dev;
-  bool cacheable = surf && !import;
-  uint32_t *cached_id = cacheable ? gbm_bo_get_user_data(bo) : NULL;
-  if (cached_id) {
-    fb->id = *cached_id;
+  struct gbm_device *device = gbm_bo_get_device(bo);
+  bool import = gbm_device_get_fd(device) != drm->drm_fd;
+  bool cacheable = surf && device == drm->native_handle;
+  struct drm_gbm_fb_t *cached = cacheable ? gbm_bo_get_user_data(bo) : NULL;
+  if (cached) {
+    fb->id = cached->id;
     fb->cached = true;
     fb->_gbm_bo = bo;
     fb->_gbm_surface = surf;
@@ -258,24 +264,20 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
     offsets[i] = gbm_bo_get_offset(bo, i);
   }
 
-  if (!_drm_fb_add(drm, fb, width, height, format, handles, strides, offsets,
-                   modifier, plane_count)) {
-    if (import)
-      drm_prime_close_handles(drm->drm_fd, handles);
-    return false;
-  }
+  bool added = _drm_fb_add(drm, fb, width, height, format, handles, strides,
+                           offsets, modifier, plane_count);
+  if (import)
+    drm_prime_close_handles(drm->drm_fd, handles);
 
-  if (import) {
-    memcpy(fb->handles, handles, sizeof(handles));
-    fb->owns_handles = true;
-  }
+  if (!added)
+    return false;
 
   if (cacheable) {
-    cached_id = malloc(sizeof(*cached_id));
-    if (cached_id) {
+    cached = malloc(sizeof(*cached));
+    if (cached) {
       /* the surface can hand us the same BO again after we unlock it */
-      *cached_id = fb->id;
-      gbm_bo_set_user_data(bo, cached_id, _drm_fb_gbm_destroy);
+      *cached = (struct drm_gbm_fb_t){.drm_fd = drm->drm_fd, .id = fb->id};
+      gbm_bo_set_user_data(bo, cached, _drm_fb_gbm_destroy);
       fb->cached = true;
     }
   }
@@ -292,13 +294,8 @@ void drm_fb_finish(struct vt_drm_backend_state_t *drm,
   if (!drm || !fb)
     return;
 
-  if (!fb->cached) {
-    if (fb->id != 0)
-      drmModeRmFB(drm->drm_fd, fb->id);
-
-    if (fb->owns_handles)
-      drm_prime_close_handles(drm->drm_fd, fb->handles);
-  }
+  if (!fb->cached && fb->id != 0)
+    drmModeRmFB(drm->drm_fd, fb->id);
 
   if (fb->buf)
     vt_buffer_unref(&fb->buf);

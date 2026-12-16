@@ -44,8 +44,6 @@ struct vt_drm_framebuffer_t {
 
   struct vt_buffer_t *buf;
 
-  uint32_t handles[4];
-  bool     owns_handles;
   /* The buffer attachment or GBM BO owns the KMS resources. */
   bool cached;
 
@@ -169,7 +167,7 @@ struct vt_drm_kms_impl_t {
 };
 
 struct vt_drm_backend_state_t {
-  int                drm_fd;
+  int                drm_fd, render_fd;
   drmEventContext    evctx;
   struct gbm_device *gbm_dev;
 
