@@ -135,7 +135,7 @@ void vt_output_fini(struct vt_output_t *output) {
   }
 
   pixman_region32_fini(&output->damage);
-  vt_scene_output_finish_occlusion(output);
+  vt_scene_output_finish_cache(output);
 
   vt_proto_xdg_shell_output_changed(output->backend->comp, output, true);
   vt_proto_fifo_output_removed(output);
@@ -235,7 +235,7 @@ void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width, uint32
   output->logical_height = VT_MAX(1, ((uint64_t)height * 120 + scale / 2) / scale);
   output->pixels_per_logical_x = (double)width / output->logical_width;
   output->pixels_per_logical_y = (double)height / output->logical_height;
-  output->scene_occlusion_valid = false;
+  output->scene_cache_valid = false;
 }
 
 struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output, struct vt_box_t box) {
@@ -315,14 +315,18 @@ void vt_output_set_background(struct vt_output_t     *output,
   struct vt_buffer_use_t *next =
       vt_buffer_use_ref(use ? use : output->background.use_fallback);
   struct vt_buffer_use_t *old = output->background.node->use;
-  if (!vt_buffer_scanout_layout_equal(old->buf, next->buf) ||
+  bool layout_changed = !vt_buffer_scanout_layout_equal(old->buf, next->buf);
+  if (layout_changed ||
       (old->release && vt_buffer_release_needs_fence(old->release)) !=
           (next->release && vt_buffer_release_needs_fence(next->release)))
     vt_output_invalidate_layer_plan(output);
 
-  vt_buffer_use_unref(&output->background.node->use);
+  if (layout_changed)
+    output->scene_cache_valid = false;
+
   output->background.node->use = next;
   vt_scene_node_mark_geometry_dirty(output->background.node);
+  vt_buffer_use_unref(&old);
   vt_output_damage_whole(output);
 }
 
@@ -343,6 +347,7 @@ bool vt_output_resize_background(struct vt_output_t *output) {
     return false;
   }
   output->background.use_fallback = use;
+  output->scene_cache_valid = false;
   if (output->background.node->use == old)
     vt_output_set_background(output, NULL);
   vt_buffer_use_unref(&old);

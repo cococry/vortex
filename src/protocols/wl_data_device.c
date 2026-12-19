@@ -407,6 +407,9 @@ static void _data_device_start_drag(struct wl_client *client,
   seat->drag.origin = origin;
   seat->drag.source = source;
   seat->drag.icon = icon;
+  if (icon)
+    vt_scene_invalidate_visibility(seat->comp);
+
   seat->drag.client = client;
   seat->drag.button = seat->implicit_grab.button;
   seat->implicit_grab.origin = NULL;

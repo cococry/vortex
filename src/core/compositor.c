@@ -247,8 +247,8 @@ bool _vt_comp_render_output(struct vt_compositor_t *c,
   if (!c || !c->backend || !c->backend->impl.handle_frame || !output)
     return false;
 
-  vt_comp_repaint_scene(c, output);
-  return c->backend->impl.handle_frame(c->backend, output);
+  return vt_comp_repaint_scene(c, output) &&
+         c->backend->impl.handle_frame(c->backend, output);
 }
 
 static bool _flag_cmp(const char *flag, const char *lng, const char *shrt) {
@@ -1012,6 +1012,7 @@ static void _handle_output_changed_backend(struct vt_backend_t *backend,
   if (!backend || !backend->comp || !backend->comp->scene)
     return;
 
+  output->scene_cache_valid = false;
   vt_proto_wl_output_update(output);
   vt_proto_surface_outputs_layout_changed(backend->comp);
   vt_proto_xdg_shell_output_changed(backend->comp, output, false);
@@ -1360,11 +1361,11 @@ void vt_comp_schedule_cursor_commit(struct vt_compositor_t *c,
     VT_TRACE(c->log, "Scheduling cursor commit on output %p.", (void *)output);
 }
 
-void vt_comp_repaint_scene(struct vt_compositor_t *c,
-                           struct vt_output_t     *output) {
+bool vt_comp_repaint_scene(struct vt_compositor_t *c,
+                            struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
   if (!c || !output || !c->backend || !c->renderer || !c->scene)
-    return;
+    return false;
 
-  vt_scene_render(c->scene, output);
+  return vt_scene_render(c->scene, output);
 }

@@ -80,6 +80,7 @@ struct vt_output_mode_t {
 
 struct vt_session_lock_surface_t;
 struct vt_scene_occlusion_t;
+struct vt_output_layer_state_t;
 
 struct vt_output_t {
   struct vt_output_implementation_t *impl;
@@ -120,7 +121,9 @@ struct vt_output_t {
   pixman_region32_t damage;
   struct vt_scene_occlusion_t *scene_occlusion;
   size_t scene_occlusion_count, scene_occlusion_capacity;
-  bool scene_occlusion_valid;
+  struct vt_output_layer_state_t *scene_layers;
+  size_t scene_layer_count, scene_layer_capacity;
+  bool scene_cache_valid;
 
   bool     had_scanout_layers;
   uint64_t layer_plan_generation;
@@ -172,6 +175,8 @@ enum vt_output_layer_type_t {
 struct vt_output_layer_state_t {
   struct vt_surface_t        *surface;
   struct vt_buffer_use_t     *use;
+  /* The scene cache resolves this borrowed slot when preparing a frame. */
+  struct vt_buffer_use_t    **use_source;
   enum vt_output_layer_type_t type;
 
   struct vt_box_t src;

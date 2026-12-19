@@ -59,11 +59,10 @@ static bool _scene_node_is_layer_candidate(struct vt_scene_node_t *node);
 static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
                                           struct vt_output_t     *output,
                                           struct vt_scene_node_t *node,
-                                          int32_t parent_x, int32_t parent_y,
-                                          bool cull);
+                                          int32_t parent_x, int32_t parent_y);
 
 static void _scene_accumulate_layers(struct vt_scene_t  *scene,
-                                     struct vt_output_t *output, bool cull);
+                                     struct vt_output_t *output);
 static bool _scene_add_opaque_coverage(const struct vt_output_layer_state_t *layer,
                                        pixman_region32_t *covered,
                                        pixman_region32_t *opaque);
@@ -72,9 +71,13 @@ static void _scene_update_occlusion(const struct vt_scene_t *scene,
                                     struct vt_output_t *output);
 static const struct vt_scene_occlusion_t *
 _scene_find_occlusion(const struct vt_output_t *output, const struct vt_surface_t *surf);
+static void _scene_cull_layers(struct vt_scene_t *scene, struct vt_output_t *output);
+static bool _scene_collect_output_layers(struct vt_scene_t *scene,
+                                         struct vt_output_t *output);
 static const struct vt_scene_occlusion_t *
 _scene_get_occlusion(struct vt_output_t *output, const struct vt_surface_t *surf);
-static void _scene_cull_layers(struct vt_scene_t *scene, struct vt_output_t *output);
+static bool _scene_load_output_layers(struct vt_scene_t *scene,
+                                      struct vt_output_t *output);
 static void _scene_render_layers(struct vt_scene_t  *scene,
                                  struct vt_output_t *output);
 static void _composite_pass(struct vt_scene_t  *scene,
@@ -94,8 +97,10 @@ _scene_push_layer(struct vt_scene_t *scene) {
 
     struct vt_output_layer_state_t *layers =
         realloc(scene->layers, new_cap * sizeof(*layers));
-    if (!layers)
+    if (!layers) {
+      scene->layers_failed = true;
       return NULL;
+    }
 
     scene->layers = layers;
     scene->layers_cap = new_cap;
@@ -196,7 +201,8 @@ bool _scene_node_push_surface_layer(struct vt_scene_t      *scene,
     return false;
 
   layer->surface = node->surf;
-  layer->use = node->surf->current_buf_use;
+  layer->use_source = &node->surf->current_buf_use;
+  layer->use = *layer->use_source;
 
   layer->src = (struct vt_box_t){
       .x = clipped_left - left,
@@ -229,7 +235,8 @@ bool _scene_node_push_buffer_layer(struct vt_scene_t      *scene,
     return false;
 
   layer->type = VT_OUTPUT_LAYER_BUFFER;
-  layer->use = node->use;
+  layer->use_source = &node->use;
+  layer->use = *layer->use_source;
 
   layer->src = (struct vt_box_t){
       .x = 0, .y = 0, .width = rect->width, .height = rect->height};
@@ -257,8 +264,7 @@ _scene_node_fullscreen_area(const struct vt_scene_node_t *node) {
 static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
                                           struct vt_output_t     *output,
                                           struct vt_scene_node_t *node,
-                                          int32_t parent_x, int32_t parent_y,
-                                          bool cull) {
+                                          int32_t parent_x, int32_t parent_y) {
   VT_PROFILE_SCOPE();
   if (!scene || !output || !node)
     return;
@@ -274,7 +280,8 @@ static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
     struct vt_output_layer_state_t *fill = _scene_push_layer(scene);
     if (fill) {
       fill->type = VT_OUTPUT_LAYER_BUFFER;
-      fill->use = output->background.use_fallback;
+      fill->use_source = &output->background.use_fallback;
+      fill->use = *fill->use_source;
       fill->src = (struct vt_box_t){.width = fill->use->buf->width,
                                     .height = fill->use->buf->height};
       fill->dst =
@@ -286,7 +293,7 @@ static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
   if (node->type == VT_SCENE_NODE_SURFACE && node->surf) {
     wl_list_for_each(sub, &node->surf->subsurface.stacking, stacking_link) {
       if (sub->below_parent)
-        _scene_node_accumulate_layers(scene, output, sub->scene_node, x, y, cull);
+        _scene_node_accumulate_layers(scene, output, sub->scene_node, x, y);
     }
   }
 
@@ -295,10 +302,7 @@ static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
       goto children;
 
     if (node->type == VT_SCENE_NODE_SURFACE) {
-      const struct vt_scene_occlusion_t *entry =
-          cull ? _scene_find_occlusion(output, node->surf) : NULL;
-      if (!entry || !entry->hidden)
-        _scene_node_push_surface_layer(scene, output, node);
+      _scene_node_push_surface_layer(scene, output, node);
     } else if (node->type == VT_SCENE_NODE_BUFFER &&
                !_scene_node_push_buffer_layer(scene, node)) {
       goto children;
@@ -309,7 +313,7 @@ children:
   if (node->type == VT_SCENE_NODE_SURFACE && node->surf) {
     wl_list_for_each(sub, &node->surf->subsurface.stacking, stacking_link) {
       if (!sub->below_parent)
-        _scene_node_accumulate_layers(scene, output, sub->scene_node, x, y, cull);
+        _scene_node_accumulate_layers(scene, output, sub->scene_node, x, y);
     }
   }
   for (uint32_t i = 0; i < node->child_count; i++) {
@@ -319,20 +323,21 @@ children:
          vt_surface_has_role(child->surf, VT_SURFACE_ROLE_DRAG_ICON)))
       continue;
 
-    _scene_node_accumulate_layers(scene, output, child, x, y, cull);
+    _scene_node_accumulate_layers(scene, output, child, x, y);
   }
 }
 
 static void _scene_accumulate_layers(struct vt_scene_t  *scene,
-                                     struct vt_output_t *output, bool cull) {
+                                     struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
   assert(scene && scene->root);
 
   scene->n_layers = 0;
+  scene->layers_failed = false;
   if (output->backend->comp->session_lock.active) {
     struct vt_surface_t *surf = vt_proto_session_lock_output_surface(output);
     if (surf)
-      _scene_node_accumulate_layers(scene, output, surf->scene_node, 0, 0, cull);
+      _scene_node_accumulate_layers(scene, output, surf->scene_node, 0, 0);
 
     return;
   }
@@ -351,11 +356,11 @@ static void _scene_accumulate_layers(struct vt_scene_t  *scene,
     }
   }
 
-  _scene_node_accumulate_layers(scene, output, scene->root, 0, 0, cull);
+  _scene_node_accumulate_layers(scene, output, scene->root, 0, 0);
   struct vt_seat_t    *seat = scene->root->comp->seat;
   struct vt_surface_t *icon = seat ? seat->drag.icon : NULL;
   if (icon && icon->scene_node && vt_surface_effectively_mapped(icon))
-    _scene_node_accumulate_layers(scene, output, icon->scene_node, 0, 0, cull);
+    _scene_node_accumulate_layers(scene, output, icon->scene_node, 0, 0);
 }
 
 static bool _scene_add_opaque_coverage(const struct vt_output_layer_state_t *layer,
@@ -425,6 +430,7 @@ static int _scene_compare_occlusion(const void *a, const void *b) {
 
 static void _scene_update_occlusion(const struct vt_scene_t *scene,
                                     struct vt_output_t *output) {
+  output->scene_cache_valid = false;
   for (size_t i = 0; i < output->scene_occlusion_count; i++)
     pixman_region32_fini(&output->scene_occlusion[i].covered);
 
@@ -472,7 +478,7 @@ static void _scene_update_occlusion(const struct vt_scene_t *scene,
     qsort(output->scene_occlusion, output->scene_occlusion_count,
           sizeof(*output->scene_occlusion), _scene_compare_occlusion);
 
-  output->scene_occlusion_valid = true;
+  output->scene_cache_valid = true;
 
 finish:
   pixman_region32_fini(&opaque);
@@ -481,7 +487,7 @@ finish:
 
 static const struct vt_scene_occlusion_t *
 _scene_find_occlusion(const struct vt_output_t *output, const struct vt_surface_t *surf) {
-  if (!surf || !output->scene_occlusion_valid || !output->scene_occlusion_count)
+  if (!surf || !output->scene_cache_valid || !output->scene_occlusion_count)
     return NULL;
 
   struct vt_scene_occlusion_t key = {.surface = (uintptr_t)surf};
@@ -489,26 +495,10 @@ _scene_find_occlusion(const struct vt_output_t *output, const struct vt_surface_
                  sizeof(key), _scene_compare_occlusion);
 }
 
-static const struct vt_scene_occlusion_t *
-_scene_get_occlusion(struct vt_output_t *output, const struct vt_surface_t *surf) {
-  if (!surf || !surf->comp->scene)
-    return NULL;
-
-  if (!output->scene_occlusion_valid) {
-    struct vt_scene_t scene = {.root = surf->comp->scene->root,
-                               .renderer = surf->comp->scene->renderer};
-    _scene_accumulate_layers(&scene, output, false);
-    _scene_update_occlusion(&scene, output);
-    free(scene.layers);
-  }
-
-  return _scene_find_occlusion(output, surf);
-}
-
 static void _scene_cull_layers(struct vt_scene_t *scene, struct vt_output_t *output) {
   _scene_update_occlusion(scene, output);
 
-  if (!output->scene_occlusion_valid || !output->scene_occlusion_count)
+  if (!output->scene_cache_valid || !output->scene_occlusion_count)
     return;
 
   size_t kept = 0;
@@ -525,6 +515,70 @@ static void _scene_cull_layers(struct vt_scene_t *scene, struct vt_output_t *out
   }
 
   scene->n_layers = kept;
+}
+
+static bool _scene_collect_output_layers(struct vt_scene_t *scene,
+                                         struct vt_output_t *output) {
+  VT_PROFILE_SCOPE();
+  struct vt_scene_t collected = {
+      .root = scene->root,
+      .renderer = scene->renderer,
+      .layers = output->scene_layers,
+      .layers_cap = output->scene_layer_capacity,
+  };
+
+  output->scene_cache_valid = false;
+  _scene_accumulate_layers(&collected, output);
+  if (!collected.layers_failed)
+    _scene_cull_layers(&collected, output);
+
+  output->scene_layers = collected.layers;
+  output->scene_layer_capacity = collected.layers_cap;
+  output->scene_layer_count = collected.layers_failed ? 0 : collected.n_layers;
+
+  /* buffer uses can disappear on the next commit, so only keep their slots */
+  for (size_t i = 0; i < output->scene_layer_count; i++)
+    output->scene_layers[i].use = NULL;
+
+  return !collected.layers_failed;
+}
+
+static const struct vt_scene_occlusion_t *
+_scene_get_occlusion(struct vt_output_t *output, const struct vt_surface_t *surf) {
+  if (!surf || !surf->comp->scene)
+    return NULL;
+
+  if (!output->scene_cache_valid)
+    _scene_collect_output_layers(surf->comp->scene, output);
+
+  return _scene_find_occlusion(output, surf);
+}
+
+static bool _scene_load_output_layers(struct vt_scene_t *scene,
+                                      struct vt_output_t *output) {
+  VT_PROFILE_SCOPE();
+  if (!output->scene_cache_valid &&
+      !_scene_collect_output_layers(scene, output))
+    return false;
+
+  if (scene->layers_cap < output->scene_layer_count) {
+    struct vt_output_layer_state_t *layers =
+        realloc(scene->layers, output->scene_layer_count * sizeof(*layers));
+    if (!layers)
+      return false;
+
+    scene->layers = layers;
+    scene->layers_cap = output->scene_layer_count;
+  }
+
+  /* the backend can change acceptance on each frame */
+  scene->n_layers = output->scene_layer_count;
+  for (size_t i = 0; i < scene->n_layers; i++) {
+    scene->layers[i] = output->scene_layers[i];
+    scene->layers[i].use = *scene->layers[i].use_source;
+  }
+
+  return true;
 }
 
 static bool _scene_clear_is_fallback(struct vt_scene_t  *scene,
@@ -978,7 +1032,6 @@ bool vt_scene_node_reparent(struct vt_compositor_t *c,
   if (!vt_scene_node_add_child(c, new_parent, node))
     return false;
 
-  vt_scene_node_mark_geometry_dirty(node);
   vt_scene_node_damage_whole(c, node);
   _scene_node_update_surface_feedback(node);
   vt_scene_node_schedule_surface_outputs(node);
@@ -1004,6 +1057,7 @@ bool vt_scene_node_add_child(struct vt_compositor_t *c,
 
   node->childs[node->child_count++] = child;
   child->parent = node;
+  vt_scene_node_mark_geometry_dirty(child);
   vt_scene_invalidate_visibility(c);
 
   return true;
@@ -1025,7 +1079,6 @@ bool vt_scene_node_remove_child(struct vt_scene_node_t *parent,
       parent->childs[j] = parent->childs[j + 1];
 
     parent->child_count--;
-    vt_scene_invalidate_visibility(parent->comp);
 
     if (parent->child_count == 0) {
       free(parent->childs);
@@ -1033,9 +1086,12 @@ bool vt_scene_node_remove_child(struct vt_scene_node_t *parent,
       parent->childs = NULL;
     }
 
-    if (child->parent == parent)
+    if (child->parent == parent) {
       child->parent = NULL;
+      vt_scene_node_mark_geometry_dirty(child);
+    }
 
+    vt_scene_invalidate_visibility(parent->comp);
     return true;
   }
 
@@ -1089,17 +1145,14 @@ struct vt_scene_t *vt_scene_create(struct vt_renderer_t   *renderer,
   return scene;
 }
 
-void vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output) {
+bool vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
   assert(scene && scene->renderer && output);
   scene->n_layers = 0;
   output->frame_rendered = false;
 
-  bool have_occlusion = output->scene_occlusion_valid;
-  _scene_accumulate_layers(scene, output,
-                           have_occlusion && output->scene_occlusion_count != 0);
-  if (!have_occlusion)
-    _scene_cull_layers(scene, output);
+  if (!_scene_load_output_layers(scene, output))
+    return false;
 
   bool reused = output->backend->impl.reuse_output_layers &&
                 output->backend->impl.reuse_output_layers(
@@ -1157,19 +1210,21 @@ void vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output) {
     }
 
     const struct rn_damage_t damage = {.rects = regions, .count = count};
+    /* the backend still handles a prepared frame if rendering fails */
     if (!r->impl.begin_frame(r, output, &damage))
-      return;
+      return true;
 
     _composite_pass(scene, output);
 
     if (!r->impl.end_frame(r, output))
-      return;
+      return true;
   }
 
   output->had_scanout_layers = has_scanout;
 
   pixman_region32_clear(&output->damage);
   output->needs_repaint = false;
+  return true;
 }
 
 static bool _surface_accepts_input(struct vt_surface_t *surf, double sx,
@@ -1306,11 +1361,11 @@ void vt_scene_node_set_position(struct vt_scene_node_t *node, int32_t x,
     return;
 
   vt_scene_node_damage_whole(node->comp, node);
-  vt_scene_invalidate_visibility(node->comp);
   node->x = x;
   node->y = y;
 
   vt_scene_node_mark_geometry_dirty(node);
+  vt_scene_invalidate_visibility(node->comp);
   vt_scene_node_damage_whole(node->comp, node);
   _scene_node_update_surface_feedback(node);
   vt_scene_node_schedule_surface_outputs(node);
@@ -1426,16 +1481,16 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
 }
 
 void vt_scene_invalidate_visibility(struct vt_compositor_t *comp) {
-  vt_proto_idle_notify_visibility_changed(comp->seat);
-
   /* we cover both old and new subtree visibility, including unmapped children.
    */
   struct vt_output_t *output;
   wl_list_for_each(output, &comp->outputs, link_global)
-    output->scene_occlusion_valid = false;
+    output->scene_cache_valid = false;
+
+  vt_proto_idle_notify_visibility_changed(comp->seat);
 }
 
-void vt_scene_output_finish_occlusion(struct vt_output_t *output) {
+void vt_scene_output_finish_cache(struct vt_output_t *output) {
   for (size_t i = 0; i < output->scene_occlusion_count; i++)
     pixman_region32_fini(&output->scene_occlusion[i].covered);
 
@@ -1443,7 +1498,11 @@ void vt_scene_output_finish_occlusion(struct vt_output_t *output) {
   output->scene_occlusion = NULL;
   output->scene_occlusion_count = 0;
   output->scene_occlusion_capacity = 0;
-  output->scene_occlusion_valid = false;
+  free(output->scene_layers);
+  output->scene_layers = NULL;
+  output->scene_layer_count = 0;
+  output->scene_layer_capacity = 0;
+  output->scene_cache_valid = false;
 }
 
 bool vt_scene_surface_occluded_on_output(struct vt_surface_t *surf,
@@ -1499,7 +1558,7 @@ bool vt_scene_surface_visible(struct vt_surface_t *surf) {
     if (!vt_util_box_intersects_output(&bounds, output))
       continue;
 
-    _scene_accumulate_layers(&scene, output, false);
+    _scene_accumulate_layers(&scene, output);
     if (vt_scene_frame_surface_visible(&scene, surf)) {
       visible = true;
       break;

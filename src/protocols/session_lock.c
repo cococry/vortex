@@ -169,6 +169,7 @@ static void _session_lock_surface_retire(struct vt_session_lock_surface_t *surfa
 
   surf->role.data = NULL;
   output->lock_surface = NULL;
+  output->scene_cache_valid = false;
   surface->surf = NULL;
   surface->output = NULL;
   wl_list_remove(&surface->surface_destroy.link);
@@ -345,6 +346,7 @@ static void _session_lock_get_surface(struct wl_client *client, struct wl_resour
   surface->surf = surf;
   surface->output = output;
   output->lock_surface = surface;
+  output->scene_cache_valid = false;
   wl_list_init(&surface->configures);
   vt_surface_set_role(surf, &lock_role, surface);
   wl_resource_set_implementation(resource, &surface_impl, surface,
@@ -402,6 +404,7 @@ static void _session_lock_unlock(struct wl_client *client, struct wl_resource *r
   comp->seat->implicit_grab.origin = NULL;
   wl_resource_destroy(res);
   comp->session_lock.active = false;
+  vt_scene_invalidate_visibility(comp);
   vt_window_manager_restore_focus(&comp->wm);
   vt_window_manager_repick_pointer(&comp->wm);
 }

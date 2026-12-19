@@ -241,17 +241,29 @@ bool _egl_gl_import_buffer_shm(struct vt_renderer_t *r, struct vt_shm_attr_t *a,
       (uint64_t)stride < (uint64_t)width * 4 || (stride % 4) != 0)
     return false;
 
-  void *data = a->data;
-
   bool need_buf_regen = egl_buf->tex.id == 0 ||
                         egl_buf->tex.width != (uint32_t)width ||
                         egl_buf->tex.height != (uint32_t)height;
+  bool format_changed = egl_buf->shm_format != fmt;
 
-  /* skip gl work when the cached shm texture is unchanged */
-  if (!need_buf_regen && egl_buf->rn_img_registered &&
-      egl_buf->shm_format == fmt && damage &&
-      !pixman_region32_not_empty(damage))
-    return true;
+  /* a format change can make the old texture's alpha bytes invalid */
+  int x = 0, y = 0, upload_width = width, upload_height = height;
+  if (!need_buf_regen && !format_changed && egl_buf->rn_img_registered &&
+      damage) {
+    if (!pixman_region32_not_empty(damage))
+      return true;
+
+    const pixman_box32_t *box = pixman_region32_extents(damage);
+    x = VT_MAX(0, box->x1);
+    y = VT_MAX(0, box->y1);
+    int right = VT_MIN(width, box->x2);
+    int bottom = VT_MIN(height, box->y2);
+    if (right <= x || bottom <= y)
+      return true;
+
+    upload_width = right - x;
+    upload_height = bottom - y;
+  }
 
   if (egl_buf->tex.id == 0) {
     VT_TRACE(r->comp->log,
@@ -265,57 +277,44 @@ bool _egl_gl_import_buffer_shm(struct vt_renderer_t *r, struct vt_shm_attr_t *a,
       return false;
   }
 
-  GLint old_texture = 0;
-  glGetIntegerv(GL_TEXTURE_BINDING_2D, &old_texture);
+  /* this context belongs to the renderer and Runara binds its draw textures */
   glBindTexture(GL_TEXTURE_2D, egl_buf->tex.id);
 
-  GLint old_unpack_alignment = 4, old_unpack_row_length = 0;
-  glGetIntegerv(GL_UNPACK_ALIGNMENT, &old_unpack_alignment);
-  glGetIntegerv(GL_UNPACK_ROW_LENGTH, &old_unpack_row_length);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
-
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A,
-                  fmt == WL_SHM_FORMAT_XRGB8888 ? GL_ONE : GL_ALPHA);
+  /* rows are four-byte aligned, which works with GL's default alignment of
+   * 4 and Runara's alignment of 1. leave the unpack row length at zero. */
+  int row_length = stride / 4;
+  bool set_row_length = upload_height > 1 && row_length != upload_width;
+  if (set_row_length)
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
 
   if (need_buf_regen) {
     glTexImage2D(GL_TEXTURE_2D, 0, internal_format, width, height, 0, format,
-                 type, data);
+                 type, a->data);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  } else if (!damage) {
-    /* update the texture in place */
-    VT_TRACE(r->comp->log,
-             "Updating full texture of SHM-backed buffer %p (%ix%i)",
-             (void *)egl_buf, width, height);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, format, type, data);
-  } else if (pixman_region32_not_empty(damage)) {
-    /* update only the box covering the damaged regions of the texture */
-
-    const pixman_box32_t *box = pixman_region32_extents(damage);
-    int                   x1 = VT_MAX(0, box->x1), y1 = VT_MAX(0, box->y1);
-    int x2 = VT_MIN(width, box->x2), y2 = VT_MIN(height, box->y2);
-
-    if (x2 > x1 && y2 > y1) {
-      VT_TRACE(r->comp->log,
-               "Updating only damaged section in texture of SHM-backed buffer "
-               "%p from %ix%i, (size: %ix%i)",
-               (void *)egl_buf, x1, y1, x2 - x1, y2 - y1);
-
-      const uint8_t *pixels =
-          (const uint8_t *)data + (size_t)y1 * stride + (size_t)x1 * 4;
-      glTexSubImage2D(GL_TEXTURE_2D, 0, x1, y1, x2 - x1, y2 - y1, format, type,
-                      pixels);
-    }
+  } else {
+    const uint8_t *pixels =
+        (const uint8_t *)a->data + (size_t)y * stride + (size_t)x * 4;
+    glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, upload_width, upload_height,
+                    format, type, pixels);
   }
 
-  GLenum upload_error = glGetError();
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, old_unpack_row_length);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, old_unpack_alignment);
-  glBindTexture(GL_TEXTURE_2D, (GLuint)old_texture);
+  if (need_buf_regen || format_changed)
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A,
+                    fmt == WL_SHM_FORMAT_XRGB8888 ? GL_ONE : GL_ALPHA);
+
+  if (set_row_length)
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+
+  GLenum upload_error;
+  {
+    VT_PROFILE_SCOPE_NAMED("EGL: SHM upload error check");
+    upload_error = glGetError();
+  }
+
   if (upload_error != GL_NO_ERROR) {
     VT_ERROR(r->comp->log, "SHM texture upload failed: GL 0x%x", upload_error);
     return false;

@@ -42,5 +42,5 @@ void vt_comp_schedule_repaint(struct vt_compositor_t *c,
 void vt_comp_schedule_cursor_commit(struct vt_compositor_t *c,
                                     struct vt_output_t     *output);
 
-void vt_comp_repaint_scene(struct vt_compositor_t *c,
+bool vt_comp_repaint_scene(struct vt_compositor_t *c,
                            struct vt_output_t     *output);

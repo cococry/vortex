@@ -67,6 +67,7 @@ struct vt_scene_t {
   struct vt_output_layer_state_t *layers;
   size_t                          n_layers;
   size_t                          layers_cap;
+  bool                            layers_failed;
 
   struct vt_scene_node_t *root;
   struct vt_renderer_t   *renderer;
@@ -120,7 +121,8 @@ void vt_scene_node_raise_to_top(struct vt_scene_node_t *node);
 struct vt_scene_t *vt_scene_create(struct vt_renderer_t   *renderer,
                                    struct vt_scene_node_t *root);
 
-void vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output);
+/* Returns whether the layer list was prepared for the backend. */
+bool vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output);
 
 struct vt_surface_t *vt_scene_surface_at(struct vt_scene_t *scene, double x,
                                          double y);
@@ -144,7 +146,7 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
                                                  struct vt_scene_node_t *node);
 
 void vt_scene_invalidate_visibility(struct vt_compositor_t *comp);
-void vt_scene_output_finish_occlusion(struct vt_output_t *output);
+void vt_scene_output_finish_cache(struct vt_output_t *output);
 bool vt_scene_surface_occluded_on_output(struct vt_surface_t *surf,
                                          struct vt_output_t *output);
 
