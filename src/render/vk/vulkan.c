@@ -93,6 +93,7 @@ struct vt_vk_backend_state_t {
   struct wl_array               formats;
   struct wl_list                surface_textures;
   struct rn_vk_native_handles_t native;
+  rn_color_t                    deferred_color;
   bool                          external;
   void                         *native_display;
   bool                          vsync, active, failed;
@@ -1302,13 +1303,15 @@ void renderer_clear_color_buffer_vk(struct vt_renderer_t *r,
 
   struct vt_vk_backend_state_t *vk = r->user_data;
 
-  if (vk->active && vk->output == output)
-    _vk_runara_check(
-        r,
-        rn_clear_color(
-            r->runara,
-            ((struct vk_output_t *)output->user_data_render)->clear_color),
-        "rn_clear_color");
+  if (!vk->active || vk->output != output)
+    return;
+
+  rn_color_t color = ((struct vk_output_t *)output->user_data_render)->clear_color;
+  vk->deferred_color = color;
+  if (vt_renderer_defer_clear(r))
+    return;
+
+  _vk_runara_check(r, rn_clear_color(r->runara, color), "rn_clear_color");
 }
 
 bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
@@ -1372,7 +1375,7 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
 
 static bool _vk_draw_use(struct vt_renderer_t *r, struct vt_output_t *output,
                          struct vt_buffer_use_t *use, const float uv[4],
-                         bool swap_uv_axes, float alpha, struct vt_box_t *dst) {
+                         bool swap_uv_axes, float alpha, bool opaque, struct vt_box_t *dst) {
   VT_PROFILE_SCOPE();
   if (!r || !r->user_data || !use || !dst)
     return false;
@@ -1397,10 +1400,16 @@ static bool _vk_draw_use(struct vt_renderer_t *r, struct vt_output_t *output,
   struct rn_image_t image = texture->rn;
   memcpy(image.uv, uv, sizeof(image.uv));
   image.swap_uv_axes = swap_uv_axes;
+  image.opaque = image.opaque || opaque;
   struct rn_rect_t rect = {dst->x, dst->y, dst->width, dst->height};
   rn_color_t       tint = {1, 1, 1, alpha};
-  return _vk_runara_check(r, rn_draw_texture(r->runara, &image, rect, tint),
-                          "rn_draw_texture");
+  if (!_vk_runara_check(r, rn_draw_texture(r->runara, &image, rect, tint), "rn_draw_texture"))
+    return false;
+
+  if (image.opaque && alpha == 1.0f)
+    vt_renderer_cover_clear(r, dst);
+
+  return true;
 }
 
 void renderer_draw_buffer_vk(struct vt_renderer_t   *r,
@@ -1415,7 +1424,7 @@ void renderer_draw_buffer_vk(struct vt_renderer_t   *r,
                  (float)src->y / use->buf->height,
                  (float)(src->x + src->width) / use->buf->width,
                  (float)(src->y + src->height) / use->buf->height};
-  _vk_draw_use(r, output, use, uv, false, 1.0f, dst);
+  _vk_draw_use(r, output, use, uv, false, 1.0f, false, dst);
 }
 
 void renderer_draw_surface_vk(struct vt_renderer_t *r,
@@ -1429,8 +1438,11 @@ void renderer_draw_surface_vk(struct vt_renderer_t *r,
 
   float uv[4];
   bool swap_uv_axes = vt_surface_texture_uv(surface, src, uv);
+  pixman_box32_t bounds = {0, 0, surface->applied.width, surface->applied.height};
+  bool opaque = pixman_region32_contains_rectangle(&surface->applied.opaque_region,
+                                                   &bounds) == PIXMAN_REGION_IN;
   if (!_vk_draw_use(r, output, surface->current_buf_use, uv, swap_uv_axes,
-                    vt_surface_alpha(surface), dst))
+                    vt_surface_alpha(surface), opaque, dst))
     return;
 
   vt_output_track_presented_surface(output, surface);
@@ -1472,6 +1484,9 @@ bool renderer_end_frame_vk(struct vt_renderer_t *r,
   VT_PROFILE_SCOPE();
   struct vt_vk_backend_state_t *vk = r->user_data;
   bool                          skipped = rn_frame_skipped(r->runara);
+  if (vt_renderer_finish_clear(r))
+    _vk_runara_check(r, rn_clear_color(r->runara, vk->deferred_color), "rn_clear_color");
+
   bool ended = _vk_runara_check(r, rn_end(r->runara), "rn_end");
   vk->active = false;
   vk->output = NULL;

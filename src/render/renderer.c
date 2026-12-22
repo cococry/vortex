@@ -21,6 +21,7 @@
  */
 
 #include "renderer.h"
+#include <runara/runara.h>
 #include "config.h"
 #include "core/util.h"
 
@@ -33,6 +34,49 @@
 #endif
 
 #define _SUBSYS_NAME "RENDERER"
+
+bool vt_renderer_defer_clear(struct vt_renderer_t *r) {
+  if (r->comp->session_lock.active || r->deferred_clear)
+    return false;
+
+  /* rn_end submits the queued quads, so opaque draws can cover the clear
+   * before we have to issue it. start with this back buffer's repair. */
+  r->deferred_clear = true;
+  r->clear_region_valid = true;
+  pixman_region32_init(&r->remaining_clear);
+  struct rn_damage_rect_t repair;
+  for (size_t i = 0; rn_get_frame_damage_rect(r->runara, i, &repair); i++) {
+    if (!pixman_region32_union_rect(&r->remaining_clear, &r->remaining_clear,
+                                    repair.x, repair.y, repair.width, repair.height)) {
+      r->clear_region_valid = false;
+      break;
+    }
+  }
+
+  return true;
+}
+
+void vt_renderer_cover_clear(struct vt_renderer_t *r, const struct vt_box_t *dst) {
+  if (!r->deferred_clear || !r->clear_region_valid ||
+      !pixman_region32_not_empty(&r->remaining_clear))
+    return;
+
+  pixman_region32_t drawn;
+  pixman_region32_init_rect(&drawn, dst->x, dst->y, dst->width, dst->height);
+  r->clear_region_valid = pixman_region32_subtract(&r->remaining_clear,
+                                                  &r->remaining_clear, &drawn);
+  pixman_region32_fini(&drawn);
+}
+
+bool vt_renderer_finish_clear(struct vt_renderer_t *r) {
+  if (!r->deferred_clear)
+    return false;
+
+  bool needed = !r->clear_region_valid || pixman_region32_not_empty(&r->remaining_clear);
+  pixman_region32_fini(&r->remaining_clear);
+  r->deferred_clear = false;
+  return needed;
+}
 
 void vt_renderer_implement(struct vt_renderer_t       *renderer,
                            enum vt_rendering_backend_t backend) {

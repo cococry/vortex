@@ -115,10 +115,6 @@ struct egl_backend_state_t {
   bool     clear_color_valid;
   uint32_t clear_color;
 
-  bool              deferred_clear;
-  bool              clear_region_valid;
-  pixman_region32_t remaining_clear;
-
   // acquire fences seen at draw time, and how many had not signaled yet
   uint64_t fenced_draws, fence_pending_draws;
 
@@ -1717,24 +1713,8 @@ void renderer_set_clear_color_egl(struct vt_renderer_t *r,
 void renderer_clear_color_buffer_egl(struct vt_renderer_t *r,
                                      struct vt_output_t   *output) {
   VT_PROFILE_SCOPE();
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
-  if (!r->comp->session_lock.active && !egl->deferred_clear) {
-    /* rn_end submits the queued quads, so opaque draws can cover the clear
-     * before we have to issue it. start with this back buffer's repair. */
-    egl->deferred_clear = true;
-    egl->clear_region_valid = true;
-    pixman_region32_init(&egl->remaining_clear);
-    struct rn_damage_rect_t repair;
-    for (size_t i = 0; rn_get_frame_damage_rect(r->runara, i, &repair); i++) {
-      if (!pixman_region32_union_rect(&egl->remaining_clear, &egl->remaining_clear,
-                                      repair.x, repair.y, repair.width, repair.height)) {
-        egl->clear_region_valid = false;
-        break;
-      }
-    }
-
+  if (vt_renderer_defer_clear(r))
     return;
-  }
 
   (void)output;
   rn_result_t result = rn_clear_color_buffer(r->runara);
@@ -1840,15 +1820,8 @@ static bool _egl_draw_texture(struct vt_renderer_t *r,
   if (rn_draw_texture(r->runara, &image, rect, (rn_color_t){1, 1, 1, alpha}) != RN_OK)
     return false;
 
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
-  if (image.opaque && alpha == 1.0f && egl->deferred_clear && egl->clear_region_valid &&
-      pixman_region32_not_empty(&egl->remaining_clear)) {
-    pixman_region32_t drawn;
-    pixman_region32_init_rect(&drawn, dst_box->x, dst_box->y, dst_box->width, dst_box->height);
-    egl->clear_region_valid = pixman_region32_subtract(&egl->remaining_clear,
-                                                       &egl->remaining_clear, &drawn);
-    pixman_region32_fini(&drawn);
-  }
+  if (image.opaque && alpha == 1.0f)
+    vt_renderer_cover_clear(r, dst_box);
 
   return true;
 }
@@ -2037,15 +2010,10 @@ bool renderer_end_frame_egl(struct vt_renderer_t *r,
   struct egl_output_state_t  *egl_output = output->user_data_render;
 
   bool skipped = rn_frame_skipped(r->runara);
-  if (egl->deferred_clear) {
-    if (!egl->clear_region_valid || pixman_region32_not_empty(&egl->remaining_clear)) {
-      rn_result_t clear = rn_clear_color_buffer(r->runara);
-      if (clear != RN_OK)
-        VT_ERROR(r->comp->log, "rn_clear_color_buffer failed: %s", rn_result_to_str(clear));
-    }
-
-    pixman_region32_fini(&egl->remaining_clear);
-    egl->deferred_clear = false;
+  if (vt_renderer_finish_clear(r)) {
+    rn_result_t clear = rn_clear_color_buffer(r->runara);
+    if (clear != RN_OK)
+      VT_ERROR(r->comp->log, "rn_clear_color_buffer failed: %s", rn_result_to_str(clear));
   }
 
   rn_result_t result = rn_end(r->runara);

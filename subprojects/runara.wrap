@@ -1,7 +1,7 @@
 [wrap-git]
 directory = runara
 url = https://github.com/cococry/runara 
-revision = 5.5.0
+revision = 5.5.1
 depth = 1
 
 [provide]

@@ -98,11 +98,18 @@ struct vt_renderer_t {
   struct vt_backend_t *backend;
   struct rn_state_t   *runara;
 
+  bool              deferred_clear, clear_region_valid;
+  pixman_region32_t remaining_clear;
+
   uint32_t _desired_render_buffer_format;
   dev_t    device;
 
   struct wl_list buffer_attachments;
 };
+
+bool vt_renderer_defer_clear(struct vt_renderer_t *r);
+void vt_renderer_cover_clear(struct vt_renderer_t *r, const struct vt_box_t *dst);
+bool vt_renderer_finish_clear(struct vt_renderer_t *r);
 
 void vt_renderer_implement(struct vt_renderer_t       *renderer,
                            enum vt_rendering_backend_t backend);
