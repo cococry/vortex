@@ -30,8 +30,15 @@ import subprocess
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
+def build_output_info(build):
+    build.mkdir(parents=True, exist_ok=True)
+    flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'wayland-client'], text=True).split()
+    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', str(HERE/'output-info.c'), '-o', str(build/'output-info'), *flags], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output-info-only', action='store_true')
     parser.add_argument('--configure-only', action='store_true')
     parser.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
@@ -40,6 +47,9 @@ def main():
     original = ROOT / 'subprojects/tracy'
     source = HERE.parent / '.cache/tracy-source'
     build = HERE.parent / '.cache/tools'
+    if args.output_info_only:
+        build_output_info(build)
+        return
     if not (original / 'server/TracyWorker.cpp').exists():
         parser.error('subprojects/tracy is missing; configure the profiling-enabled Vortex build first')
     directories = ['server', 'public', 'getopt', 'csvexport', 'capture', 'cmake']
@@ -71,8 +81,7 @@ def main():
         raise RuntimeError('Tracy capture source changed: review the one-stream compression patch')
     capture.write_text(text.replace(old, 'tracy::FileCompression::Zstd, 3, 1'))
     subprocess.run(['cmake', '-S', str(HERE), '-B', str(build), '-DTRACY_SOURCE=' + str(source)], check=True)
-    flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'wayland-client'], text=True).split()
-    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', str(HERE/'output-info.c'), '-o', str(build/'output-info'), *flags], check=True)
+    build_output_info(build)
     if not args.configure_only:
         subprocess.run(['cmake', '--build', str(build), '--parallel', str(args.jobs)], check=True)
         stamp.write_text(fingerprint)

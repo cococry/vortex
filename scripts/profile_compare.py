@@ -60,7 +60,9 @@ def arguments(argv=None):
     parser.add_argument('--output', metavar='DIR', type=Path, help='Results directory')
     parser.add_argument('-j', '--jobs', metavar='N', type=int, default=os.cpu_count() or 1, help='Parallel build jobs')
     parser.add_argument('--no-build', action='store_true', help='Skip compilation')
-    parser.add_argument('--detailed', action='store_true', help='Trace individual functions')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--release-only', action='store_true', help='Compare release builds only')
+    mode.add_argument('--detailed', action='store_true', help='Trace individual functions')
     parser.add_argument('--width', metavar='PX', type=int, default=1024, help='X11 window width (default: 1024)')
     parser.add_argument('--height', metavar='PX', type=int, default=768, help='X11 window height (default: 768)')
     parser.add_argument('workload', metavar='SCRIPT', nargs=argparse.REMAINDER, help='Bash workload and arguments')
@@ -459,30 +461,34 @@ def summarize(runs, output):
     for kind in sorted({r['compositor'] for _, r in runs}):
         profiled = [r for _, r in runs if r['compositor'] == kind and r['mode'] == 'profiled']
         release = [r for _, r in runs if r['compositor'] == kind and r['mode'] == 'release']
-        count = sum(r['frame_count'] for r in profiled)
-        rows.append(dict(compositor=kind, renderer=profiled[0]['renderer'],
-                         gpu_us_per_frame_stage=gpu_rate(profiled, per_frame=True),
-                         profiled_gpu_ms_per_second=gpu_rate(profiled),
-                         release_gpu_ms_per_second=gpu_rate(release),
-                         mean_frame_us=sum(r['frame_total_ns'] for r in profiled) / count / 1000 if count else None,
-                         profiled_cpu_percent=100 * sum(r['cpu_seconds'] for r in profiled) / sum(r['wall_seconds'] for r in profiled),
-                         release_cpu_percent=100 * sum(r['cpu_seconds'] for r in release) / sum(r['wall_seconds'] for r in release),
-                         profiled_frame_stages_per_second=count / sum(r['wall_seconds'] for r in profiled), frame_samples=count))
+        row = dict(compositor=kind, renderer=release[0]['renderer'],
+                   release_gpu_ms_per_second=gpu_rate(release),
+                   release_cpu_percent=100 * sum(r['cpu_seconds'] for r in release) / sum(r['wall_seconds'] for r in release))
+        if profiled:
+            count = sum(r['frame_count'] for r in profiled)
+            seconds = sum(r['wall_seconds'] for r in profiled)
+            row.update(gpu_us_per_frame_stage=gpu_rate(profiled, per_frame=True),
+                       profiled_gpu_ms_per_second=gpu_rate(profiled),
+                       mean_frame_us=sum(r['frame_total_ns'] for r in profiled) / count / 1000 if count else None,
+                       profiled_cpu_percent=100 * sum(r['cpu_seconds'] for r in profiled) / seconds,
+                       profiled_frame_stages_per_second=count / seconds, frame_samples=count)
+        rows.append(row)
 
-    def number(value):
-        return f'{value:.2f}' if value is not None else 'n/a'
-
-    table = ['| Compositor | Renderer | Mean frame (profiled, us) | CPU profiled (%) | CPU release (%) | Frame stages/s | GPU/stage (profiled, us) | GPU profiled (ms/s) | GPU release (ms/s) |',
-             '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
+    columns = [('compositor', 'Compositor'), ('renderer', 'Renderer'), ('mean_frame_us', 'Mean frame (profiled, us)'),
+               ('profiled_cpu_percent', 'CPU profiled (%)'), ('release_cpu_percent', 'CPU release (%)'),
+               ('profiled_frame_stages_per_second', 'Frame stages/s'), ('gpu_us_per_frame_stage', 'GPU/stage (profiled, us)'),
+               ('profiled_gpu_ms_per_second', 'GPU profiled (ms/s)'), ('release_gpu_ms_per_second', 'GPU release (ms/s)')]
+    columns = [(key, title) for key, title in columns if key in rows[0]]
+    table = ['| ' + ' | '.join(title for _, title in columns) + ' |',
+             '| ' + ' | '.join(['---', '---'] + ['---:'] * (len(columns) - 2)) + ' |']
     for row in rows:
-        table.append(f"| {row['compositor']} | {row['renderer']} | {number(row['mean_frame_us'])} | "
-                     f"{row['profiled_cpu_percent']:.2f} | {row['release_cpu_percent']:.2f} | "
-                     f"{row['profiled_frame_stages_per_second']:.2f} | {number(row['gpu_us_per_frame_stage'])} | "
-                     f"{number(row['profiled_gpu_ms_per_second'])} | {number(row['release_gpu_ms_per_second'])} |")
+        values = [row[key] for key, _ in columns]
+        cells = ['n/a' if v is None else f'{v:.2f}' if isinstance(v, float) else str(v) for v in values]
+        table.append('| ' + ' | '.join(cells) + ' |')
     text = '\n'.join(table) + '\n\nCPU is percent of one logical core. Release builds contain no Tracy.\n'
-    text += 'Mean frame time uses coarse profiled samples inside the workload window.\n'
-    text += ('GPU time sums compositor DRM engine time, including overlapping work. GPU/stage divides '
-             'that total by profiled frame stages. For n/a see gpu_error in run.json.\n')
+    if 'frame_samples' in rows[0]:
+        text += 'Mean frame time uses coarse profiled samples inside the workload window. GPU/stage divides engine time by profiled frame stages.\n'
+    text += 'GPU time sums compositor DRM engine time, including overlapping work. For n/a see gpu_error in run.json.\n'
     (output / 'summary.md').write_text(text)
     (output / 'summary.json').write_text(json.dumps(dict(results=rows, runs=[r for _, r in runs]), indent=2) + '\n')
     with (output / 'summary.csv').open('w') as stream:
@@ -493,9 +499,9 @@ def summarize(runs, output):
     print(f'Results: {output}', flush=True)
 
 
-def audit_release():
+def audit_release(compare_config):
     dwl = ROOT / 'profiling/dwl/dwl'
-    if (dwl / 'build-comparison/config.h').read_bytes() != (dwl / 'build-control/config.h').read_bytes():
+    if compare_config and (dwl / 'build-comparison/config.h').read_bytes() != (dwl / 'build-control/config.h').read_bytes():
         raise RuntimeError('dwl profiled/release config.h files differ; use the same configuration in both builds')
     for kind in ['vortex', 'dwl']:
         executable = binary(kind, 'release')
@@ -561,32 +567,40 @@ def main(argv=None):
     output = (args.output or ROOT / 'profiling/results' / time.strftime('compare-%Y%m%d-%H%M%S')).resolve()
     output.mkdir(parents=True, exist_ok=False)
     print(f'Backend: automatic ({backend}); renderer: {args.renderer}; results: {output}', flush=True)
+    modes = ['release'] if args.release_only else ['detailed'] if args.detailed else ['profiled', 'release']
+    build_modes = {'release': 'off', 'profiled': 'comparison', 'detailed': 'detailed'}
+    required_tools = ['output-info']
+    if not args.release_only:
+        required_tools.extend(['tracy-capture', 'tracy-csvexport'])
     try:
         with (output / 'build.log').open('w') as log:
             if not args.no_build:
-                for mode in (['detailed'] if args.detailed else ['comparison', 'off']):
-                    run_logged([sys.executable, str(ROOT / 'profiling/build.py'), '--mode', mode, '--jobs', str(args.jobs)],
+                for mode in modes:
+                    run_logged([sys.executable, str(ROOT / 'profiling/build.py'), '--mode', build_modes[mode], '--jobs', str(args.jobs)],
                                log, f'Compositor builds: {mode}')
-                run_logged([sys.executable, str(ROOT / 'profiling/tools/build.py'), '--jobs', str(args.jobs)],
-                           log, 'Capture/export tools')
-            audit = [sys.executable, str(ROOT / 'profiling/check_builds.py')]
-            if args.detailed:
-                audit.append('--detailed')
-            run_logged(audit, log, 'Tracy build audit')
+                tools_command = [sys.executable, str(ROOT / 'profiling/tools/build.py'), '--jobs', str(args.jobs)]
+                if args.release_only:
+                    tools_command.append('--output-info-only')
+                run_logged(tools_command, log, 'Profiling tools')
+            if not args.release_only:
+                audit = [sys.executable, str(ROOT / 'profiling/check_builds.py')]
+                if args.detailed:
+                    audit.append('--detailed')
+                run_logged(audit, log, 'Tracy build audit')
             if args.detailed:
                 dwl = ROOT / 'profiling/dwl/dwl'
                 baseline = dwl / 'build-comparison/config.h'
                 if baseline.is_file() and baseline.read_bytes() != (dwl / 'build-profiling/config.h').read_bytes():
                     raise RuntimeError('dwl coarse and detailed config.h files differ')
             else:
-                check_modes_cached(log)
-                audit_release()
-            for tool in ['tracy-capture', 'tracy-csvexport', 'output-info']:
+                if not args.release_only:
+                    check_modes_cached(log)
+                audit_release(compare_config=not args.release_only)
+            for tool in required_tools:
                 if not (TOOLS / tool).is_file():
                     raise RuntimeError(f'missing tool {tool}; run without --no-build')
         (output / 'workload.sh').write_bytes(Path(args.workload[0]).read_bytes())
         args.workload_hash = sha256(output / 'workload.sh')
-        modes = ['detailed'] if args.detailed else ['profiled', 'release']
         args.artifact_hashes = {f'{kind}-{mode}': sha256(binary(kind, mode))
                                 for kind in ['dwl', 'vortex'] for mode in modes}
         source = subprocess.run(['git', '-C', str(ROOT), 'diff', 'HEAD'], text=True, capture_output=True, check=True)
@@ -621,7 +635,8 @@ def main(argv=None):
                 export_events(directory)
             print(f'Results: {output}', flush=True)
         else:
-            print('Exporting coarse captures...', flush=True)
+            if not args.release_only:
+                print('Exporting coarse captures...', flush=True)
             summarize(runs, output)
     except BaseException as error:
         (output / 'FAILED.txt').write_text(str(error) + '\n')

@@ -48,7 +48,8 @@
 #include <wayland-egl.h>
 #include <wayland-server.h>
 
-#include <glad/glad.h>
+#define GL_GLEXT_PROTOTYPES
+#include <GL/gl.h>
 #include <runara/opengl.h>
 #include <runara/runara.h>
 
@@ -113,6 +114,10 @@ struct egl_backend_state_t {
   bool     has_gl_image_import_support;
   bool     clear_color_valid;
   uint32_t clear_color;
+
+  bool              deferred_clear;
+  bool              clear_region_valid;
+  pixman_region32_t remaining_clear;
 
   // acquire fences seen at draw time, and how many had not signaled yet
   uint64_t fenced_draws, fence_pending_draws;
@@ -340,6 +345,7 @@ bool _egl_gl_import_buffer_shm(struct vt_renderer_t *r, struct vt_shm_attr_t *a,
   egl_buf->rn_img.width = (uint32_t)width;
   egl_buf->rn_img.height = (uint32_t)height;
   egl_buf->shm_format = fmt;
+  egl_buf->rn_img.opaque = fmt == WL_SHM_FORMAT_XRGB8888;
 
   return true;
 }
@@ -512,6 +518,8 @@ bool _egl_gl_import_buffer_dmabuf(struct vt_renderer_t    *r,
     return false;
   }
 
+  bool opaque_format = a->format == DRM_FORMAT_XRGB8888 ||
+                       a->format == DRM_FORMAT_XBGR8888 || a->format == DRM_FORMAT_RGB565;
   GLenum image_error = glGetError();
   if (image_error == GL_NO_ERROR) {
     glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -520,7 +528,7 @@ bool _egl_gl_import_buffer_dmabuf(struct vt_renderer_t    *r,
     glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     image_error = glGetError();
 
-    if (a->format == _VT_GBM_FORMAT_XRGB8888) {
+    if (opaque_format) {
       glTexParameteri(target, GL_TEXTURE_SWIZZLE_A, GL_ONE);
     }
   }
@@ -560,6 +568,7 @@ bool _egl_gl_import_buffer_dmabuf(struct vt_renderer_t    *r,
   egl_buf->tex.width = (uint32_t)a->width;
   egl_buf->tex.height = (uint32_t)a->height;
   egl_buf->rn_img = new_rn_image;
+  egl_buf->rn_img.opaque = opaque_format;
   egl_buf->rn_img_registered = true;
 
   VT_TRACE(r->comp->log,
@@ -1708,6 +1717,25 @@ void renderer_set_clear_color_egl(struct vt_renderer_t *r,
 void renderer_clear_color_buffer_egl(struct vt_renderer_t *r,
                                      struct vt_output_t   *output) {
   VT_PROFILE_SCOPE();
+  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
+  if (!r->comp->session_lock.active && !egl->deferred_clear) {
+    /* rn_end submits the queued quads, so opaque draws can cover the clear
+     * before we have to issue it. start with this back buffer's repair. */
+    egl->deferred_clear = true;
+    egl->clear_region_valid = true;
+    pixman_region32_init(&egl->remaining_clear);
+    struct rn_damage_rect_t repair;
+    for (size_t i = 0; rn_get_frame_damage_rect(r->runara, i, &repair); i++) {
+      if (!pixman_region32_union_rect(&egl->remaining_clear, &egl->remaining_clear,
+                                      repair.x, repair.y, repair.width, repair.height)) {
+        egl->clear_region_valid = false;
+        break;
+      }
+    }
+
+    return;
+  }
+
   (void)output;
   rn_result_t result = rn_clear_color_buffer(r->runara);
   if (result != RN_OK)
@@ -1797,7 +1825,8 @@ bool renderer_begin_frame_egl(struct vt_renderer_t     *r,
 
 static bool _egl_draw_texture(struct vt_renderer_t *r,
                               struct vt_egl_buffer_t *egl_buf, const float uv[4],
-                              bool swap_uv_axes, float alpha, struct vt_box_t *dst_box) {
+                              bool swap_uv_axes, float alpha, bool opaque,
+                              struct vt_box_t *dst_box) {
   VT_PROFILE_SCOPE();
   if (egl_buf->tex.id == 0)
     return false;
@@ -1805,25 +1834,33 @@ static bool _egl_draw_texture(struct vt_renderer_t *r,
   struct rn_image_t image = egl_buf->rn_img;
   memcpy(image.uv, uv, sizeof(image.uv));
   image.swap_uv_axes = swap_uv_axes;
+  image.opaque = image.opaque || opaque;
 
-  rn_draw_texture(r->runara, &image,
-                  (struct rn_rect_t){.x = dst_box->x,
-                                     .y = dst_box->y,
-                                     .width = dst_box->width,
-                                     .height = dst_box->height},
-                  (rn_color_t){1.0f, 1.0f, 1.0f, alpha});
+  struct rn_rect_t rect = {dst_box->x, dst_box->y, dst_box->width, dst_box->height};
+  if (rn_draw_texture(r->runara, &image, rect, (rn_color_t){1, 1, 1, alpha}) != RN_OK)
+    return false;
+
+  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
+  if (image.opaque && alpha == 1.0f && egl->deferred_clear && egl->clear_region_valid &&
+      pixman_region32_not_empty(&egl->remaining_clear)) {
+    pixman_region32_t drawn;
+    pixman_region32_init_rect(&drawn, dst_box->x, dst_box->y, dst_box->width, dst_box->height);
+    egl->clear_region_valid = pixman_region32_subtract(&egl->remaining_clear,
+                                                       &egl->remaining_clear, &drawn);
+    pixman_region32_fini(&drawn);
+  }
 
   return true;
 }
 
 static bool _egl_draw_buffer(struct vt_renderer_t *r, struct vt_buffer_t *buf,
-                             const float uv[4], bool swap_uv_axes, float alpha,
+                             const float uv[4], bool swap_uv_axes, float alpha, bool opaque,
                              struct vt_box_t *dst_box) {
   VT_PROFILE_SCOPE();
   struct vt_buffer_attachment_t *attachment =
       vt_buffer_find_attachment(buf, r, &egl_buffer_attachment_impl);
   return attachment &&
-         _egl_draw_texture(r, attachment->data, uv, swap_uv_axes, alpha, dst_box);
+         _egl_draw_texture(r, attachment->data, uv, swap_uv_axes, alpha, opaque, dst_box);
 }
 
 void renderer_draw_buffer_egl(struct vt_renderer_t   *r,
@@ -1850,7 +1887,7 @@ void renderer_draw_buffer_egl(struct vt_renderer_t   *r,
                  (float)src_box->y / use->buf->height,
                  (float)(src_box->x + src_box->width) / use->buf->width,
                  (float)(src_box->y + src_box->height) / use->buf->height};
-  if (_egl_draw_texture(r, buffer, uv, false, 1.0f, dst_box))
+  if (_egl_draw_texture(r, buffer, uv, false, 1.0f, false, dst_box))
     _egl_track_rendered_buffer_use(output, use);
 }
 
@@ -1900,6 +1937,9 @@ void renderer_draw_surface_egl(struct vt_renderer_t *r,
   float uv[4];
   bool swap_uv_axes = vt_surface_texture_uv(surface, src_box, uv);
   float alpha = vt_surface_alpha(surface);
+  pixman_box32_t bounds = {0, 0, surface->applied.width, surface->applied.height};
+  bool opaque = pixman_region32_contains_rectangle(
+                    &surface->applied.opaque_region, &bounds) == PIXMAN_REGION_IN;
   struct vt_shm_attr_t shm = {0};
   if (vt_buffer_get_shm(buf, &shm)) {
     /* shm buffers get a per-surface texture that retains the shm buffer, beause
@@ -1913,7 +1953,7 @@ void renderer_draw_surface_egl(struct vt_renderer_t *r,
       return;
     texture->valid = true;
     pixman_region32_clear(&surface->applied.damage);
-    if (!_egl_draw_texture(r, &texture->buffer, uv, swap_uv_axes, alpha, dst_box))
+    if (!_egl_draw_texture(r, &texture->buffer, uv, swap_uv_axes, alpha, opaque, dst_box))
       return;
   } else {
     /* a later SHM commit must not reuse pixels from before this dmabuf, so we
@@ -1933,7 +1973,7 @@ void renderer_draw_surface_egl(struct vt_renderer_t *r,
       return;
     }
     pixman_region32_clear(&surface->applied.damage);
-    if (!_egl_draw_buffer(r, buf, uv, swap_uv_axes, alpha, dst_box))
+    if (!_egl_draw_buffer(r, buf, uv, swap_uv_axes, alpha, opaque, dst_box))
       return;
   }
 
@@ -1996,7 +2036,18 @@ bool renderer_end_frame_egl(struct vt_renderer_t *r,
   struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
   struct egl_output_state_t  *egl_output = output->user_data_render;
 
-  bool        skipped = rn_frame_skipped(r->runara);
+  bool skipped = rn_frame_skipped(r->runara);
+  if (egl->deferred_clear) {
+    if (!egl->clear_region_valid || pixman_region32_not_empty(&egl->remaining_clear)) {
+      rn_result_t clear = rn_clear_color_buffer(r->runara);
+      if (clear != RN_OK)
+        VT_ERROR(r->comp->log, "rn_clear_color_buffer failed: %s", rn_result_to_str(clear));
+    }
+
+    pixman_region32_fini(&egl->remaining_clear);
+    egl->deferred_clear = false;
+  }
+
   rn_result_t result = rn_end(r->runara);
   if (egl_output->gpu_query_active) {
     glEndQuery(GL_TIME_ELAPSED);

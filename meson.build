@@ -107,7 +107,7 @@ runara_backends = renderers
 
 runara_sp = subproject(
   'runara',
-  version: '>=5.0.0',
+  version: '>=5.4.0',
   default_options: [
     'backends=' + runara_backends,
     'examples=false',
@@ -457,6 +457,7 @@ endif
 # ============================================================
 
 conf_data = configuration_data()
+conf_data.set_quoted('VT_RUNARA_VERSION', runara_dep.version())
 
 conf_data.set(
   'prefix',

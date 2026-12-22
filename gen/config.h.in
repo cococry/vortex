@@ -4,6 +4,7 @@
 #define VORTEX_LIBDIR     "@libdir@"
 #define VORTEX_BACKEND_DIR "@libdir@/vortex/backends"
 
+#mesondefine VT_RUNARA_VERSION
 #mesondefine VT_HAS_OPENGL
 #mesondefine VT_HAS_VULKAN
 

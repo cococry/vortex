@@ -61,7 +61,7 @@ void vt_renderer_implement(struct vt_renderer_t       *renderer,
         .end_frame = renderer_end_frame_egl,
         .destroy = renderer_destroy_egl};
     VT_INFO(renderer->comp->log,
-            "Implemented OpenGL renderer (Runara 5.0.0, OpenGL 3.3 backend).");
+            "Implemented OpenGL renderer (Runara %s, OpenGL 3.3 backend).", VT_RUNARA_VERSION);
   }
 #endif
 #if VT_HAS_VULKAN
@@ -91,7 +91,7 @@ void vt_renderer_implement(struct vt_renderer_t       *renderer,
         .end_frame = renderer_end_frame_vk,
         .destroy = renderer_destroy_vk};
     VT_INFO(renderer->comp->log,
-            "Implemented Vulkan renderer (Runara 5.0.0, Vulkan backend).");
+            "Implemented Vulkan renderer (Runara %s, Vulkan backend).", VT_RUNARA_VERSION);
   }
 #elif !VT_HAS_OPENGL
 #error "No renderer is enabled."

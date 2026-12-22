@@ -27,7 +27,7 @@ p.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1)
 a=p.parse_args()
 if a.jobs < 1: p.error('--jobs must be positive')
 if a.mode=='off' and not (ROOT/'profiling/dwl/dwl/dwl.c').is_file():
- p.error('configure a profiling build first to download the pinned wlroots/dwl sources')
+ subprocess.run([sys.executable, str(ROOT/'profiling/prepare_wlroots.py')], check=True)
 directory=ROOT / {'comparison': 'build-comparison', 'detailed': 'build-profiling', 'off': 'build-control'}[a.mode]
 from build_support import configure, run_build
 options = dict(profiling=a.mode!='off', profiling_comparison=a.mode=='comparison',
