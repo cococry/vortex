@@ -137,7 +137,21 @@ For profiling and comparing the performance of a custom workload:
 ./scripts/profile-compare.sh --seconds 10 --repeats 1 -- ./workload.sh
 ```
 
-Simply create the script and provide its path to the compare script.
+Use the same workload with `--renderer opengl` (default) and `--renderer vulkan` to compare renderers.
+Each run samples [Linux DRM engine counters](https://docs.kernel.org/gpu/drm-usage-stats.html)
+from the compositor's `/proc/PID/fdinfo` before and after the workload. This needs no
+renderer hooks or compositor changes. Separate workload processes are excluded.
+
+- **GPU (ms/s)** sums engine time per second of workload in profiled and release builds.
+  Engines can run concurrently, so this can exceed 1000 ms/s.
+- **GPU/stage (us)** divides total profiled GPU time by the number of coarse frame stages.
+  This estimate includes uploads and other GPU work during the window. It cannot
+  measure individual frame latency or distinguish work still in flight at the boundaries.
+
+See `run.json` for per-device engine deltas in nanoseconds. Missing time counters,
+changed DRM clients or counter regressions produce `n/a` and a `gpu_error` reason.
+The summary pools repeats by duration or frame count and leaves a metric unavailable
+if any contributing run lacks GPU data.
 
 Example workload.sh: 
 ```bash

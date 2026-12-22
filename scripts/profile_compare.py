@@ -19,7 +19,6 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Run identical workloads in coarse-profiled and release dwl/Vortex builds."""
 import argparse
 import csv
 import ctypes
@@ -39,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'profiling'))
 from host_display import HostDisplay
 from process_cpu import ProcessCPU
+from process_gpu import ProcessGPU
 
 TOOLS = ROOT / 'profiling/.cache/tools'
 SCOPES = {'compare.frame', 'compare.client_commit'}
@@ -53,50 +53,17 @@ RENDER_ENV = (
 
 
 def arguments(argv=None):
-    parser = argparse.ArgumentParser(
-        prog='profile-compare.sh', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog='''Examples:
-  ./scripts/profile-compare.sh
-  ./scripts/profile-compare.sh --renderer vulkan -- ./workload.sh
-  ./scripts/profile-compare.sh --seconds 60 --repeats 3 -- ./workload.sh arg1
-  ./scripts/profile-compare.sh --no-build --seconds 10 --repeats 1
-
-The same Bash script and arguments run for --seconds in every compositor/build.
-The script may start/stop applications or exit while background children continue.
-Remaining children are stopped at the end of each run. A nonzero script exit fails
-the comparison. The default workload is weston-simple-dmabuf-egl.
-
-Workloads receive WAYLAND_DISPLAY and XDG_RUNTIME_DIR for the measured compositor,
-Wayland toolkit defaults, and PROFILE_COMPARE_WORKDIR (a fresh private directory).
-Use that directory for application profiles to avoid reusing an existing browser.
-DISPLAY is unset for workloads so clients cannot fall back to the host X server.
-Keep each workload deterministic and do not resize the compositor's host window.
-
-No backend is forced: inherited WAYLAND_DISPLAY/DISPLAY select Wayland/X11;
-without them the compositors select DRM (run from an active physical VT).
-DRM comparisons use each monitor's preferred mode for both compositors.
-Both builds use release optimization. Only the profiled build has coarse Tracy
-probes; release CPU is measured without Tracy. Mean frame time is from the coarse
-profiled runs. CPU includes all compositor threads and excludes client processes.
-Frame-stage rates describe instrumented work, not display presentation FPS.
-Use --detailed to capture function-level Tracy zones for both compositors.
-Use the default comparison runs for CPU and frame-stage measurements.
-OpenGL selects desktop GL in Vortex and GLES2 in wlroots.
-Builds default to one parallel job per CPU; override with --jobs.
-The capture/export tools have no GUI.
-Profiling configuration fetches the pinned, already-profiled wlroots/dwl checkout
-over SSH. Release-only Meson setup does not fetch it.
-''')
-    parser.add_argument('--renderer', choices=['opengl', 'vulkan'], default='opengl')
-    parser.add_argument('--seconds', type=float, default=30, help='Workload measurement window per run (default: 30)')
-    parser.add_argument('--repeats', type=int, default=3, help='Alternating repetitions of each compositor/build (default: 3)')
-    parser.add_argument('--output', type=Path, help='New output directory; default: profiling/results/compare-TIMESTAMP')
-    parser.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1, help='Parallel build jobs (default: CPU count)')
-    parser.add_argument('--no-build', action='store_true', help='Use existing binaries/tools; still audit profiling configuration')
-    parser.add_argument('--detailed', action='store_true', help='Capture function-level Tracy traces instead of the coarse and release runs')
-    parser.add_argument('--width', type=int, default=1024, help='X11 nested window width (default: 1024)')
-    parser.add_argument('--height', type=int, default=768, help='X11 nested window height (default: 768)')
-    parser.add_argument('workload', nargs=argparse.REMAINDER, help='-- SCRIPT [ARG ...]')
+    parser = argparse.ArgumentParser(prog='profile-compare.sh', usage='%(prog)s [options] [-- SCRIPT [ARG ...]]')
+    parser.add_argument('--renderer', choices=['opengl', 'vulkan'], default='opengl', help='Renderer (default: opengl)')
+    parser.add_argument('--seconds', metavar='N', type=float, default=30, help='Seconds per run (default: 30)')
+    parser.add_argument('--repeats', metavar='N', type=int, default=3, help='Runs per build (default: 3)')
+    parser.add_argument('--output', metavar='DIR', type=Path, help='Results directory')
+    parser.add_argument('-j', '--jobs', metavar='N', type=int, default=os.cpu_count() or 1, help='Parallel build jobs')
+    parser.add_argument('--no-build', action='store_true', help='Skip compilation')
+    parser.add_argument('--detailed', action='store_true', help='Trace individual functions')
+    parser.add_argument('--width', metavar='PX', type=int, default=1024, help='X11 window width (default: 1024)')
+    parser.add_argument('--height', metavar='PX', type=int, default=768, help='X11 window height (default: 768)')
+    parser.add_argument('workload', metavar='SCRIPT', nargs=argparse.REMAINDER, help='Bash workload and arguments')
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error('--jobs must be positive')
@@ -377,6 +344,7 @@ def acquire(args, kind, mode, repeat, output, reference):
                 return 'Timer resolution:' in capture_log.read_text(errors='replace')
             wait_until(connected, compositor, 'Tracy connection')
         clock = ProcessCPU(compositor.pid)
+        gpu = ProcessGPU(compositor.pid)
         cpu_start = clock.read()
         begin = time.monotonic_ns()
         workload = start(['bash', *args.workload], directory / 'workload.log', client_env, processes, files)
@@ -389,6 +357,7 @@ def acquire(args, kind, mode, repeat, output, reference):
             time.sleep(min(.05, max(0, (deadline - time.monotonic_ns()) / 1e9)))
         end = time.monotonic_ns()
         cpu_end = clock.read()
+        gpu_result = gpu.elapsed()
         if workload.poll() not in (None, 0):
             raise RuntimeError(f'workload exited with status {workload.returncode}')
         if host:
@@ -414,10 +383,14 @@ def acquire(args, kind, mode, repeat, output, reference):
                         cpu_clock_resolution=clock.resolution, wayland_display=display,
                         workload_exit_status=workload.poll())
         metadata['cpu_percent'] = 100 * metadata['cpu_seconds'] / metadata['wall_seconds']
+        metadata.update(gpu_result)
+        metadata['gpu_ms_per_second'] = gpu_rate([metadata])
         metadata['backend_library'] = str(module)
         metadata['backend_library_sha256'] = sha256(module)
         (directory / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
-        print(f"  {kind:6} {mode:8}: CPU {metadata['cpu_percent']:.2f}%", flush=True)
+        timing = (f"n/a ({metadata['gpu_error']})" if 'gpu_error' in metadata
+                  else f"{metadata['gpu_ms_per_second']:.2f} ms/s")
+        print(f"  {kind:6} {mode:8}: CPU {metadata['cpu_percent']:.2f}%, GPU {timing}", flush=True)
         return directory, metadata
     except (RuntimeError, subprocess.SubprocessError) as error:
         path = directory / 'compositor.log'
@@ -462,30 +435,54 @@ def export_events(directory):
     return events
 
 
+def gpu_rate(runs, per_frame=False):
+    if any(run['gpu_total_ns'] is None for run in runs):
+        return None
+
+    total = sum(run['gpu_total_ns'] for run in runs)
+    if per_frame:
+        frames = sum(run['frame_count'] for run in runs)
+        return total / frames / 1000 if frames else None
+
+    return total / sum(run['wall_seconds'] for run in runs) / 1e6
+
+
 def summarize(runs, output):
     for directory, result in runs:
         if result['mode'] != 'profiled':
             continue
         events = export_events(directory)
         result.update(frame_statistics(events, result['begin_ns'], result['end_ns']))
+        result['gpu_us_per_frame_stage'] = gpu_rate([result], per_frame=True)
         (directory / 'run.json').write_text(json.dumps(result, indent=2) + '\n')
     rows = []
-    for kind in ['dwl', 'vortex']:
+    for kind in sorted({r['compositor'] for _, r in runs}):
         profiled = [r for _, r in runs if r['compositor'] == kind and r['mode'] == 'profiled']
         release = [r for _, r in runs if r['compositor'] == kind and r['mode'] == 'release']
         count = sum(r['frame_count'] for r in profiled)
-        rows.append(dict(compositor=kind,
+        rows.append(dict(compositor=kind, renderer=profiled[0]['renderer'],
+                         gpu_us_per_frame_stage=gpu_rate(profiled, per_frame=True),
+                         profiled_gpu_ms_per_second=gpu_rate(profiled),
+                         release_gpu_ms_per_second=gpu_rate(release),
                          mean_frame_us=sum(r['frame_total_ns'] for r in profiled) / count / 1000 if count else None,
                          profiled_cpu_percent=100 * sum(r['cpu_seconds'] for r in profiled) / sum(r['wall_seconds'] for r in profiled),
                          release_cpu_percent=100 * sum(r['cpu_seconds'] for r in release) / sum(r['wall_seconds'] for r in release),
                          profiled_frame_stages_per_second=count / sum(r['wall_seconds'] for r in profiled), frame_samples=count))
-    table = ['| Compositor | Mean frame (profiled, us) | CPU profiled (%) | CPU release (%) | Frame stages/s |',
-             '| --- | ---: | ---: | ---: | ---: |']
+
+    def number(value):
+        return f'{value:.2f}' if value is not None else 'n/a'
+
+    table = ['| Compositor | Renderer | Mean frame (profiled, us) | CPU profiled (%) | CPU release (%) | Frame stages/s | GPU/stage (profiled, us) | GPU profiled (ms/s) | GPU release (ms/s) |',
+             '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
     for row in rows:
-        mean = f"{row['mean_frame_us']:.2f}" if row['mean_frame_us'] is not None else 'n/a'
-        table.append(f"| {row['compositor']} | {mean} | {row['profiled_cpu_percent']:.2f} | {row['release_cpu_percent']:.2f} | {row['profiled_frame_stages_per_second']:.2f} |")
-    text = '\n'.join(table) + '\n\nCPU is percent of one logical core; compositor processes only.\n'
-    text += 'Mean frame time uses coarse profiled samples inside the workload window. Release builds contain no Tracy.\n'
+        table.append(f"| {row['compositor']} | {row['renderer']} | {number(row['mean_frame_us'])} | "
+                     f"{row['profiled_cpu_percent']:.2f} | {row['release_cpu_percent']:.2f} | "
+                     f"{row['profiled_frame_stages_per_second']:.2f} | {number(row['gpu_us_per_frame_stage'])} | "
+                     f"{number(row['profiled_gpu_ms_per_second'])} | {number(row['release_gpu_ms_per_second'])} |")
+    text = '\n'.join(table) + '\n\nCPU is percent of one logical core. Release builds contain no Tracy.\n'
+    text += 'Mean frame time uses coarse profiled samples inside the workload window.\n'
+    text += ('GPU time sums compositor DRM engine time, including overlapping work. GPU/stage divides '
+             'that total by profiled frame stages. For n/a see gpu_error in run.json.\n')
     (output / 'summary.md').write_text(text)
     (output / 'summary.json').write_text(json.dumps(dict(results=rows, runs=[r for _, r in runs]), indent=2) + '\n')
     with (output / 'summary.csv').open('w') as stream:
@@ -508,7 +505,6 @@ def audit_release():
 
 
 def run_logged(command, log, label):
-    """Show subprocess progress immediately while retaining the result log."""
     print(f'[{label}]', flush=True)
     started = time.monotonic()
     env = os.environ.copy()
