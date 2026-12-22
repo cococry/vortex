@@ -18,14 +18,14 @@ while components like the desktop shell are intentionally abstracted away from i
 Make sure you have the required dependencies installed (debian packages shown):
 
 ```bash
-sudo apt install meson ninja-build libwayland-dev wayland-protocols libdrm-dev libgbm-dev libegl-dev libgl-dev libwayland-egl-backend-dev libinput-dev libudev-dev libxcursor-dev xcursor-themes libxkbcommon-dev libpixman-1-dev libseat-dev libliftoff-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libxcb-present-dev
+sudo apt install meson ninja-build libwayland-dev wayland-protocols libdrm-dev libgbm-dev libinput-dev libudev-dev libxcursor-dev xcursor-themes libxkbcommon-dev libpixman-1-dev libseat-dev libliftoff-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libxcb-present-dev libvulkan-dev libegl-dev libgl-dev libwayland-egl-backend-dev 
 ```
 
-For Vulkan rendering support, additionally install:
-
+Note that the list above includes all dependencies of every optional subsystem of vortex. Hard dependencies are: 
 ```bash
-sudo apt install libvulkan-dev
+sudo apt install meson ninja-build libwayland-dev wayland-protocols libxcursor-dev xcursor-themes libxkbcommon-dev libpixman-1-dev 
 ```
+
 
 Clone & build:
 ```bash
@@ -45,7 +45,7 @@ Vortex supports configuring which sink backends and rendering backends are built
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
 | `backends` | `drm`, `wayland`, `x11`, `all` | `all` | Specify which sink backends to build |
-| `renderers` | `opengl`, `vulkan`, `all` | `opengl` | Specify which rendering backends to build |
+| `renderers` | `opengl`, `vulkan`, `all` | `all` | Specify which rendering backends to build |
 | `profiling` | `true`, `false` | `false` | Build and link the Tracy client for CPU profiling |
 
 Simple test of vortex:
@@ -138,20 +138,13 @@ For profiling and comparing the performance of a custom workload:
 ```
 
 Use the same workload with `--renderer opengl` (default) and `--renderer vulkan` to compare renderers.
+
 Each run samples [Linux DRM engine counters](https://docs.kernel.org/gpu/drm-usage-stats.html)
-from the compositor's `/proc/PID/fdinfo` before and after the workload. This needs no
-renderer hooks or compositor changes. Separate workload processes are excluded.
+from the compositor's `/proc/PID/fdinfo` before and after the workload. Separate workload processes are excluded.
 
+This gives GPU profiling figures that the script reports:
 - **GPU (ms/s)** sums engine time per second of workload in profiled and release builds.
-  Engines can run concurrently, so this can exceed 1000 ms/s.
 - **GPU/stage (us)** divides total profiled GPU time by the number of coarse frame stages.
-  This estimate includes uploads and other GPU work during the window. It cannot
-  measure individual frame latency or distinguish work still in flight at the boundaries.
-
-See `run.json` for per-device engine deltas in nanoseconds. Missing time counters,
-changed DRM clients or counter regressions produce `n/a` and a `gpu_error` reason.
-The summary pools repeats by duration or frame count and leaves a metric unavailable
-if any contributing run lacks GPU data.
 
 Example workload.sh: 
 ```bash

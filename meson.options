@@ -13,7 +13,7 @@ option(
   'renderers',
   type: 'combo',
   choices: ['opengl', 'vulkan', 'all'],
-  value: 'opengl',
+  value: 'all',
   description: 'Rendering backends to build'
 )
 
