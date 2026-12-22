@@ -60,7 +60,6 @@ if get_option('profiling') or get_option('profiling_comparison')
   # We build tracy only if profiling is specifically enabled
   tracy_options = ['tracy_enable=true', 'cpp_std=c++17']
   if get_option('profiling_comparison')
-    # Match wlroots' shared -O2 client; detailed profiling keeps its defaults.
     tracy_options += ['default_library=shared', 'optimization=2']
   else
     tracy_options += ['default_library=static']
@@ -74,17 +73,6 @@ if get_option('profiling') or get_option('profiling_comparison')
     compile_args: true,
     includes: true,
   )
-  # This is a separate reference compositor, not a Vortex build dependency.
-  # Profiling configuration prepares its pinned sources; the comparison script
-  # builds them in parallel when requested. Release-only setup does not fetch it.
-  wlroots_prepare_args = [
-    files('profiling/prepare_wlroots.py'),
-  ]
-  if get_option('wrap_mode') == 'nodownload'
-    wlroots_prepare_args += ['--no-download']
-  endif
-  wlroots_prepared = run_command(find_program('python3'), wlroots_prepare_args, check: true)
-  message(wlroots_prepared.stdout().strip())
 endif
 
 if get_option('profiling') and not get_option('profiling_comparison')

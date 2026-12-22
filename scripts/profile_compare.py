@@ -27,9 +27,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import statistics
+import struct
 import subprocess
 import sys
 import time
@@ -52,9 +54,27 @@ RENDER_ENV = (
 )
 
 
+def executable_command(value):
+    path = shutil.which(value)
+    if path is None:
+        raise argparse.ArgumentTypeError(f'not an executable command: {value}')
+    return [str(Path(path).absolute())]
+
+
+class CompositorArgument(argparse.Action):
+    def __call__(self, parser, args, value, option_string=None):
+        if not args.compositor:
+            parser.error('--compositor-arg needs a preceding --compositor')
+        args.compositor[-1].append(value)
+
+
 def arguments(argv=None):
     parser = argparse.ArgumentParser(prog='profile-compare.sh', usage='%(prog)s [options] [-- SCRIPT [ARG ...]]')
-    parser.add_argument('--renderer', choices=['opengl', 'vulkan'], default='opengl', help='Renderer (default: opengl)')
+    parser.add_argument('--compositor', metavar='COMMAND', action='append', type=executable_command,
+                        help='Compare a Wayland compositor with Vortex (repeatable)')
+    parser.add_argument('--compositor-arg', metavar='ARG', action=CompositorArgument,
+                        help='Pass an argument to the preceding compositor')
+    parser.add_argument('--renderer', choices=['opengl', 'vulkan'], default='opengl', help='Vortex renderer (default: opengl)')
     parser.add_argument('--seconds', metavar='N', type=float, default=30, help='Seconds per run (default: 30)')
     parser.add_argument('--repeats', metavar='N', type=int, default=3, help='Runs per build (default: 3)')
     parser.add_argument('--output', metavar='DIR', type=Path, help='Results directory')
@@ -63,14 +83,12 @@ def arguments(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--release-only', action='store_true', help='Compare release builds only')
     mode.add_argument('--detailed', action='store_true', help='Trace individual functions')
-    parser.add_argument('--width', metavar='PX', type=int, default=1024, help='X11 window width (default: 1024)')
-    parser.add_argument('--height', metavar='PX', type=int, default=768, help='X11 window height (default: 768)')
     parser.add_argument('workload', metavar='SCRIPT', nargs=argparse.REMAINDER, help='Bash workload and arguments')
     args = parser.parse_args(argv)
     if args.jobs < 1:
         parser.error('--jobs must be positive')
-    if args.seconds < 1 or args.repeats < 1 or args.width < 1 or args.height < 1:
-        parser.error('seconds, repeats and dimensions must be positive (seconds >= 1)')
+    if args.seconds < 1 or args.repeats < 1:
+        parser.error('seconds and repeats must be at least 1')
     if args.workload and args.workload[0] == '--':
         args.workload = args.workload[1:]
     args.workload = args.workload or [str(ROOT / 'scripts/profile-workload.sh')]
@@ -82,8 +100,6 @@ def arguments(argv=None):
 
 
 def backend_hint(env):
-    # Used for module paths and observations only; neither compositor is given
-    # a backend-selection flag or WLR_BACKENDS override.
     if 'WAYLAND_DISPLAY' in env:
         return 'wl'
     if 'WAYLAND_SOCKET' in env:
@@ -91,9 +107,8 @@ def backend_hint(env):
     return 'x11' if 'DISPLAY' in env else 'drm'
 
 
-def binary(kind, mode):
-    directory = BUILD_DIRS[mode]
-    return ROOT / directory / 'vortex' if kind == 'vortex' else ROOT / 'profiling/dwl/dwl' / directory / 'dwl'
+def binary(mode):
+    return ROOT / BUILD_DIRS[mode] / 'vortex'
 
 
 def backend_module(executable, backend):
@@ -101,12 +116,21 @@ def backend_module(executable, backend):
     return executable.parent / 'src/backends' / folder / f'lib{name}-backend.so'
 
 
-def compositor_command(kind, executable, renderer, backend):
-    if kind == 'dwl':
-        return [str(executable)]
-    # -bp selects a module artifact, not a backend. Auto-selection remains in
-    # Vortex, while the installed backend cannot shadow the measured build.
-    return [str(executable), '-r', renderer, '-bp', str(backend_module(executable, backend))]
+def targets(args, modes, backend):
+    commands = {}
+    for mode in modes:
+        executable = binary(mode)
+        commands['vortex', mode] = [str(executable), '-r', args.renderer, '-bp',
+                                    str(backend_module(executable, backend))]
+    for command in args.compositor or []:
+        name = Path(command[0]).name
+        label = name
+        number = 1
+        while label == 'vortex' or (label, 'external') in commands:
+            number += 1
+            label = f'{name}-{number}'
+        commands[label, 'external'] = command
+    return commands
 
 
 def sha256(path):
@@ -178,32 +202,8 @@ def wait_until(predicate, compositor, description, timeout=20):
 
 
 def sockets(runtime):
-    return {p.name: p.stat().st_ino for p in runtime.glob('wayland-*') if p.is_socket()}
-
-
-def x11_geometry(kind, width, height):
-    tree = subprocess.check_output(['xwininfo', '-root', '-tree'], text=True)
-    title = 'Vortex Nested X11' if kind == 'vortex' else 'wlroots - X11-1'
-    matches = [re.search(r'0x[0-9a-f]+', line).group() for line in tree.splitlines() if title in line]
-    if not matches:
-        return None
-    if len(matches) != 1:
-        raise RuntimeError(f'expected one {kind} X11 window; close other nested {kind} instances')
-    xid = int(matches[0], 16)
-    x = ctypes.CDLL('libX11.so.6')
-    x.XOpenDisplay.restype = ctypes.c_void_p
-    x.XResizeWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_uint, ctypes.c_uint]
-    x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    x.XCloseDisplay.argtypes = [ctypes.c_void_p]
-    display = x.XOpenDisplay(None)
-    if not display:
-        raise RuntimeError('cannot open host X11 display')
-    try:
-        x.XResizeWindow(display, xid, width, height)
-        x.XSync(display, 0)
-    finally:
-        x.XCloseDisplay(display)
-    return xid
+    return {p.name: p.stat().st_ino for p in runtime.iterdir() if p.is_socket()
+            and (p.name.startswith('wayland-') or (runtime / (p.name + '.lock')).is_file())}
 
 
 def output_signature(outputs):
@@ -236,15 +236,6 @@ def workload_environment(parent, display, workdir):
     return env
 
 
-def compositor_environment(parent, renderer):
-    env = parent.copy()
-    env.pop('WLR_BACKENDS', None)
-    env['WLR_RENDERER'] = 'gles2' if renderer == 'opengl' else 'vulkan'
-    env['WLR_X11_OUTPUTS'] = env['WLR_WL_OUTPUTS'] = '1'
-    env.setdefault('XCURSOR_THEME', 'Adwaita')
-    return env
-
-
 def verify_vortex_renderer(log, renderer):
     choices = re.findall(r'Implemented (OpenGL|Vulkan) renderer', log)
     expected = 'OpenGL' if renderer == 'opengl' else 'Vulkan'
@@ -258,19 +249,22 @@ def acquire(args, kind, mode, repeat, output, reference):
     workdir = directory / 'work'
     workdir.mkdir()
     (workdir / 'cache').mkdir()
-    env = compositor_environment(os.environ, args.renderer)
-    with socket.socket() as reservation:
-        reservation.bind(('127.0.0.1', 0))
-        port = reservation.getsockname()[1]
-    env['TRACY_PORT'] = str(port)
+    env = os.environ.copy()
+    env.setdefault('XCURSOR_THEME', 'Adwaita')
+    capture_enabled = mode in ('profiled', 'detailed')
+    if capture_enabled:
+        with socket.socket() as reservation:
+            reservation.bind(('127.0.0.1', 0))
+            port = reservation.getsockname()[1]
+        env['TRACY_PORT'] = str(port)
     backend = backend_hint(env)
-    executable = binary(kind, mode).resolve()
+    command = args.commands[kind, mode]
+    executable = Path(command[0])
     expected = args.artifact_hashes[f'{kind}-{mode}']
     if sha256(executable) != expected:
         raise RuntimeError('compositor binary changed during comparison')
     if sha256(Path(args.workload[0])) != args.workload_hash:
         raise RuntimeError('workload script changed during comparison')
-    command = compositor_command(kind, executable, args.renderer, backend)
     runtime = Path(env['XDG_RUNTIME_DIR'])
     previous = sockets(runtime)
     processes, files = [], []
@@ -284,14 +278,20 @@ def acquire(args, kind, mode, repeat, output, reference):
             compositor_env = env | {'VT_DRM_PREFERRED_MODE': '1'}
         compositor = start(command, directory / 'compositor.log', compositor_env, processes, files)
         def new_socket():
-            candidates = [name for name, inode in sockets(runtime).items() if previous.get(name) != inode]
-            if len(candidates) > 1:
-                raise RuntimeError('multiple new Wayland sockets; another compositor started during acquisition')
-            return candidates[0] if candidates else None
-        display = wait_until(new_socket, compositor, 'Wayland socket')
+            for name, inode in sockets(runtime).items():
+                if previous.get(name) == inode:
+                    continue
+                try:
+                    with socket.socket(socket.AF_UNIX) as probe:
+                        probe.connect(str(runtime / name))
+                        peer = probe.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+                except (ConnectionRefusedError, FileNotFoundError):
+                    continue
+                if struct.unpack('3i', peer)[0] == compositor.pid:
+                    return name
+            return None
+        display = wait_until(new_socket, compositor, 'Wayland socket owned by the launched compositor')
         client_env = workload_environment(env, display, workdir)
-        xid = wait_until(lambda: x11_geometry(kind, args.width, args.height), compositor,
-                         'X11 window') if backend == 'x11' else None
         def query_outputs():
             nonlocal last_output_probe
             try:
@@ -306,8 +306,6 @@ def acquire(args, kind, mode, repeat, output, reference):
                 return None
             if not data:
                 return None
-            if xid and any(o['width'] != args.width or o['height'] != args.height for o in data):
-                return None
             return data
         outputs = wait_until(query_outputs, compositor, 'settled output configuration')
         time.sleep(.3)
@@ -317,26 +315,22 @@ def acquire(args, kind, mode, repeat, output, reference):
         monitor = start([str(TOOLS / 'output-info'), '--watch'], directory / 'output-events.log',
                         client_env, processes, files)
         time.sleep(.1)
-        log = (directory / 'compositor.log').read_text()
         mappings = Path(f'/proc/{compositor.pid}/maps').read_text()
         mapped = {Path(line.split()[-1]).resolve() for line in mappings.splitlines()
                   if line.split()[-1].startswith('/')}
         (directory / 'loaded-maps.txt').write_text(mappings)
         if kind == 'vortex':
+            log = (directory / 'compositor.log').read_text(errors='replace')
             verify_vortex_renderer(log, args.renderer)
             module = backend_module(executable, backend).resolve()
             if module not in mapped:
                 raise RuntimeError('Vortex did not load the matching build backend module')
-        else:
-            module = (ROOT / 'profiling/dwl' / BUILD_DIRS[mode] / 'libwlroots-0.21.so').resolve()
-            if module not in mapped:
-                raise RuntimeError('dwl did not load the matching build wlroots library')
         if mode == 'release':
             names = [p.read_text().strip() for p in Path(f'/proc/{compositor.pid}/task').glob('*/comm')]
             if any(name.startswith('Tracy') for name in names):
                 raise RuntimeError('release compositor still has Tracy threads')
         capture = None
-        if mode != 'release':
+        if capture_enabled:
             capture_log = directory / 'capture.log'
             capture = start(['stdbuf', '-oL', str(TOOLS / 'tracy-capture'), '-a', '127.0.0.1', '-p', str(port),
                              '-o', str(directory / 'capture.tracy')], capture_log, env, processes, files)
@@ -377,7 +371,8 @@ def acquire(args, kind, mode, repeat, output, reference):
         events = [json.loads(line) for line in (directory / 'output-events.log').read_text().splitlines() if line]
         if not events or any((e['width'], e['height'], e['scale'], e.get('transform', 0)) not in allowed for e in events):
             raise RuntimeError('output geometry changed during workload')
-        metadata = dict(compositor=kind, mode=mode, repeat=repeat, backend=backend, renderer=args.renderer,
+        metadata = dict(compositor=kind, mode=mode, repeat=repeat, backend=backend,
+                        renderer=args.renderer if kind == 'vortex' else 'unverified',
                         command=command, workload=args.workload, workload_sha256=args.workload_hash,
                         render_environment={key: compositor_env[key] for key in RENDER_ENV if key in compositor_env},
                         binary_sha256=expected, outputs=outputs, begin_ns=begin, end_ns=end,
@@ -387,8 +382,9 @@ def acquire(args, kind, mode, repeat, output, reference):
         metadata['cpu_percent'] = 100 * metadata['cpu_seconds'] / metadata['wall_seconds']
         metadata.update(gpu_result)
         metadata['gpu_ms_per_second'] = gpu_rate([metadata])
-        metadata['backend_library'] = str(module)
-        metadata['backend_library_sha256'] = sha256(module)
+        if kind == 'vortex':
+            metadata['backend_library'] = str(module)
+            metadata['backend_library_sha256'] = sha256(module)
         (directory / 'run.json').write_text(json.dumps(metadata, indent=2) + '\n')
         timing = (f"n/a ({metadata['gpu_error']})" if 'gpu_error' in metadata
                   else f"{metadata['gpu_ms_per_second']:.2f} ms/s")
@@ -397,7 +393,7 @@ def acquire(args, kind, mode, repeat, output, reference):
     except (RuntimeError, subprocess.SubprocessError) as error:
         path = directory / 'compositor.log'
         tail = '\n'.join(path.read_text(errors='replace').splitlines()[-40:]) if path.exists() else '(no compositor log)'
-        details = (f'{kind} {mode}, renderer={args.renderer}, backend={backend}: {error}\n'
+        details = (f'{kind} {mode}, backend={backend}: {error}\n'
                    f'Last output probe: {last_output_probe}\n'
                    f'Compositor log: {path}\n{tail}')
         (directory / 'startup-or-run-error.txt').write_text(details + '\n')
@@ -421,7 +417,7 @@ def frame_statistics(events, begin, end):
                 continue  # An open zone can be cut off by capture shutdown.
             match = re.match(r'^(\d+)\s+\[0x[0-9a-fA-F]+\]$', row.get('value', ''))
             if not match:
-                raise RuntimeError('coarse timestamp missing; rebuild both profiled compositors')
+                raise RuntimeError('coarse timestamp missing; rebuild profiled Vortex')
             stamp = int(match.group(1))
             if row['name'] == 'compare.frame' and begin <= stamp < end and duration > 0:
                 frames.append(duration)
@@ -460,10 +456,13 @@ def summarize(runs, output):
     rows = []
     for kind in sorted({r['compositor'] for _, r in runs}):
         profiled = [r for _, r in runs if r['compositor'] == kind and r['mode'] == 'profiled']
-        release = [r for _, r in runs if r['compositor'] == kind and r['mode'] == 'release']
-        row = dict(compositor=kind, renderer=release[0]['renderer'],
-                   release_gpu_ms_per_second=gpu_rate(release),
-                   release_cpu_percent=100 * sum(r['cpu_seconds'] for r in release) / sum(r['wall_seconds'] for r in release))
+        measured = [r for _, r in runs if r['compositor'] == kind and r['mode'] != 'profiled']
+        cpu = 100 * sum(r['cpu_seconds'] for r in measured) / sum(r['wall_seconds'] for r in measured)
+        mode = measured[0]['mode']
+        row = dict(compositor=kind, renderer=measured[0]['renderer'], mode=mode,
+                   gpu_ms_per_second=gpu_rate(measured), cpu_percent=cpu)
+        if mode == 'release':
+            row.update(release_gpu_ms_per_second=row['gpu_ms_per_second'], release_cpu_percent=cpu)
         if profiled:
             count = sum(r['frame_count'] for r in profiled)
             seconds = sum(r['wall_seconds'] for r in profiled)
@@ -474,40 +473,35 @@ def summarize(runs, output):
                        profiled_frame_stages_per_second=count / seconds, frame_samples=count)
         rows.append(row)
 
-    columns = [('compositor', 'Compositor'), ('renderer', 'Renderer'), ('mean_frame_us', 'Mean frame (profiled, us)'),
-               ('profiled_cpu_percent', 'CPU profiled (%)'), ('release_cpu_percent', 'CPU release (%)'),
+    columns = [('compositor', 'Compositor'), ('renderer', 'Renderer'), ('mode', 'Build'), ('mean_frame_us', 'Mean frame (profiled, us)'),
+               ('profiled_cpu_percent', 'CPU profiled (%)'), ('cpu_percent', 'CPU (%)'),
                ('profiled_frame_stages_per_second', 'Frame stages/s'), ('gpu_us_per_frame_stage', 'GPU/stage (profiled, us)'),
-               ('profiled_gpu_ms_per_second', 'GPU profiled (ms/s)'), ('release_gpu_ms_per_second', 'GPU release (ms/s)')]
-    columns = [(key, title) for key, title in columns if key in rows[0]]
+               ('profiled_gpu_ms_per_second', 'GPU profiled (ms/s)'), ('gpu_ms_per_second', 'GPU (ms/s)')]
+    columns = [(key, title) for key, title in columns if any(key in row for row in rows)]
     table = ['| ' + ' | '.join(title for _, title in columns) + ' |',
-             '| ' + ' | '.join(['---', '---'] + ['---:'] * (len(columns) - 2)) + ' |']
+             '| ' + ' | '.join(['---'] * 3 + ['---:'] * (len(columns) - 3)) + ' |']
     for row in rows:
-        values = [row[key] for key, _ in columns]
+        values = [row.get(key) for key, _ in columns]
         cells = ['n/a' if v is None else f'{v:.2f}' if isinstance(v, float) else str(v) for v in values]
         table.append('| ' + ' | '.join(cells) + ' |')
-    text = '\n'.join(table) + '\n\nCPU is percent of one logical core. Release builds contain no Tracy.\n'
-    if 'frame_samples' in rows[0]:
+    text = '\n'.join(table) + '\n\nCPU is percent of one logical core. External binaries run as supplied.\n'
+    if any('frame_samples' in row for row in rows):
         text += 'Mean frame time uses coarse profiled samples inside the workload window. GPU/stage divides engine time by profiled frame stages.\n'
     text += 'GPU time sums compositor DRM engine time, including overlapping work. For n/a see gpu_error in run.json.\n'
     (output / 'summary.md').write_text(text)
     (output / 'summary.json').write_text(json.dumps(dict(results=rows, runs=[r for _, r in runs]), indent=2) + '\n')
     with (output / 'summary.csv').open('w') as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(stream, fieldnames=list(dict.fromkeys(key for row in rows for key in row)))
         writer.writeheader()
         writer.writerows(rows)
     print('\n' + text, flush=True)
     print(f'Results: {output}', flush=True)
 
 
-def audit_release(compare_config):
-    dwl = ROOT / 'profiling/dwl/dwl'
-    if compare_config and (dwl / 'build-comparison/config.h').read_bytes() != (dwl / 'build-control/config.h').read_bytes():
-        raise RuntimeError('dwl profiled/release config.h files differ; use the same configuration in both builds')
-    for kind in ['vortex', 'dwl']:
-        executable = binary(kind, 'release')
-        dependencies = subprocess.check_output(['ldd', str(executable)], text=True)
-        if 'tracy' in dependencies.lower():
-            raise RuntimeError(f'{kind} release build links Tracy')
+def audit_release():
+    dependencies = subprocess.check_output(['ldd', str(binary('release'))], text=True)
+    if 'tracy' in dependencies.lower():
+        raise RuntimeError('Vortex release build links Tracy')
 
 
 def run_logged(command, log, label):
@@ -533,10 +527,9 @@ def check_modes_cached(log):
     # after relevant code or any measured executable changes, never every run.
     inputs = [ROOT / path for path in [
         'profiling/check_modes.py', 'src/core/profiling.h',
-        'profiling/dwl/include/util/profiling.h', 'profiling/dwl/dwl/profiling.h',
         'subprojects/runara/src/profiling.h', 'subprojects/runara/src/vulkan/backend.c',
     ]]
-    inputs += [binary(kind, mode) for kind in ['vortex', 'dwl'] for mode in ['profiled', 'release']]
+    inputs += [binary(mode) for mode in ['profiled', 'release']]
     inputs += sorted((ROOT/'subprojects/runara/include').rglob('*.h'))
     inputs += sorted((ROOT/'subprojects/tracy/public').rglob('*.h'))
     digest = hashlib.sha256()
@@ -587,57 +580,49 @@ def main(argv=None):
                 if args.detailed:
                     audit.append('--detailed')
                 run_logged(audit, log, 'Tracy build audit')
-            if args.detailed:
-                dwl = ROOT / 'profiling/dwl/dwl'
-                baseline = dwl / 'build-comparison/config.h'
-                if baseline.is_file() and baseline.read_bytes() != (dwl / 'build-profiling/config.h').read_bytes():
-                    raise RuntimeError('dwl coarse and detailed config.h files differ')
-            else:
+            if not args.detailed:
                 if not args.release_only:
                     check_modes_cached(log)
-                audit_release(compare_config=not args.release_only)
+                audit_release()
             for tool in required_tools:
                 if not (TOOLS / tool).is_file():
                     raise RuntimeError(f'missing tool {tool}; run without --no-build')
         (output / 'workload.sh').write_bytes(Path(args.workload[0]).read_bytes())
         args.workload_hash = sha256(output / 'workload.sh')
-        args.artifact_hashes = {f'{kind}-{mode}': sha256(binary(kind, mode))
-                                for kind in ['dwl', 'vortex'] for mode in modes}
+        args.commands = targets(args, modes, backend)
+        args.artifact_hashes = {f'{kind}-{mode}': sha256(Path(command[0]))
+                                for (kind, mode), command in args.commands.items()}
         source = subprocess.run(['git', '-C', str(ROOT), 'diff', 'HEAD'], text=True, capture_output=True, check=True)
         (output / 'source.diff').write_text(source.stdout)
-        for name, checkout in [('runara', ROOT / 'subprojects/runara'), ('wlroots', ROOT / 'profiling/dwl')]:
-            if (checkout / '.git').exists():
-                diff = subprocess.check_output(['git', '-C', str(checkout), 'diff', 'HEAD'], text=True)
-                (output / f'{name}-source.diff').write_text(diff)
+        checkout = ROOT / 'subprojects/runara'
+        if (checkout / '.git').exists():
+            diff = subprocess.check_output(['git', '-C', str(checkout), 'diff', 'HEAD'], text=True)
+            (output / 'runara-source.diff').write_text(diff)
         (output / 'configuration.json').write_text(json.dumps(dict(
             backend=backend, renderer=args.renderer, seconds=args.seconds, repeats=args.repeats, modes=modes,
+            external_commands=args.compositor or [],
             workload=args.workload, workload_sha256=args.workload_hash, binary_sha256=args.artifact_hashes,
             git_head=subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
             parent_display=os.environ.get('DISPLAY'), parent_wayland_display=os.environ.get('WAYLAND_DISPLAY'),
             runara_wrap=(ROOT / 'subprojects/runara.wrap').read_text()), indent=2) + '\n')
         runs, reference = [], None
         for repeat in range(1, args.repeats + 1):
-            order = ['dwl', 'vortex'] if repeat % 2 else ['vortex', 'dwl']
-            for mode in (modes if repeat % 2 else reversed(modes)):
-                for kind in order:
-                    print(f'Run {repeat}/{args.repeats}: {kind} {mode}, {args.seconds:g}s workload', flush=True)
-                    directory, result = acquire(args, kind, mode, repeat, output, reference)
-                    if reference is None:
-                        reference = [dict(o) for o in result['outputs']]
-                    for before, actual in zip(sorted(reference, key=output_key), sorted(result['outputs'], key=output_key)):
-                        if not before.get('refresh_mhz'):
-                            before['refresh_mhz'] = actual.get('refresh_mhz', 0)
-                    runs.append((directory, result))
+            order = list(args.commands)
+            for kind, mode in (order if repeat % 2 else reversed(order)):
+                print(f'Run {repeat}/{args.repeats}: {kind} {mode}, {args.seconds:g}s workload', flush=True)
+                directory, result = acquire(args, kind, mode, repeat, output, reference)
+                if reference is None:
+                    reference = [dict(o) for o in result['outputs']]
+                for before, actual in zip(sorted(reference, key=output_key), sorted(result['outputs'], key=output_key)):
+                    if not before.get('refresh_mhz'):
+                        before['refresh_mhz'] = actual.get('refresh_mhz', 0)
+                runs.append((directory, result))
         # Export only after all acquisition ends: analysis cannot affect CPU results.
         if args.detailed:
-            print('Exporting detailed captures...', flush=True)
-            for directory, _ in runs:
-                export_events(directory)
-            print(f'Results: {output}', flush=True)
-        else:
-            if not args.release_only:
-                print('Exporting coarse captures...', flush=True)
-            summarize(runs, output)
+            for directory, result in runs:
+                if result['mode'] == 'detailed':
+                    export_events(directory)
+        summarize(runs, output)
     except BaseException as error:
         (output / 'FAILED.txt').write_text(str(error) + '\n')
         raise

@@ -61,9 +61,3 @@ def configure(build, source, options):
     for key, value in options.items():
         command.append(f'-D{key}={encode(value)}')
     subprocess.run(command, check=True)
-
-
-def write_changed(path, content):
-    path = Path(path)
-    if not path.exists() or path.read_text() != content:
-        path.write_text(content)
