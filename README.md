@@ -130,11 +130,11 @@ Vortex handles the following environment variables:
 
 ### Profiling
 
-vortex has a complete profiling suite that allows you to profile vortex as well as compare its performance with [dwl](https://codeberg.org/dwl/dwl). 
+vortex has a complete profiling suite that allows you to profile vortex as well as compare its performance with other compositors. 
 
 For profiling and comparing the performance of a custom workload:
 ```console
-./scripts/profile-compare.sh --seconds 10 --repeats 1 -- ./workload.sh
+./scripts/profile-compare.sh --compositor [path-to-other-binary] --seconds 10 --repeats 1 -- ./workload.sh
 ```
 
 Use the same workload with `--renderer opengl` (default) and `--renderer vulkan` to compare renderers.
