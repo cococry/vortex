@@ -139,6 +139,7 @@ static const struct wl_pointer_interface pointer_impl = {
 
 static const struct vt_surface_role_impl_t surface_role_cursor_impl = {
     .type = VT_SURFACE_ROLE_CURSOR,
+    .no_object = true,
     .validate_commit = NULL,
     .commit = NULL,
     .apply = _surface_role_cursor_apply,

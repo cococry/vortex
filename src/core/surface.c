@@ -96,7 +96,7 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
     vt_window_manager_surface_unavailable(wm, surf);
   }
 
-  if (surf->role.impl && surf->role.impl->mapping_changed) {
+  if (vt_surface_role_is_active(surf) && surf->role.impl->mapping_changed) {
     surf->role.impl->mapping_changed(surf, mapped);
   }
 
@@ -319,7 +319,7 @@ bool vt_surface_validate_commit(struct vt_surface_t *surf) {
   if (!surf)
     return false;
 
-  if (surf->role.impl && surf->role.impl->validate_commit) {
+  if (vt_surface_role_is_active(surf) && surf->role.impl->validate_commit) {
     if (!surf->role.impl->validate_commit(surf))
       return false;
   }
@@ -483,7 +483,7 @@ bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
   }
 
   /* Role commit */
-  if (surf->role.impl && surf->role.impl->commit &&
+  if (vt_surface_role_is_active(surf) && surf->role.impl->commit &&
       !surf->role.impl->commit(surf, cu)) {
     VT_ERROR(surf->comp->log,
              "Role specific commit handler of surface: %p failed to "

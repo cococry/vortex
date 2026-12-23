@@ -127,6 +127,7 @@ struct vt_content_update_t;
 
 struct vt_surface_role_impl_t {
   enum vt_surface_role_type_t type;
+  bool no_object;
 
   bool (*validate_commit)(struct vt_surface_t *surface);
 
@@ -264,6 +265,11 @@ void vt_surface_source_pixels(const struct vt_surface_t *surf,
 
 bool vt_surface_set_role(struct vt_surface_t                 *surf,
                          const struct vt_surface_role_impl_t *impl, void *data);
+
+/* A permanent role may outlive its associated object. */
+static inline bool vt_surface_role_is_active(const struct vt_surface_t *surf) {
+  return surf->role.impl && (surf->role.data || surf->role.impl->no_object);
+}
 
 bool vt_surface_has_role(struct vt_surface_t        *surf,
                          enum vt_surface_role_type_t type);

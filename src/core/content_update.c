@@ -300,7 +300,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
                                  0, 0, buffer->width, buffer->height);
   }
 
-  if (surf->role.impl && surf->role.impl->apply) {
+  if (vt_surface_role_is_active(surf) && surf->role.impl->apply) {
     bool role_applied = surf->role.impl->apply(surf, cu);
     assert(role_applied);
 

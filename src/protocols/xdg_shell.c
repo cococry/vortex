@@ -2115,9 +2115,12 @@ static void _xdg_positioner_set_parent_configure(struct wl_client   *client,
 
 static bool _xdg_surface_validate_commit(struct vt_surface_t *surf) {
   struct vt_xdg_surface_t *xdg = surf->role.data;
-  if (!xdg || (!xdg->toplevel && !xdg->popup)) {
-    wl_resource_post_error(surf->res, WL_DISPLAY_ERROR_INVALID_OBJECT,
-                           "xdg surface has no live role object");
+  if (!xdg)
+    return true;
+
+  if (!xdg->toplevel && !xdg->popup) {
+    wl_resource_post_error(xdg->xdg_surf_res, XDG_SURFACE_ERROR_NOT_CONSTRUCTED,
+                           "xdg_surface must have a role object");
     return false;
   }
 
