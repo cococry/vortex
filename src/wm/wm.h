@@ -116,6 +116,10 @@ bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
 
 void vt_window_manager_restore_focus(struct vt_window_manager_t *wm);
 
+/* Request that a client close its window. Focus is restored on unmap. */
+bool vt_window_manager_close_window(struct vt_window_manager_t *wm,
+                                    struct vt_window_t *win);
+
 void vt_window_manager_surface_mapped(struct vt_window_manager_t *wm,
                                       struct vt_surface_t        *surf);
 

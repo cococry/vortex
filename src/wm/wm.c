@@ -28,6 +28,7 @@
 #include "protocols/keyboard_shortcuts_inhibit.h"
 #include "protocols/wl_subcompositor.h"
 #include "protocols/xdg_shell.h"
+#include "xdg-shell-protocol.h"
 #include <assert.h>
 #include <math.h>
 #include <stdlib.h>
@@ -512,6 +513,21 @@ bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
 
 void vt_window_manager_restore_focus(struct vt_window_manager_t *wm) {
   _wm_focus_recent_window(wm);
+}
+
+bool vt_window_manager_close_window(struct vt_window_manager_t *wm,
+                                    struct vt_window_t *win) {
+  if (!wm || !wm->comp || wm->comp->session_lock.active)
+    return false;
+
+  struct vt_xdg_toplevel_t *top =
+      _wm_toplevel_at_surface(_wm_mapped_window_surface(wm, win));
+  if (!top || top->window != win || !top->xdg_toplevel_res)
+    return false;
+
+  /* The surface-unavailable handler restores focus once the client closes. */
+  xdg_toplevel_send_close(top->xdg_toplevel_res);
+  return true;
 }
 
 void vt_window_manager_surface_mapped(struct vt_window_manager_t *wm,

@@ -158,6 +158,7 @@ struct vt_seat_t {
   struct vt_compositor_t *comp;
 
   struct wl_list                 keybinds;
+  uint32_t consumed_keys[(KEY_CNT + 31) / 32];
   uint32_t                       serial;
   struct vt_kb_modifier_states_t _last_mods;
 

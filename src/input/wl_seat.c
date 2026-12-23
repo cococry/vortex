@@ -275,6 +275,12 @@ void _wl_handle_keybind_term(struct vt_compositor_t *comp, void *user_data) {
   system(buf);
 }
 
+static void _wl_handle_keybind_close(struct vt_compositor_t *comp,
+                                     void *user_data) {
+  (void)user_data;
+  vt_window_manager_close_window(&comp->wm, comp->wm.focused_window);
+}
+
 void _wl_seat_get_pointer(struct wl_client   *client,
                           struct wl_resource *seat_res, uint32_t id) {
   struct vt_seat_t *seat = wl_resource_get_user_data(seat_res);
@@ -623,6 +629,16 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
            "INPUT: Got key event: keycode: %i, state: %i, mods: %08x", keycode,
            state, mod_states.depressed);
 
+  uint32_t key = keycode - 8;
+  uint32_t *consumed =
+      key < KEY_CNT ? &seat->consumed_keys[key / 32] : NULL;
+  uint32_t mask = 1u << (key % 32);
+  if (consumed && (*consumed & mask)) {
+    if (state == VT_KEY_STATE_RELEASED)
+      *consumed &= ~mask;
+    return;
+  }
+
   if (keycode == KEY_ESC + 8) {
     if (seat->shortcut_toggle_pressed) {
       seat->shortcut_toggle_pressed = state == VT_KEY_STATE_PRESSED;
@@ -640,8 +656,11 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
 
   if (!seat->comp->session_lock.active &&
       !vt_proto_keyboard_shortcuts_inhibit_active(seat) &&
-      _wl_handle_global_keybind(seat, keycode, state, mod_states.depressed))
+      _wl_handle_global_keybind(seat, keycode, state, mod_states.depressed)) {
+    if (consumed)
+      *consumed |= mask;
     return;
+  }
 
   if (vt_proto_text_input_key(seat, keycode, state))
     return;
@@ -1426,6 +1445,8 @@ void vt_seat_bind_global_keybinds(struct vt_seat_t *seat) {
   vt_seat_add_global_keybind(seat, XKB_KEY_Escape, mods.alt,
                              _wl_handle_keybind_exit, NULL);
   vt_seat_add_global_keybind(seat, XKB_KEY_e, mods.alt, _wl_handle_keybind_term,
+                             NULL);
+  vt_seat_add_global_keybind(seat, XKB_KEY_q, mods.alt, _wl_handle_keybind_close,
                              NULL);
 }
 
