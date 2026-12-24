@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  vt-wm-v1: window-manager protocol for vortex.
+
+  Design goals (from cococry's stated constraints):
+    * Compositor stays pure: vortex only composites; this protocol is the
+      ONLY surface a shell/WM uses to manage windows.
+    * Bloat-free: no libwayland dependency required to speak it. The wire
+      format is a fixed 25-byte header (6 x u32 + u8 text_len) +
+      optional string,
+      generated into plain C by tools/gen_vt_wm.py.
+    * Opt-in: vortex exposes vt_wm_manager only when a shell binds it;
+      clients without a shell still get xdg-shell compositing.
+
+  Wire format (little-endian):
+    u32 opcode | u32 window_id | i32 x | i32 y | i32 w | i32 h |
+    u8 text_len | char text[text_len]   (text_len == 0 => no string)
+  Unused numeric fields are zero. Opcodes are per-interface, assigned
+  in document order starting at 1.
+-->
+<protocol name="vt_wm">
+  <copyright>MIT - cococry ecosystem contribution</copyright>
+
+  <interface name="vt_wm_manager" version="1">
+    <description summary="Global entry point.">Global entry point. A shell binds this once and creates exactly
+      one vt_wm_shell. Mirrors the role of wl_compositor / xcb's
+      connection, but for window management only.
+      </description>
+    <request name="destroy" type="destructor">
+      <description summary="Release the manager object.">Release the manager object.
+      </description>
+    </request>
+    <request name="create_shell">
+      <description summary="Create a vt_wm_shell object.">Create a vt_wm_shell object (returned via new_id).
+      </description>
+      <arg name="shell" type="new_id" interface="vt_wm_shell"/>
+    </request>
+  </interface>
+
+  <interface name="vt_wm_shell" version="1">
+    <description summary="The window manager's control surface.">The window manager's control surface. All layout, focus and
+      workspace policy lives here (in the shell), never in vortex.
+      </description>
+    <request name="destroy" type="destructor">
+      <description summary="Release the shell; windows return to unmanaged state.">Release the shell; windows return to unmanaged state.
+      </description>
+    </request>
+    <request name="focus_window">
+      <arg name="window_id" type="uint"/>
+    </request>
+    <request name="close_window">
+      <arg name="window_id" type="uint"/>
+    </request>
+    <request name="move_window">
+      <arg name="window_id" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+    <request name="resize_window">
+      <arg name="window_id" type="uint"/>
+      <arg name="w" type="int"/>
+      <arg name="h" type="int"/>
+    </request>
+    <request name="set_layout">
+      <arg name="layout" type="string"/>
+      <description summary="e.g.">e.g. "master-stack", "grid", "floating".
+      </description>
+    </request>
+    <request name="set_gaps">
+      <arg name="gaps_px" type="int"/>
+    </request>
+    <request name="set_master_ratio">
+      <arg name="ratio_permille" type="int"/>
+      <description summary="Master area width as permille of usable width (0..1000).">Master area width as permille of usable width (0..1000).
+      </description>
+    </request>
+    <request name="toggle_floating">
+      <arg name="window_id" type="uint"/>
+    </request>
+    <request name="set_workspace">
+      <arg name="window_id" type="uint"/>
+      <arg name="workspace" type="int"/>
+    </request>
+    <request name="activate_workspace">
+      <arg name="workspace" type="int"/>
+    </request>
+    <event name="window_added">
+      <arg name="window_id" type="uint"/>
+      <arg name="app_id" type="string"/>
+      <!-- title deferred to a future window_title event (v2): the
+           fixed wire header carries only one string. -->
+    </event>
+    <event name="window_removed">
+      <arg name="window_id" type="uint"/>
+    </event>
+    <event name="window_focused">
+      <arg name="window_id" type="uint"/>
+    </event>
+    <event name="layout_changed">
+      <arg name="layout" type="string"/>
+    </event>
+    <event name="workspace_changed">
+      <arg name="workspace" type="int"/>
+    </event>
+  </interface>
+
+  <interface name="vt_wm_window" version="1">
+    <description summary="Per-window notifications from vortex to the shell.">Per-window notifications from vortex to the shell.
+      </description>
+    <request name="destroy" type="destructor">
+      <description summary="Release the window object.">Release the window object.
+      </description>
+    </request>
+    <event name="configured">
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="w" type="int"/>
+      <arg name="h" type="int"/>
+    </event>
+    <event name="closed"/>
+    <event name="focused"/>
+    <event name="unfocused"/>
+  </interface>
+</protocol>

@@ -400,6 +400,11 @@ protocols = {
     vt_background_xml,
     'vt-background-v1-server-protocol.h',
     'vt-background-v1-protocol.c',
+  ],
+  'vt-wm': [
+    'protocols/vt-wm-v1.xml',
+    'vt-wm-v1-server-protocol.h',
+    'vt-wm-v1-protocol.c',
   ]
 }
 
@@ -529,6 +534,7 @@ vortex_src = files(
   'src/protocols/surface_outputs.c',
   'src/protocols/surface_release.c',
   'src/protocols/vt_background.c',
+  'src/protocols/vt_wm.c',
   'src/protocols/wl_output.c',
   'src/protocols/wl_fixes.c',
   'src/protocols/cursor_shape.c',

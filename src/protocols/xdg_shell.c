@@ -24,6 +24,7 @@
 
 #include "xdg_shell.h"
 #include "foreign_toplevel_list.h"
+#include "vt_wm.h"
 #include "xdg_toplevel_drag.h"
 #include "wl_data_device.h"
 #include "xdg_decoration.h"
@@ -692,8 +693,10 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
     xdg->popup->mapped = mapped;
 
   if (xdg->toplevel && surf->mapped == mapped &&
-      (mapped || xdg->toplevel->list_id))
+      (mapped || xdg->toplevel->list_id)) {
     vt_proto_foreign_toplevel_list_map(xdg->toplevel, mapped);
+    vt_proto_vt_wm_map(xdg->toplevel, mapped);
+  }
 
   if (xdg->toplevel && xdg->toplevel->drag) {
     if (!mapped) {
