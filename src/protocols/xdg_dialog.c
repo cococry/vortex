@@ -73,7 +73,6 @@ static void _dialog_set_modal(struct wl_client *client, struct wl_resource *res)
     return;
 
   top->modal = true;
-  vt_proto_xdg_dialog_parent_changed(top);
 }
 
 static void _dialog_unset_modal(struct wl_client *client, struct wl_resource *res) {
@@ -130,13 +129,4 @@ void vt_proto_xdg_dialog_toplevel_fini(struct vt_xdg_toplevel_t *top) {
   wl_resource_set_user_data(top->dialog, NULL);
   top->dialog = NULL;
   top->modal = false;
-}
-
-void vt_proto_xdg_dialog_parent_changed(struct vt_xdg_toplevel_t *top) {
-  if (!top->modal || !top->window || !top->parent || !top->parent->window)
-    return;
-
-  struct vt_window_manager_t *wm = top->window->wm;
-  if (wm->focused_window == top->parent->window)
-    vt_window_manager_focus_window(wm, wm->focused_window);
 }

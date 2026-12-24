@@ -33,11 +33,6 @@ struct vt_seat_t;
 struct vt_xdg_toplevel_t;
 struct vt_surface_t;
 
-enum vt_window_layout_mode_t {
-  VT_WINDOW_LAYOUT_FLOATING,
-  VT_WINDOW_LAYOUT_TILED,
-};
-
 enum vt_window_resize_edge_t {
   VT_WINDOW_RESIZE_TOP = 1 << 0,
   VT_WINDOW_RESIZE_BOTTOM = 1 << 1,
@@ -60,7 +55,6 @@ struct vt_window_t {
 
   /* link at vt_window_manager_t->windows */
   struct wl_list link;
-  struct wl_list focus_link;
 
   struct vt_window_manager_t *wm;
   uint64_t                    geometry_generation;
@@ -81,7 +75,6 @@ struct vt_window_interaction_t {
 struct vt_window_manager_t {
   /* list of struct vt_window_t */
   struct wl_list       windows;
-  struct wl_list       focus_history;
   struct vt_window_t  *focused_window;
   struct vt_surface_t *keyboard_focus;
 
@@ -91,7 +84,6 @@ struct vt_window_manager_t {
   struct wl_listener pointer_button;
   struct wl_listener pointer_position;
 
-  enum vt_window_layout_mode_t   layout;
   struct vt_window_interaction_t interaction;
   struct wl_event_source        *resize_timer;
 };
@@ -114,14 +106,9 @@ void vt_window_manager_destroy_window(struct vt_window_t *win);
 bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t         *win);
 
-void vt_window_manager_restore_focus(struct vt_window_manager_t *wm);
-
-/* Request that a client close its window. Focus is restored on unmap. */
+/* Request that a client close its window. */
 bool vt_window_manager_close_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t *win);
-
-void vt_window_manager_surface_mapped(struct vt_window_manager_t *wm,
-                                      struct vt_surface_t        *surf);
 
 void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
                                            struct vt_surface_t        *surf);

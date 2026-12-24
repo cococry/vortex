@@ -25,7 +25,6 @@
 #include "core/scene.h"
 #include "core/surface.h"
 #include "input/wl_seat.h"
-#include "protocols/keyboard_shortcuts_inhibit.h"
 #include "protocols/wl_subcompositor.h"
 #include "protocols/xdg_shell.h"
 #include "xdg-shell-protocol.h"
@@ -45,16 +44,9 @@ static struct vt_surface_t *
 _wm_mapped_window_surface(struct vt_window_manager_t *wm,
                           struct vt_window_t         *win);
 
-static struct vt_window_t *_wm_modal_target(struct vt_window_manager_t *wm,
-                                             struct vt_window_t *win);
-
 static void _wm_set_keyboard_focus(struct vt_window_manager_t *wm,
                                    struct vt_window_t         *win,
                                    struct vt_surface_t        *surf);
-
-static void _wm_focus_recent_window(struct vt_window_manager_t *wm);
-
-static struct vt_surface_t *_wm_focus_parent(struct vt_surface_t *surf);
 
 static int32_t _wm_resize_dimension(int64_t size, int32_t min, int32_t max);
 
@@ -134,22 +126,6 @@ _wm_mapped_window_surface(struct vt_window_manager_t *wm,
   return surf && surf->res && vt_surface_effectively_mapped(surf) ? surf : NULL;
 }
 
-static struct vt_window_t *_wm_modal_target(struct vt_window_manager_t *wm,
-                                             struct vt_window_t *win) {
-  struct vt_xdg_toplevel_t *top =
-      _wm_toplevel_at_surface(_wm_mapped_window_surface(wm, win));
-  if (!top)
-    return win;
-
-  struct vt_xdg_toplevel_t *child;
-  wl_list_for_each(child, &top->childs, link) {
-    if (child->modal && _wm_mapped_window_surface(wm, child->window))
-      return _wm_modal_target(wm, child->window);
-  }
-
-  return win;
-}
-
 static void _wm_set_keyboard_focus(struct vt_window_manager_t *wm,
                                    struct vt_window_t         *win,
                                    struct vt_surface_t        *surf) {
@@ -165,33 +141,9 @@ static void _wm_set_keyboard_focus(struct vt_window_manager_t *wm,
       vt_proto_xdg_toplevel_set_state_activated(next, true);
   }
 
-  if (win) {
-    wl_list_remove(&win->focus_link);
-    wl_list_insert(&wm->focus_history, &win->focus_link);
-  }
   wm->focused_window = win;
   wm->keyboard_focus = surf;
   vt_seat_set_keyboard_focus(wm->comp->seat, surf);
-}
-
-static void _wm_focus_recent_window(struct vt_window_manager_t *wm) {
-  struct vt_window_t *win;
-  wl_list_for_each(win, &wm->focus_history, focus_link) {
-    if (vt_window_manager_focus_window(wm, win))
-      return;
-  }
-  vt_window_manager_focus_window(wm, NULL);
-}
-
-static struct vt_surface_t *_wm_focus_parent(struct vt_surface_t *surf) {
-  if (vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_POPUP))
-    return _wm_popup_parent(surf);
-
-  struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(surf);
-  if (!top || !top->parent || !top->parent->xdg_surf)
-    return NULL;
-
-  return top->parent->xdg_surf->surf;
 }
 
 static int32_t _wm_resize_dimension(int64_t size, int32_t min, int32_t max) {
@@ -324,8 +276,6 @@ static bool _wm_start_interaction(struct vt_window_manager_t *wm,
   };
 
   vt_seat_set_pointer_focus(seat, NULL, 0, 0);
-  vt_window_manager_focus_window(wm, win);
-  vt_window_manager_raise_window(wm, win);
   if (edges) {
     const struct vt_output_t *output =
         vt_scene_node_primary_output(wm->comp, win->node);
@@ -367,7 +317,7 @@ static void _wm_handle_pointer_position(struct wl_listener *listener,
   const struct vt_seat_pointer_position_event_t *event = data;
   struct vt_seat_t                              *seat = wm->comp->seat;
   if (wm->interaction.window) {
-    if (!seat->pointer_inside || wm->layout != VT_WINDOW_LAYOUT_FLOATING)
+    if (!seat->pointer_inside)
       _wm_finish_interaction(wm);
     else if (event->moved)
       _wm_update_interaction(wm);
@@ -375,19 +325,7 @@ static void _wm_handle_pointer_position(struct wl_listener *listener,
     return;
   }
 
-  struct vt_surface_t *previous = seat->ptr_focus.surf;
   vt_window_manager_repick_pointer(wm);
-
-  struct vt_surface_t *current = seat->ptr_focus.surf;
-  if (!event->moved || !current || current == previous ||
-      vt_surface_has_role(wm->keyboard_focus, VT_SURFACE_ROLE_XDG_POPUP))
-    return;
-
-  /* focus the new window if the toplevel under the cursor changed */
-  struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(current);
-  if (top && top->window && top != _wm_toplevel_at_surface(previous) &&
-      top->window != wm->focused_window)
-    vt_window_manager_focus_window(wm, top->window);
 }
 
 static void _wm_handle_pointer_button(struct wl_listener *listener,
@@ -406,39 +344,8 @@ static void _wm_handle_pointer_button(struct wl_listener *listener,
   if (!event->pressed || event->handled)
     return;
 
-  if (wm->comp->session_lock.active) {
-    if (event->surface)
-      vt_seat_set_keyboard_focus(wm->comp->seat, event->surface);
-
-    return;
-  }
-
-  struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(event->surface);
-  if (!top || !top->window)
-    return;
-
-  if (_wm_modal_target(wm, top->window) != top->window) {
-    vt_window_manager_focus_window(wm, top->window);
-    event->handled = true;
-    return;
-  }
-
-  struct vt_input_backend_t *input = wm->comp->input_backend;
-  if (wm->layout == VT_WINDOW_LAYOUT_FLOATING &&
-      !vt_proto_keyboard_shortcuts_inhibit_active(wm->comp->seat) &&
-      (event->button == BTN_LEFT || event->button == BTN_RIGHT) && input &&
-      input->kb_state && input->mods.alt &&
-      (xkb_state_serialize_mods(input->kb_state, XKB_STATE_MODS_DEPRESSED) &
-       input->mods.alt) &&
-      _wm_start_interaction(wm, top, event->button, event->button == BTN_RIGHT
-                                ? VT_WINDOW_RESIZE_RIGHT | VT_WINDOW_RESIZE_BOTTOM
-                                : 0)) {
-    event->handled = true;
-    return;
-  }
-
-  if (vt_window_manager_focus_window(wm, top->window))
-    vt_window_manager_raise_window(wm, top->window);
+  if (wm->comp->session_lock.active && event->surface)
+    vt_seat_set_keyboard_focus(wm->comp->seat, event->surface);
 }
 
 static void _wm_raise_transient_branch(struct vt_xdg_toplevel_t *top,
@@ -474,12 +381,10 @@ void vt_window_manager_init(struct vt_window_manager_t *wm,
   wm->comp = comp;
   wm->focused_window = NULL;
   wm->keyboard_focus = NULL;
-  wm->layout = VT_WINDOW_LAYOUT_FLOATING;
   wm->interaction = (struct vt_window_interaction_t){0};
   wm->resize_timer =
       wl_event_loop_add_timer(comp->wl.evloop, _wm_resize_timer, wm);
   wl_list_init(&wm->windows);
-  wl_list_init(&wm->focus_history);
   wm->pointer_button.notify = _wm_handle_pointer_button;
   wl_signal_add(&comp->seat->pointer_button, &wm->pointer_button);
   wm->pointer_position.notify = _wm_handle_pointer_position;
@@ -500,19 +405,12 @@ bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
   if (!wm->comp || (win && wm->comp->session_lock.active))
     return false;
 
-  struct vt_window_t *target = _wm_modal_target(wm, win);
-  struct vt_surface_t *surf = _wm_mapped_window_surface(wm, target);
-  if (target && !surf)
+  struct vt_surface_t *surf = _wm_mapped_window_surface(wm, win);
+  if (win && !surf)
     return false;
 
-  _wm_set_keyboard_focus(wm, target, surf);
-  if (target && target != win)
-    vt_window_manager_raise_window(wm, target);
+  _wm_set_keyboard_focus(wm, win, surf);
   return true;
-}
-
-void vt_window_manager_restore_focus(struct vt_window_manager_t *wm) {
-  _wm_focus_recent_window(wm);
 }
 
 bool vt_window_manager_close_window(struct vt_window_manager_t *wm,
@@ -525,19 +423,8 @@ bool vt_window_manager_close_window(struct vt_window_manager_t *wm,
   if (!top || top->window != win || !top->xdg_toplevel_res)
     return false;
 
-  /* The surface-unavailable handler restores focus once the client closes. */
   xdg_toplevel_send_close(top->xdg_toplevel_res);
   return true;
-}
-
-void vt_window_manager_surface_mapped(struct vt_window_manager_t *wm,
-                                      struct vt_surface_t        *surf) {
-  if (!vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_TOPLEVEL))
-    return;
-
-  struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(surf);
-  if (top && top->window)
-    vt_window_manager_focus_window(wm, top->window);
 }
 
 void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
@@ -547,11 +434,8 @@ void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
 
   if (vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_TOPLEVEL)) {
     struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(surf);
-    if (top && top->window) {
+    if (top && top->window)
       vt_window_manager_cancel_window_interaction(top->window);
-      wl_list_remove(&top->window->focus_link);
-      wl_list_init(&top->window->focus_link);
-    }
   }
 
   struct vt_surface_t *focus = wm->keyboard_focus;
@@ -560,17 +444,7 @@ void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
   if (!focus)
     return;
 
-  for (struct vt_surface_t *parent = _wm_focus_parent(surf); parent;
-       parent = _wm_focus_parent(parent)) {
-    struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(parent);
-    if (parent->res && vt_surface_effectively_mapped(parent) && top &&
-        _wm_mapped_window_surface(wm, top->window)) {
-      vt_window_manager_focus_window(wm, top->window);
-      return;
-    }
-  }
-
-  _wm_focus_recent_window(wm);
+  vt_window_manager_focus_window(wm, NULL);
 }
 
 void vt_window_manager_focus_grabbed_popup(struct vt_window_manager_t *wm,
@@ -613,7 +487,6 @@ vt_window_manager_create_window(struct vt_window_manager_t *wm,
   win->wm = wm;
   win->node = node;
   wl_list_insert(&wm->windows, &win->link);
-  wl_list_init(&win->focus_link);
 
   return win;
 }
@@ -625,9 +498,8 @@ void vt_window_manager_destroy_window(struct vt_window_t *win) {
     vt_window_manager_cancel_window_interaction(win);
 
   wl_list_remove(&win->link);
-  wl_list_remove(&win->focus_link);
   if (win->wm->focused_window == win)
-    _wm_focus_recent_window(win->wm);
+    vt_window_manager_focus_window(win->wm, NULL);
   free(win);
 }
 
@@ -664,11 +536,10 @@ void vt_window_manager_begin_interaction(struct vt_window_manager_t *wm,
                                           struct vt_seat_t *seat, uint32_t serial,
                                           uint32_t edges) {
   if (!top || !seat || seat != wm->comp->seat || !seat->pointer_inside ||
-      wm->layout != VT_WINDOW_LAYOUT_FLOATING || wm->interaction.window ||
+      wm->interaction.window ||
       seat->drag.origin || seat->implicit_grab.serial != serial ||
       !seat->implicit_grab.origin ||
-      _wm_toplevel_at_surface(seat->implicit_grab.origin) != top ||
-      _wm_modal_target(wm, top->window) != top->window)
+      _wm_toplevel_at_surface(seat->implicit_grab.origin) != top)
     return;
 
   struct wl_resource *origin = seat->implicit_grab.origin->res;

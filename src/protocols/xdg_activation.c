@@ -279,6 +279,7 @@ static void _activation_activate(struct wl_client *client,
                                   struct wl_resource *res, const char *name,
                                   struct wl_resource *surface) {
   (void)client;
+  (void)surface;
   struct vt_xdg_activation_t *activation = wl_resource_get_user_data(res);
   _activation_prune(activation, vt_util_get_time_msec());
 
@@ -288,18 +289,6 @@ static void _activation_activate(struct wl_client *client,
       continue;
 
     _activation_remove_token(activation, token);
-
-    struct vt_surface_t *surf = wl_resource_get_user_data(surface);
-    if (!surf || !vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_TOPLEVEL))
-      return;
-
-    struct vt_xdg_surface_t *xdg = surf->role.data;
-    if (!xdg || !xdg->toplevel || !xdg->toplevel->window)
-      return;
-
-    struct vt_window_manager_t *wm = &surf->comp->wm;
-    if (vt_window_manager_focus_window(wm, xdg->toplevel->window))
-      vt_window_manager_raise_window(wm, xdg->toplevel->window);
 
     return;
   }

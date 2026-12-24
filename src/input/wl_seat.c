@@ -62,11 +62,6 @@ static void _wl_keyboard_send_initial_state(struct vt_keyboard_t *kbd);
 static bool _wl_handle_global_keybind(struct vt_seat_t *seat, uint32_t keycode,
                                       uint32_t state, uint32_t mods_mask);
 
-static void _wl_handle_keybind_exit(struct vt_compositor_t *comp,
-                                    void                   *user_data);
-static void _wl_handle_keybind_term(struct vt_compositor_t *comp,
-                                    void                   *user_data);
-
 static void _wl_seat_get_pointer(struct wl_client   *client,
                                  struct wl_resource *seat_res, uint32_t id);
 static void _wl_seat_get_keyboard(struct wl_client   *client,
@@ -258,27 +253,6 @@ bool _wl_handle_global_keybind(struct vt_seat_t *seat, uint32_t keycode,
     }
   }
   return false;
-}
-
-void _wl_handle_keybind_exit(struct vt_compositor_t *comp, void *user_data) {
-  (void)user_data;
-  comp->running = false;
-}
-void _wl_handle_keybind_term(struct vt_compositor_t *comp, void *user_data) {
-  (void)user_data;
-  char buf[128];
-  // env scoped to the child: our own WAYLAND_DISPLAY may point at a parent
-  snprintf(buf, sizeof(buf),
-           "WAYLAND_DISPLAY=%s ${TERMINAL:-weston-terminal} &",
-           comp->wl.socket_name);
-  VT_TRACE(comp->log, "Doing: '%s'", buf);
-  system(buf);
-}
-
-static void _wl_handle_keybind_close(struct vt_compositor_t *comp,
-                                     void *user_data) {
-  (void)user_data;
-  vt_window_manager_close_window(&comp->wm, comp->wm.focused_window);
 }
 
 void _wl_seat_get_pointer(struct wl_client   *client,
@@ -595,9 +569,6 @@ bool vt_seat_init(struct vt_seat_t *seat) {
     return false;
   }
 
-  // every input backend has its keymap (and mod masks) by now
-  vt_seat_bind_global_keybinds(seat);
-
   return true;
 }
 
@@ -637,21 +608,6 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
     if (state == VT_KEY_STATE_RELEASED)
       *consumed &= ~mask;
     return;
-  }
-
-  if (keycode == KEY_ESC + 8) {
-    if (seat->shortcut_toggle_pressed) {
-      seat->shortcut_toggle_pressed = state == VT_KEY_STATE_PRESSED;
-      return;
-    }
-
-    uint32_t mask = backend->mods.alt | backend->mods.shift;
-    if (state == VT_KEY_STATE_PRESSED && backend->mods.alt && backend->mods.shift &&
-        (mod_states.depressed & mask) == mask &&
-        vt_proto_keyboard_shortcuts_inhibit_toggle(seat)) {
-      seat->shortcut_toggle_pressed = true;
-      return;
-    }
   }
 
   if (!seat->comp->session_lock.active &&
@@ -1436,18 +1392,6 @@ void vt_seat_set_pointer_focus(struct vt_seat_t    *seat,
 
   if (seat->pointer_constraint || (surf && surf->pointer_constraint))
     vt_proto_pointer_constraints_update(seat);
-}
-
-void vt_seat_bind_global_keybinds(struct vt_seat_t *seat) {
-  if (!seat)
-    return;
-  struct vt_kb_modifiers_t mods = seat->comp->input_backend->mods;
-  vt_seat_add_global_keybind(seat, XKB_KEY_Escape, mods.alt,
-                             _wl_handle_keybind_exit, NULL);
-  vt_seat_add_global_keybind(seat, XKB_KEY_e, mods.alt, _wl_handle_keybind_term,
-                             NULL);
-  vt_seat_add_global_keybind(seat, XKB_KEY_q, mods.alt, _wl_handle_keybind_close,
-                             NULL);
 }
 
 bool vt_seat_terminate(struct vt_seat_t *seat) {

@@ -30,5 +30,3 @@ struct vt_xdg_toplevel_t;
 bool vt_proto_xdg_dialog_init(struct vt_compositor_t *comp);
 
 void vt_proto_xdg_dialog_toplevel_fini(struct vt_xdg_toplevel_t *top);
-
-void vt_proto_xdg_dialog_parent_changed(struct vt_xdg_toplevel_t *top);

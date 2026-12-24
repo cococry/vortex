@@ -405,7 +405,6 @@ static void _session_lock_unlock(struct wl_client *client, struct wl_resource *r
   wl_resource_destroy(res);
   comp->session_lock.active = false;
   vt_scene_invalidate_visibility(comp);
-  vt_window_manager_restore_focus(&comp->wm);
   vt_window_manager_repick_pointer(&comp->wm);
 }
 

@@ -88,7 +88,7 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
   vt_scene_invalidate_visibility(surf->comp);
 
   struct vt_window_manager_t *wm = &surf->comp->wm;
-  /* Restore focus while the role still has its parent relationship. */
+  /* clear references while the surface still has its role */
   if (!mapped) {
     if (surf->comp->seat)
       vt_proto_wl_data_device_surface_unavailable(surf->comp->seat, surf);
@@ -100,8 +100,6 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
     surf->role.impl->mapping_changed(surf, mapped);
   }
 
-  if (mapped)
-    vt_window_manager_surface_mapped(wm, surf);
   vt_window_manager_repick_pointer(wm);
   if (damage_scene && vt_surface_effectively_mapped(surf))
     vt_scene_node_damage_whole(surf->comp, surf->scene_node);

@@ -1549,10 +1549,9 @@ static void _xdg_toplevel_move(struct wl_client   *client,
                                struct wl_resource *seat, uint32_t serial) {
   VT_PROFILE_SCOPE();
   (void)client;
-  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
-  struct vt_seat_t *vt_seat = wl_resource_get_user_data(seat);
-  if (top && top->window)
-    vt_window_manager_begin_interaction(top->window->wm, top, vt_seat, serial, 0);
+  (void)resource;
+  (void)seat;
+  (void)serial;
 }
 
 static void _xdg_toplevel_resize(struct wl_client   *client,
@@ -1568,13 +1567,8 @@ static void _xdg_toplevel_resize(struct wl_client   *client,
     return;
   }
 
-  if (edges == XDG_TOPLEVEL_RESIZE_EDGE_NONE)
-    return;
-
-  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
-  struct vt_seat_t *vt_seat = wl_resource_get_user_data(seat);
-  if (top && top->window)
-    vt_window_manager_begin_interaction(top->window->wm, top, vt_seat, serial, edges);
+  (void)seat;
+  (void)serial;
 }
 
 static void _xdg_toplevel_set_max_size(struct wl_client   *client,
@@ -1610,35 +1604,31 @@ static void _xdg_toplevel_set_min_size(struct wl_client   *client,
 static void _xdg_toplevel_set_maximized(struct wl_client   *client,
                                         struct wl_resource *resource) {
   (void)client;
-  vt_proto_xdg_toplevel_set_state_maximized(wl_resource_get_user_data(resource),
-                                            true);
+  /* keep the current state until a shell decides what to do */
+  vt_proto_xdg_toplevel_configure(wl_resource_get_user_data(resource));
 }
 
 static void _xdg_toplevel_unset_maximized(struct wl_client   *client,
                                           struct wl_resource *resource) {
   (void)client;
-  vt_proto_xdg_toplevel_set_state_maximized(wl_resource_get_user_data(resource),
-                                            false);
+  /* keep the current state until a shell decides what to do */
+  vt_proto_xdg_toplevel_configure(wl_resource_get_user_data(resource));
 }
 
 static void _xdg_toplevel_set_fullscreen(struct wl_client   *client,
                                          struct wl_resource *resource,
                                          struct wl_resource *output_res) {
   (void)client;
-  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
-  if (!top || !top->xdg_surf || !top->xdg_surf->surf)
-    return;
-
-  top->fullscreen_output =
-      output_res ? wl_resource_get_user_data(output_res) : NULL;
-  vt_proto_xdg_toplevel_set_state_fullscreen(top, true);
+  (void)output_res;
+  /* keep the current state until a shell decides what to do */
+  vt_proto_xdg_toplevel_configure(wl_resource_get_user_data(resource));
 }
 
 static void _xdg_toplevel_unset_fullscreen(struct wl_client   *client,
                                            struct wl_resource *resource) {
   (void)client;
-  vt_proto_xdg_toplevel_set_state_fullscreen(
-      wl_resource_get_user_data(resource), false);
+  /* keep the current state until a shell decides what to do */
+  vt_proto_xdg_toplevel_configure(wl_resource_get_user_data(resource));
 }
 
 static void _xdg_toplevel_set_minimized(struct wl_client   *client,
@@ -2466,13 +2456,8 @@ bool vt_proto_xdg_toplevel_set_parent(struct vt_xdg_toplevel_t *top,
   }
 
   top->parent = parent;
-  if (parent) {
+  if (parent)
     wl_list_insert(&parent->childs, &top->link);
-    if (top->window)
-      vt_window_manager_raise_window(top->window->wm, top->window);
-
-    vt_proto_xdg_dialog_parent_changed(top);
-  }
 
   return true;
 }
