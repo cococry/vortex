@@ -266,7 +266,7 @@ static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
                                           struct vt_scene_node_t *node,
                                           int32_t parent_x, int32_t parent_y) {
   VT_PROFILE_SCOPE();
-  if (!scene || !output || !node)
+  if (!scene || !output || !node || node->hidden)
     return;
 
   int32_t x = parent_x + node->x;
@@ -1250,7 +1250,7 @@ static struct vt_surface_t *_scene_pick_surface(struct vt_scene_node_t *node,
                                                 double py,
                                                 struct vt_scene_node_t *excluded) {
   VT_PROFILE_SCOPE();
-  if (!node || node == excluded)
+  if (!node || node == excluded || node->hidden)
     return NULL;
 
   double x = parent_x + node->x;

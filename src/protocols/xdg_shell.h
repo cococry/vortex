@@ -77,6 +77,9 @@ struct vt_xdg_toplevel_t {
   uint64_t                  list_id;
   struct wl_list            foreign_parent_link;
 
+  uint32_t                  requested_mode;
+  struct vt_output_t       *requested_output;
+  bool                      requested_minimize;
   bool                      activated;
   bool                      fullscreen;
   bool                      maximized;

@@ -24,6 +24,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "protocols/vt_background.h"
+#include "protocols/vt_shell.h"
 #include "src/core/profiling.h"
 #include "vt-background-v1-server-protocol.h"
 
@@ -960,6 +961,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_wl_subcompositor_init(c)) {
     VT_ERROR(c->log, "Cannot initialize Wayland subcompositor protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_vt_shell_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize Vortex shell protocol.");
     goto error;
   }
 

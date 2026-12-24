@@ -396,6 +396,11 @@ protocols = {
     'xdg-output-unstable-v1-server-protocol.h',
     'xdg-output-unstable-v1-protocol.c',
   ],
+  'vt-shell': [
+    'protocols/vt-shell-v1.xml',
+    'vt-shell-v1-server-protocol.h',
+    'vt-shell-v1-protocol.c',
+  ],
   'vt-background': [
     vt_background_xml,
     'vt-background-v1-server-protocol.h',
@@ -529,6 +534,7 @@ vortex_src = files(
   'src/protocols/surface_outputs.c',
   'src/protocols/surface_release.c',
   'src/protocols/vt_background.c',
+  'src/protocols/vt_shell.c',
   'src/protocols/wl_output.c',
   'src/protocols/wl_fixes.c',
   'src/protocols/cursor_shape.c',

@@ -1,0 +1,606 @@
+/*
+ * Copyright (c) 2026 Luca Machiedo
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+#include "vt_shell.h"
+#include "core/core_types.h"
+#include "core/output.h"
+#include "core/scene.h"
+#include "core/surface.h"
+#include "input/wl_seat.h"
+#include "vt-shell-v1-server-protocol.h"
+#include "xdg_shell.h"
+#include <stdlib.h>
+#include <string.h>
+
+struct vt_shell_t {
+  struct wl_resource         *res;
+  struct vt_window_manager_t *wm;
+  struct wl_list              pending;
+  struct vt_window_t         *focus, *pointer;
+  bool                        focus_pending;
+};
+
+struct vt_shell_window_t {
+  struct wl_resource       *res;
+  struct vt_xdg_toplevel_t *top;
+  struct wl_list            link;
+  struct wl_listener        output_destroy;
+  struct wl_resource       *output;
+  struct vt_box_t           geometry;
+  struct {
+    int32_t  x, y, width, height;
+    uint32_t mode, serial, edges;
+    bool     position, mode_set, minimize, minimized, raise, close, interact;
+  } pending;
+};
+
+static void _shell_destroy(struct wl_client *client, struct wl_resource *res);
+static void _shell_unbind(struct wl_resource *res);
+static void _shell_window_unbind(struct wl_resource *res);
+static void _shell_output_destroy(struct wl_listener *listener, void *data);
+static struct vt_shell_window_t *_shell_stage(struct wl_resource *res);
+static void _shell_raise(struct wl_client *client, struct wl_resource *res);
+static void _shell_close(struct wl_client *client, struct wl_resource *res);
+static void _shell_position(struct wl_client *client, struct wl_resource *res,
+                            int32_t x, int32_t y);
+static void _shell_size(struct wl_client *client, struct wl_resource *res,
+                        int32_t width, int32_t height);
+static void _shell_mode(struct wl_client *client, struct wl_resource *res,
+                        uint32_t mode, struct wl_resource *output);
+static void _shell_minimize(struct wl_client *client, struct wl_resource *res,
+                            uint32_t minimized);
+static void _shell_interact(struct wl_client *client, struct wl_resource *res,
+                            uint32_t serial, uint32_t edges);
+static void _shell_focus(struct wl_client *client, struct wl_resource *res,
+                         struct wl_resource *window);
+static void _shell_send_state(struct vt_shell_window_t *handle);
+static void _shell_send_mode_request(struct vt_shell_window_t *handle,
+                                     uint32_t mode, struct vt_output_t *output);
+static void _shell_apply(struct vt_shell_window_t *handle);
+static void _shell_commit(struct wl_client *client, struct wl_resource *res,
+                          uint32_t serial);
+static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
+                        uint32_t id);
+
+static const struct vt_shell_v1_interface shell_impl = {
+    .destroy = _shell_destroy,
+    .focus = _shell_focus,
+    .commit = _shell_commit,
+};
+
+static const struct vt_shell_window_v1_interface window_impl = {
+    .destroy = _shell_destroy,
+    .raise = _shell_raise,
+    .close = _shell_close,
+    .set_position = _shell_position,
+    .set_size = _shell_size,
+    .set_mode = _shell_mode,
+    .set_minimized = _shell_minimize,
+    .begin_interaction = _shell_interact,
+};
+
+static void _shell_destroy(struct wl_client *client, struct wl_resource *res) {
+  (void)client;
+  wl_resource_destroy(res);
+}
+
+static void _shell_unbind(struct wl_resource *res) {
+  struct vt_shell_t          *shell = wl_resource_get_user_data(res);
+  struct vt_window_manager_t *wm = shell->wm;
+  wm->shell = NULL;
+  if (wm->interaction.window)
+    vt_window_manager_cancel_window_interaction(wm->interaction.window);
+
+  struct vt_window_t *win;
+  wl_list_for_each(win, &wm->windows, link) {
+    if (win->shell)
+      _shell_window_unbind(win->shell->res);
+  }
+
+  free(shell);
+}
+
+static void _shell_window_unbind(struct wl_resource *res) {
+  struct vt_shell_window_t *handle = wl_resource_get_user_data(res);
+  if (!handle)
+    return;
+
+  struct vt_window_t *win = handle->top->window;
+  struct vt_shell_t  *shell = win->wm->shell;
+  if (shell && shell->focus == win) {
+    shell->focus = NULL;
+    shell->focus_pending = false;
+  }
+
+  if (shell && shell->pointer == win) {
+    shell->pointer = NULL;
+    vt_shell_v1_send_pointer_focus(shell->res, NULL);
+  }
+
+  win->shell = NULL;
+  wl_list_remove(&handle->link);
+  wl_list_remove(&handle->output_destroy.link);
+  wl_resource_set_user_data(res, NULL);
+  free(handle);
+}
+
+static void _shell_output_destroy(struct wl_listener *listener, void *data) {
+  (void)data;
+  struct vt_shell_window_t *handle =
+      wl_container_of(listener, handle, output_destroy);
+  handle->output = NULL;
+  wl_list_remove(&listener->link);
+  wl_list_init(&listener->link);
+}
+
+static struct vt_shell_window_t *_shell_stage(struct wl_resource *res) {
+  struct vt_shell_window_t *handle = wl_resource_get_user_data(res);
+  if (handle && wl_list_empty(&handle->link)) {
+    struct vt_shell_t *shell = handle->top->window->wm->shell;
+    wl_list_insert(shell->pending.prev, &handle->link);
+  }
+
+  return handle;
+}
+
+static void _shell_raise(struct wl_client *client, struct wl_resource *res) {
+  (void)client;
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (!handle)
+    return;
+
+  handle->pending.raise = true;
+  wl_list_remove(&handle->link);
+  wl_list_insert(handle->top->window->wm->shell->pending.prev, &handle->link);
+}
+
+static void _shell_close(struct wl_client *client, struct wl_resource *res) {
+  (void)client;
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (handle)
+    handle->pending.close = true;
+}
+
+static void _shell_position(struct wl_client *client, struct wl_resource *res,
+                            int32_t x, int32_t y) {
+  (void)client;
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (!handle)
+    return;
+
+  handle->pending.position = true;
+  handle->pending.x = x;
+  handle->pending.y = y;
+}
+
+static void _shell_size(struct wl_client *client, struct wl_resource *res,
+                        int32_t width, int32_t height) {
+  (void)client;
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (!handle)
+    return;
+
+  if (width <= 0 || height <= 0) {
+    wl_resource_post_error(handle->top->window->wm->shell->res,
+                           VT_SHELL_V1_ERROR_INVALID_SIZE,
+                           "invalid window size");
+    return;
+  }
+
+  handle->pending.width = width;
+  handle->pending.height = height;
+}
+
+static void _shell_mode(struct wl_client *client, struct wl_resource *res,
+                        uint32_t mode, struct wl_resource *output) {
+  (void)client;
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (!handle)
+    return;
+
+  if (mode > VT_SHELL_WINDOW_V1_MODE_FULLSCREEN) {
+    wl_resource_post_error(handle->top->window->wm->shell->res,
+                           VT_SHELL_V1_ERROR_INVALID_MODE, "invalid mode");
+    return;
+  }
+
+  handle->pending.mode_set = true;
+  handle->pending.mode = mode;
+  wl_list_remove(&handle->output_destroy.link);
+  wl_list_init(&handle->output_destroy.link);
+  handle->output = output;
+  if (output)
+    wl_resource_add_destroy_listener(output, &handle->output_destroy);
+}
+
+static void _shell_minimize(struct wl_client *client, struct wl_resource *res,
+                            uint32_t minimized) {
+  (void)client;
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (!handle)
+    return;
+
+  handle->pending.minimize = true;
+  handle->pending.minimized = minimized != 0;
+}
+
+static void _shell_interact(struct wl_client *client, struct wl_resource *res,
+                            uint32_t serial, uint32_t edges) {
+  (void)client;
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (!handle)
+    return;
+
+  if (edges > 15 || (edges & 3) == 3 || (edges & 12) == 12) {
+    wl_resource_post_error(handle->top->window->wm->shell->res,
+                           VT_SHELL_V1_ERROR_INVALID_EDGES,
+                           "invalid resize edges");
+    return;
+  }
+
+  handle->pending.interact = true;
+  handle->pending.serial = serial;
+  handle->pending.edges = edges;
+}
+
+static void _shell_focus(struct wl_client *client, struct wl_resource *res,
+                         struct wl_resource *window) {
+  (void)client;
+  struct vt_shell_t        *shell = wl_resource_get_user_data(res);
+  struct vt_shell_window_t *handle =
+      window ? wl_resource_get_user_data(window) : NULL;
+  if (window && !handle)
+    return;
+
+  shell->focus_pending = true;
+  shell->focus = handle ? handle->top->window : NULL;
+}
+
+static void _shell_send_state(struct vt_shell_window_t *handle) {
+  struct vt_xdg_toplevel_t *top = handle->top;
+  uint32_t                  mode = VT_SHELL_WINDOW_V1_MODE_NORMAL;
+  if (top->fullscreen)
+    mode = VT_SHELL_WINDOW_V1_MODE_FULLSCREEN;
+  else if (top->maximized)
+    mode = VT_SHELL_WINDOW_V1_MODE_MAXIMIZED;
+
+  vt_shell_window_v1_send_state(handle->res, mode, top->window->node->hidden);
+}
+
+static void _shell_send_mode_request(struct vt_shell_window_t *handle,
+                                     uint32_t                  mode,
+                                     struct vt_output_t       *target) {
+  struct wl_resource *res = handle->res;
+  struct wl_resource *match = NULL;
+  if (target) {
+    struct wl_resource *candidate;
+    wl_resource_for_each(candidate, &target->proto.resources) {
+      if (wl_resource_get_client(candidate) == wl_resource_get_client(res)) {
+        match = candidate;
+        break;
+      }
+    }
+  }
+
+  vt_shell_window_v1_send_mode_requested(res, mode, match);
+}
+
+static void _shell_apply(struct vt_shell_window_t *handle) {
+  struct vt_xdg_toplevel_t   *top = handle->top;
+  struct vt_window_t         *win = top->window;
+  struct vt_window_manager_t *wm = win->wm;
+  struct vt_scene_node_t     *node = win->node;
+  if (handle->pending.minimize && node->hidden != handle->pending.minimized) {
+    vt_scene_node_damage_whole(wm->comp, node);
+    node->hidden = handle->pending.minimized;
+    vt_scene_invalidate_visibility(wm->comp);
+    vt_scene_node_schedule_surface_outputs(node);
+    if (node->hidden)
+      vt_window_manager_surface_unavailable(wm, node->surf);
+
+    vt_window_manager_repick_pointer(wm);
+  }
+
+  if (handle->pending.mode_set) {
+    struct vt_output_t *output =
+        handle->output ? wl_resource_get_user_data(handle->output) : NULL;
+    uint32_t mode = handle->pending.mode;
+    if (mode == VT_SHELL_WINDOW_V1_MODE_FULLSCREEN) {
+      top->fullscreen_output = output;
+      vt_proto_xdg_toplevel_set_state_fullscreen(top, true);
+    } else if (mode == VT_SHELL_WINDOW_V1_MODE_MAXIMIZED) {
+      top->maximized_output = output;
+      vt_proto_xdg_toplevel_set_state_maximized(top, true);
+    } else if (top->fullscreen) {
+      vt_proto_xdg_toplevel_set_state_fullscreen(top, false);
+    } else if (top->maximized) {
+      vt_proto_xdg_toplevel_set_state_maximized(top, false);
+    }
+  }
+
+  if (handle->pending.mode_set || handle->pending.minimize)
+    _shell_send_state(handle);
+
+  if (!top->fullscreen && !top->maximized) {
+    if (handle->pending.position && wm->interaction.window != win) {
+      const struct vt_xdg_window_geom_t *geom = &top->xdg_surf->geom;
+      int64_t x = handle->pending.x, y = handle->pending.y;
+      if (top->have_restore_geom) {
+        top->restore_geom.x = x;
+        top->restore_geom.y = y;
+        if (!handle->pending.width)
+          vt_proto_xdg_toplevel_configure(top);
+      }
+
+      vt_window_manager_position_window(win, x - geom->x, y - geom->y);
+    }
+
+    if (handle->pending.width)
+      vt_window_manager_set_size(top, handle->pending.width,
+                                 handle->pending.height);
+  }
+
+  if (handle->pending.raise)
+    vt_window_manager_raise_window(wm, win);
+
+  if (handle->pending.interact)
+    vt_window_manager_begin_interaction(
+        wm, top, wm->comp->seat, handle->pending.serial, handle->pending.edges);
+
+  if (handle->pending.close)
+    vt_window_manager_close_window(wm, win);
+}
+
+static void _shell_commit(struct wl_client *client, struct wl_resource *res,
+                          uint32_t serial) {
+  (void)client;
+  struct vt_shell_t        *shell = wl_resource_get_user_data(res);
+  struct vt_shell_window_t *handle, *tmp;
+  wl_list_for_each_safe(handle, tmp, &shell->pending, link) {
+    if (!shell->wm->comp->session_lock.active)
+      _shell_apply(handle);
+
+    wl_list_remove(&handle->link);
+    wl_list_init(&handle->link);
+    wl_list_remove(&handle->output_destroy.link);
+    wl_list_init(&handle->output_destroy.link);
+    handle->output = NULL;
+    memset(&handle->pending, 0, sizeof(handle->pending));
+  }
+
+  if (shell->focus_pending && !shell->wm->comp->session_lock.active)
+    vt_window_manager_focus_window(shell->wm, shell->focus);
+
+  shell->focus_pending = false;
+  shell->focus = NULL;
+  vt_shell_v1_send_done(res, serial);
+}
+
+static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
+                        uint32_t id) {
+  struct vt_compositor_t     *comp = data;
+  struct vt_window_manager_t *wm = &comp->wm;
+  struct wl_resource         *res =
+      wl_resource_create(client, &vt_shell_v1_interface, version, id);
+  if (!res) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  if (wm->shell) {
+    wl_resource_post_error(res, VT_SHELL_V1_ERROR_BUSY,
+                           "a shell is already active");
+    return;
+  }
+
+  struct vt_shell_t *shell = calloc(1, sizeof(*shell));
+  if (!shell) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  shell->wm = wm;
+  shell->res = res;
+  wl_list_init(&shell->pending);
+  wm->shell = shell;
+  wl_resource_set_implementation(res, &shell_impl, shell, _shell_unbind);
+
+  struct vt_window_t *win;
+  wl_list_for_each_reverse(win, &wm->windows, link) {
+    if (!win->node || !win->node->surf || !win->node->surf->mapped)
+      continue;
+
+    struct vt_xdg_surface_t *xdg = win->node->surf->role.data;
+    vt_proto_vt_shell_map(xdg->toplevel, true);
+  }
+
+  vt_proto_vt_shell_focus(wm);
+  vt_window_manager_repick_pointer(wm);
+  vt_shell_v1_send_done(res, 0);
+}
+
+bool vt_proto_vt_shell_init(struct vt_compositor_t *comp) {
+  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 1, comp,
+                          _shell_bind) != NULL;
+}
+
+void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped) {
+  if (!top || !top->window)
+    return;
+
+  struct vt_window_t *win = top->window;
+  struct vt_shell_t  *shell = win->wm->shell;
+  if (!mapped) {
+    if (win->node)
+      win->node->hidden = false;
+    if (win->shell) {
+      vt_shell_window_v1_send_closed(win->shell->res);
+      _shell_window_unbind(win->shell->res);
+    }
+
+    return;
+  }
+
+  if (!shell || win->shell)
+    return;
+
+  struct wl_client         *client = wl_resource_get_client(shell->res);
+  struct vt_shell_window_t *handle = calloc(1, sizeof(*handle));
+  if (!handle) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  handle->res = wl_resource_create(client, &vt_shell_window_v1_interface, 1, 0);
+  if (!handle->res) {
+    free(handle);
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  handle->top = top;
+  win->shell = handle;
+  wl_list_init(&handle->link);
+  wl_list_init(&handle->output_destroy.link);
+  handle->output_destroy.notify = _shell_output_destroy;
+  wl_resource_set_implementation(handle->res, &window_impl, handle,
+                                 _shell_window_unbind);
+  vt_shell_v1_send_window(shell->res, handle->res);
+  vt_proto_vt_shell_geometry(top);
+  _shell_send_state(handle);
+
+  /* clients can request fullscreen before their first buffer */
+  if (top->requested_mode) {
+    _shell_send_mode_request(handle, top->requested_mode,
+                             top->requested_output);
+    top->requested_mode = 0;
+    top->requested_output = NULL;
+  }
+
+  if (top->requested_minimize) {
+    vt_shell_window_v1_send_minimize_requested(handle->res);
+    top->requested_minimize = false;
+  }
+}
+
+void vt_proto_vt_shell_geometry(struct vt_xdg_toplevel_t *top) {
+  if (!top || !top->window || !top->window->shell)
+    return;
+
+  struct vt_shell_window_t *handle = top->window->shell;
+  const struct vt_box_t    *bounds =
+      vt_scene_node_get_global_bounds(top->window->node);
+  const struct vt_xdg_window_geom_t *geom = &top->xdg_surf->geom;
+  struct vt_box_t                    box = {
+                         .x = VT_MIN(INT32_MAX, (int64_t)bounds->x + geom->x),
+                         .y = VT_MIN(INT32_MAX, (int64_t)bounds->y + geom->y),
+                         .width = geom->w ? (int32_t)geom->w : bounds->width,
+                         .height = geom->h ? (int32_t)geom->h : bounds->height,
+  };
+  if (handle->geometry.width && handle->geometry.x == box.x &&
+      handle->geometry.y == box.y && handle->geometry.width == box.width &&
+      handle->geometry.height == box.height)
+    return;
+
+  handle->geometry = box;
+  vt_shell_window_v1_send_geometry(handle->res, box.x, box.y, box.width,
+                                   box.height);
+}
+
+void vt_proto_vt_shell_focus(struct vt_window_manager_t *wm) {
+  if (!wm->shell)
+    return;
+
+  struct vt_window_t *win = wm->focused_window;
+  vt_shell_v1_send_focused(wm->shell->res,
+                           win && win->shell ? win->shell->res : NULL);
+}
+
+void vt_proto_vt_shell_pointer(struct vt_window_manager_t *wm,
+                               struct vt_window_t         *win) {
+  if (!wm->shell)
+    return;
+
+  if (win && !win->shell)
+    win = NULL;
+
+  if (win == wm->shell->pointer)
+    return;
+
+  wm->shell->pointer = win;
+  vt_shell_v1_send_pointer_focus(wm->shell->res, win ? win->shell->res : NULL);
+}
+
+void vt_proto_vt_shell_button(struct vt_window_t *win, uint32_t serial,
+                              uint32_t button, bool pressed) {
+  if (win && win->shell)
+    vt_shell_window_v1_send_button(win->shell->res, serial, button, pressed);
+}
+
+void vt_proto_vt_shell_interaction(struct vt_xdg_toplevel_t *top,
+                                   struct wl_resource *seat, uint32_t serial,
+                                   uint32_t edges) {
+  if (!top || !top->window || !top->window->shell)
+    return;
+
+  struct vt_seat_t *s = wl_resource_get_user_data(seat);
+  if (s && s == top->window->wm->comp->seat && s->implicit_grab.origin &&
+      s->implicit_grab.serial == serial)
+    vt_shell_window_v1_send_interaction_requested(top->window->shell->res,
+                                                  serial, edges);
+}
+
+void vt_proto_vt_shell_interaction_finished(struct vt_window_t *win) {
+  if (win->shell)
+    vt_shell_window_v1_send_interaction_finished(win->shell->res);
+}
+
+void vt_proto_vt_shell_mode(struct vt_xdg_toplevel_t *top, uint32_t mode,
+                            struct wl_resource *output) {
+  if (!top || !top->window)
+    return;
+
+  struct vt_output_t *target =
+      output ? wl_resource_get_user_data(output) : NULL;
+  if (!top->window->shell) {
+    top->requested_mode = mode;
+    top->requested_output = target;
+    return;
+  }
+
+  _shell_send_mode_request(top->window->shell, mode, target);
+}
+
+void vt_proto_vt_shell_minimize(struct vt_xdg_toplevel_t *top) {
+  if (!top || !top->window)
+    return;
+
+  if (top->window->shell)
+    vt_shell_window_v1_send_minimize_requested(top->window->shell->res);
+  else
+    top->requested_minimize = true;
+}
+
+void vt_proto_vt_shell_activate(struct vt_xdg_toplevel_t *top) {
+  if (top && top->window && top->window->shell)
+    vt_shell_window_v1_send_activate_requested(top->window->shell->res);
+}

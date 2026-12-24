@@ -46,7 +46,7 @@ struct vt_seat_focus_t {
 
 struct vt_seat_pointer_button_event_t {
   struct vt_surface_t *surface;
-  uint32_t             button;
+  uint32_t             button, serial;
   bool                 pressed;
   uint32_t             time;
   bool                 handled;

@@ -53,7 +53,7 @@ struct vt_scene_node_t {
   /* resolved global bounds */
   struct vt_box_t cached_bounds;
 
-  bool geom_dirty;
+  bool geom_dirty, hidden;
 
   union {
     struct vt_surface_t    *surf;

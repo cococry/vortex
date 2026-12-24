@@ -23,6 +23,8 @@
 #define _GNU_SOURCE
 
 #include "xdg_shell.h"
+#include "vt_shell.h"
+#include "vt-shell-v1-server-protocol.h"
 #include "foreign_toplevel_list.h"
 #include "xdg_toplevel_drag.h"
 #include "wl_data_device.h"
@@ -463,6 +465,7 @@ static void _xdg_toplevel_release_window(struct vt_xdg_toplevel_t *top) {
   if (!top || !top->window)
     return;
 
+  vt_proto_vt_shell_map(top, false);
   vt_window_manager_destroy_window(top->window);
   top->window = NULL;
 }
@@ -656,7 +659,8 @@ static bool _xdg_surface_commit(struct vt_surface_t        *surf,
       if (wl_resource_get_version(xdg->toplevel->xdg_toplevel_res) >=
           XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
         uint32_t        values[] = {XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE,
-                                    XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN};
+                                    XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN,
+                                    XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE};
         struct wl_array caps = {
             .size = sizeof(values), .alloc = sizeof(values), .data = values};
         xdg_toplevel_send_wm_capabilities(xdg->toplevel->xdg_toplevel_res,
@@ -694,6 +698,9 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
   if (xdg->toplevel && surf->mapped == mapped &&
       (mapped || xdg->toplevel->list_id))
     vt_proto_foreign_toplevel_list_map(xdg->toplevel, mapped);
+
+  if (xdg->toplevel && surf->mapped == mapped)
+    vt_proto_vt_shell_map(xdg->toplevel, mapped);
 
   if (xdg->toplevel && xdg->toplevel->drag) {
     if (!mapped) {
@@ -749,6 +756,9 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
   top->fullscreen = false;
   top->maximized = false;
   top->activated = false;
+  top->requested_mode = 0;
+  top->requested_output = NULL;
+  top->requested_minimize = false;
   top->resize = (struct vt_window_resize_t){0};
   top->applied_fullscreen = false;
   top->applied_maximized = false;
@@ -1549,9 +1559,7 @@ static void _xdg_toplevel_move(struct wl_client   *client,
                                struct wl_resource *seat, uint32_t serial) {
   VT_PROFILE_SCOPE();
   (void)client;
-  (void)resource;
-  (void)seat;
-  (void)serial;
+  vt_proto_vt_shell_interaction(wl_resource_get_user_data(resource), seat, serial, 0);
 }
 
 static void _xdg_toplevel_resize(struct wl_client   *client,
@@ -1567,8 +1575,8 @@ static void _xdg_toplevel_resize(struct wl_client   *client,
     return;
   }
 
-  (void)seat;
-  (void)serial;
+  if (edges != XDG_TOPLEVEL_RESIZE_EDGE_NONE)
+    vt_proto_vt_shell_interaction(wl_resource_get_user_data(resource), seat, serial, edges);
 }
 
 static void _xdg_toplevel_set_max_size(struct wl_client   *client,
@@ -1604,38 +1612,41 @@ static void _xdg_toplevel_set_min_size(struct wl_client   *client,
 static void _xdg_toplevel_set_maximized(struct wl_client   *client,
                                         struct wl_resource *resource) {
   (void)client;
-  /* keep the current state until a shell decides what to do */
-  vt_proto_xdg_toplevel_configure(wl_resource_get_user_data(resource));
+  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V1_MODE_MAXIMIZED, NULL);
+  vt_proto_xdg_toplevel_configure(top);
 }
 
 static void _xdg_toplevel_unset_maximized(struct wl_client   *client,
                                           struct wl_resource *resource) {
   (void)client;
-  /* keep the current state until a shell decides what to do */
-  vt_proto_xdg_toplevel_configure(wl_resource_get_user_data(resource));
+  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V1_MODE_NORMAL, NULL);
+  vt_proto_xdg_toplevel_configure(top);
 }
 
 static void _xdg_toplevel_set_fullscreen(struct wl_client   *client,
                                          struct wl_resource *resource,
                                          struct wl_resource *output_res) {
   (void)client;
-  (void)output_res;
-  /* keep the current state until a shell decides what to do */
-  vt_proto_xdg_toplevel_configure(wl_resource_get_user_data(resource));
+  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V1_MODE_FULLSCREEN, output_res);
+  vt_proto_xdg_toplevel_configure(top);
 }
 
 static void _xdg_toplevel_unset_fullscreen(struct wl_client   *client,
                                            struct wl_resource *resource) {
   (void)client;
-  /* keep the current state until a shell decides what to do */
-  vt_proto_xdg_toplevel_configure(wl_resource_get_user_data(resource));
+  struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V1_MODE_NORMAL, NULL);
+  vt_proto_xdg_toplevel_configure(top);
 }
 
 static void _xdg_toplevel_set_minimized(struct wl_client   *client,
                                         struct wl_resource *resource) {
   VT_PROFILE_SCOPE();
   (void)client;
-  (void)resource;
+  vt_proto_vt_shell_minimize(wl_resource_get_user_data(resource));
 }
 
 static void _xdg_popup_destroy(struct wl_client   *client,
@@ -2065,7 +2076,7 @@ static struct vt_output_t *_xdg_toplevel_output(struct vt_xdg_toplevel_t *top) {
 }
 
 static void _xdg_toplevel_save_geometry(struct vt_xdg_toplevel_t *top) {
-  if (top->fullscreen || top->maximized)
+  if (top->fullscreen || top->maximized || top->have_restore_geom)
     return;
 
   struct vt_xdg_surface_t *xdg = top->xdg_surf;
@@ -2274,6 +2285,13 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
         top->have_restore_geom = false;
     }
 
+    if (cfg->positioned && xdg->toplevel && !cfg->fullscreen && !cfg->maximized &&
+        !xdg->toplevel->fullscreen && !xdg->toplevel->maximized) {
+      /* the shell may have moved the window while the restore was in flight */
+      cfg->geom.x = xdg->toplevel->restore_geom.x;
+      cfg->geom.y = xdg->toplevel->restore_geom.y;
+    }
+
     if (cfg->positioned) {
       int32_t x = cfg->geom.x - xdg->geom.x;
       int32_t y = cfg->geom.y - xdg->geom.y;
@@ -2401,6 +2419,11 @@ bool vt_proto_xdg_toplevel_set_state_maximized(struct vt_xdg_toplevel_t *top,
       activated = false;
   }
 
+  if (activated) {
+    top->fullscreen = false;
+    top->fullscreen_output = NULL;
+  }
+
   top->maximized = activated;
   if (activated)
     vt_window_manager_cancel_window_interaction(top->window);
@@ -2423,6 +2446,11 @@ bool vt_proto_xdg_toplevel_set_state_fullscreen(struct vt_xdg_toplevel_t *top,
 
     if (!top->fullscreen_output)
       activated = false;
+  }
+
+  if (activated) {
+    top->maximized = false;
+    top->maximized_output = NULL;
   }
 
   top->fullscreen = activated;
@@ -2504,6 +2532,8 @@ void vt_proto_xdg_surface_position_changed(struct vt_surface_t *surf) {
   if (!xdg)
     return;
 
+  vt_proto_vt_shell_geometry(xdg->toplevel);
+
   struct vt_xdg_popup_t *popup;
   wl_list_for_each(popup, &xdg->popups, parent_link) {
     if (!popup->xdg_surf || !popup->xdg_surf->surf)
@@ -2529,6 +2559,9 @@ void vt_proto_xdg_shell_output_changed(struct vt_compositor_t *comp,
 
     struct vt_xdg_toplevel_t *top = xdg->toplevel;
     if (top) {
+      if (removed && top->requested_output == output)
+        top->requested_output = NULL;
+
       if (removed && top->fullscreen_output == output)
         top->fullscreen_output = NULL;
 

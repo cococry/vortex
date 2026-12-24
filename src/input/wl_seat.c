@@ -1060,7 +1060,7 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
   if (!client || !surf || !surf->res)
     return;
 
-  uint32_t serial = wl_display_next_serial(seat->comp->wl.dsp);
+  uint32_t serial = event.serial ? event.serial : wl_display_next_serial(seat->comp->wl.dsp);
 
   VT_TRACE(seat->comp->log, "BUTTON: ptr_focus=%p button=%u", (void *)surf,
            button);
@@ -1087,7 +1087,7 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
   if (serial_sent && client == seat->kb_focus.client)
     _seat_record_input_serial(seat, serial);
 
-  if (serial_sent && pressed && !seat->implicit_grab.origin) {
+  if ((serial_sent || event.serial) && pressed && !seat->implicit_grab.origin) {
     seat->implicit_grab.origin = surf;
     seat->implicit_grab.serial = serial;
     seat->implicit_grab.button = button;

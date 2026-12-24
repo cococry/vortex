@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="vt_shell_v1">
+  <interface name="vt_shell_v1" version="1">
+    <description summary="manage Vortex windows">
+      One shell manages the session. Binding enumerates mapped toplevels,
+      including minimized ones. A replacement shell receives the current
+      layout and focus. Disconnecting discards uncommitted changes and ends
+      interactive operations.
+
+      Window requests and focus are staged until commit. The compositor
+      applies the batch in one dispatch, then sends done. Client buffers
+      arrive asynchronously. Keep at most one commit in flight and combine
+      newer targets while waiting for done. For pointer drags use
+      begin_interaction once and let the compositor track motion.
+    </description>
+    <enum name="error">
+      <entry name="busy" value="0" summary="another shell is active"/>
+      <entry name="invalid_size" value="1"/>
+      <entry name="invalid_edges" value="2"/>
+      <entry name="invalid_mode" value="3"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="focus">
+      <description summary="select keyboard focus">
+        The last selection wins. Null clears focus. Closed and minimized
+        targets are ignored. The shell can keep its own focus history.
+      </description>
+      <arg name="window" type="object" interface="vt_shell_window_v1" allow-null="true"/>
+    </request>
+    <request name="commit">
+      <arg name="serial" type="uint" summary="client chosen batch identifier"/>
+    </request>
+    <event name="window">
+      <arg name="window" type="new_id" interface="vt_shell_window_v1"/>
+    </event>
+    <event name="focused">
+      <arg name="window" type="object" interface="vt_shell_window_v1" allow-null="true"/>
+    </event>
+    <event name="pointer_focus">
+      <description summary="toplevel under the pointer or holding its grab"/>
+      <arg name="window" type="object" interface="vt_shell_window_v1" allow-null="true"/>
+    </event>
+    <event name="done">
+      <description summary="batch applied">
+        Serial zero is sent after the initial snapshot. Subsequent events
+        echo the commit serial and do not wait for client redraws.
+      </description>
+      <arg name="serial" type="uint"/>
+    </event>
+  </interface>
+
+  <interface name="vt_shell_window_v1" version="1">
+    <description summary="one mapped toplevel">
+      Coordinates refer to the top left of XDG window geometry in global
+      logical pixels. Position, size and mode each retain their last request
+      in a batch. Position and size apply in normal mode. A mode change
+      cancels a drag. Requests on closed windows are ignored.
+    </description>
+    <enum name="mode">
+      <entry name="normal" value="0"/>
+      <entry name="maximized" value="1"/>
+      <entry name="fullscreen" value="2"/>
+    </enum>
+    <enum name="edge" bitfield="true">
+      <entry name="none" value="0" summary="move"/>
+      <entry name="top" value="1"/>
+      <entry name="bottom" value="2"/>
+      <entry name="left" value="4"/>
+      <entry name="right" value="8"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="raise">
+      <description summary="raise the transient family">
+        Raises are applied in request order.
+      </description>
+    </request>
+    <request name="close"/>
+    <request name="set_position">
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+    <request name="set_size">
+      <description summary="request positive dimensions">
+        Client limits apply. While a configure is outstanding only the
+        latest target is retained. Geometry reports the actual size.
+      </description>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+    <request name="set_mode">
+      <description summary="select normal, maximized or fullscreen">
+        Null selects the primary output. Normal restores the saved geometry.
+      </description>
+      <arg name="mode" type="uint" enum="mode"/>
+      <arg name="output" type="object" interface="wl_output" allow-null="true"/>
+    </request>
+    <request name="set_minimized">
+      <arg name="minimized" type="uint" summary="zero restores the window"/>
+    </request>
+    <request name="begin_interaction">
+      <description summary="start a compositor tracked drag">
+        Use the serial from a button press or interaction_requested. The
+        grab must still be active on this window at commit time. Zero edges
+        moves the window. A release ends the operation.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="edges" type="uint" enum="edge"/>
+    </request>
+    <event name="geometry">
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="state">
+      <arg name="mode" type="uint" enum="mode"/>
+      <arg name="minimized" type="uint"/>
+    </event>
+    <event name="button">
+      <arg name="serial" type="uint"/>
+      <arg name="button" type="uint"/>
+      <arg name="pressed" type="uint"/>
+    </event>
+    <event name="interaction_requested">
+      <arg name="serial" type="uint"/>
+      <arg name="edges" type="uint" enum="edge"/>
+    </event>
+    <event name="interaction_finished"/>
+    <event name="mode_requested">
+      <arg name="mode" type="uint" enum="mode"/>
+      <arg name="output" type="object" interface="wl_output" allow-null="true"/>
+    </event>
+    <event name="minimize_requested"/>
+    <event name="activate_requested"/>
+    <event name="closed">
+      <description summary="window unmapped or destroyed">
+        Destroy this handle. A remap creates a new handle.
+      </description>
+    </event>
+  </interface>
+</protocol>

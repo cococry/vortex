@@ -374,6 +374,9 @@ bool vt_surface_effectively_mapped(struct vt_surface_t *surf) {
       return false;
   }
 
+  if (surf->scene_node && surf->scene_node->hidden)
+    return false;
+
   return !vt_surface_has_role(surf, VT_SURFACE_ROLE_DRAG_ICON) || surf->role.data;
 }
 

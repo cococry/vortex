@@ -25,6 +25,7 @@
 #include "src/core/surface.h"
 #include "xdg-activation-v1-server-protocol.h"
 #include "xdg_shell.h"
+#include "vt_shell.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -279,7 +280,6 @@ static void _activation_activate(struct wl_client *client,
                                   struct wl_resource *res, const char *name,
                                   struct wl_resource *surface) {
   (void)client;
-  (void)surface;
   struct vt_xdg_activation_t *activation = wl_resource_get_user_data(res);
   _activation_prune(activation, vt_util_get_time_msec());
 
@@ -289,6 +289,12 @@ static void _activation_activate(struct wl_client *client,
       continue;
 
     _activation_remove_token(activation, token);
+    struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+    if (surf && vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_TOPLEVEL)) {
+      struct vt_xdg_surface_t *xdg = surf->role.data;
+      if (xdg)
+        vt_proto_vt_shell_activate(xdg->toplevel);
+    }
 
     return;
   }
