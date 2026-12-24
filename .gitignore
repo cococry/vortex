@@ -7,6 +7,7 @@ subprojects/libliftoff/
 subprojects/runara/
 subprojects/runara-vortex/
 subprojects/tracy/
+subprojects/vortex-client/
 *.tracy
 **/**.log
 workload.sh

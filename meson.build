@@ -110,6 +110,16 @@ endif
 runara_dep = runara_sp.get_variable('runara_dep')
 
 # ============================================================
+# Vortex client
+# ============================================================
+
+vortex_client_sp = subproject(
+  'vortex-client',
+  default_options: ['default_library=shared'],
+)
+vortex_client_dep = vortex_client_sp.get_variable('vortex_client_dep')
+
+# ============================================================
 # Core dependencies
 # ============================================================
 
