@@ -21,6 +21,7 @@
  */
 
 #include "vt_shell.h"
+#include "vt_keybinds.h"
 #include "core/core_types.h"
 #include "core/output.h"
 #include "core/scene.h"
@@ -129,6 +130,7 @@ static void _shell_unbind(struct wl_resource *res) {
   struct vt_shell_t          *shell = wl_resource_get_user_data(res);
   struct vt_window_manager_t *wm = shell->wm;
   wm->shell = NULL;
+  vt_proto_vt_keybinds_clear(wm->comp->seat);
   if (wm->interaction.window)
     vt_window_manager_cancel_window_interaction(wm->interaction.window);
 
@@ -215,20 +217,7 @@ static uint32_t _shell_modifiers(struct vt_input_backend_t *input) {
 
   uint32_t mask =
       xkb_state_serialize_mods(input->kb_state, XKB_STATE_MODS_DEPRESSED);
-  uint32_t modifiers = 0;
-  if (mask & input->mods.shift)
-    modifiers |= VT_SHELL_V1_MODIFIER_SHIFT;
-
-  if (mask & input->mods.ctrl)
-    modifiers |= VT_SHELL_V1_MODIFIER_CTRL;
-
-  if (mask & input->mods.alt)
-    modifiers |= VT_SHELL_V1_MODIFIER_ALT;
-
-  if (mask & input->mods.super)
-    modifiers |= VT_SHELL_V1_MODIFIER_SUPER;
-
-  return modifiers;
+  return vt_input_modifiers(&input->mods, mask);
 }
 
 static void _shell_window_unbind(struct wl_resource *res) {
@@ -562,6 +551,11 @@ static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
   vt_proto_vt_shell_focus(wm);
   vt_window_manager_repick_pointer(wm);
   vt_shell_v1_send_done(res, 0);
+}
+
+bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
+                                   struct wl_client *client) {
+  return wm->shell && wl_resource_get_client(wm->shell->res) == client;
 }
 
 bool vt_proto_vt_shell_init(struct vt_compositor_t *comp) {

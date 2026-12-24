@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="vt_keybinds_v1">
+  <interface name="vt_keybinds_v1" version="1">
+    <description summary="global keyboard shortcuts for the active shell">
+      Register shortcuts on the same connection as vt_shell_v1. Each
+      registration takes effect immediately and lasts until the binding
+      is destroyed or the shell disconnects or relinquishes control.
+      Destroying the manager leaves its bindings alive.
+
+      Shortcuts match the base XKB keysym in the active layout, ignoring
+      case and lock keys. For example, Super+Shift+Q uses XKB_KEY_q and
+      the super and shift flags. The four supported modifiers must match
+      exactly. Compositor shortcuts take precedence. Shell shortcuts are
+      suspended during session lock and keyboard shortcut inhibition.
+    </description>
+    <enum name="modifier" bitfield="true">
+      <entry name="none" value="0"/>
+      <entry name="shift" value="1"/>
+      <entry name="ctrl" value="2"/>
+      <entry name="alt" value="4"/>
+      <entry name="super" value="8"/>
+    </enum>
+    <enum name="error">
+      <entry name="not_shell" value="0"/>
+      <entry name="invalid_binding" value="1"/>
+      <entry name="duplicate_binding" value="2"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="bind">
+      <arg name="id" type="new_id" interface="vt_keybind_v1"/>
+      <arg name="keysym" type="uint" summary="XKB keysym, not a keycode"/>
+      <arg name="modifiers" type="uint" enum="modifier"/>
+    </request>
+  </interface>
+
+  <interface name="vt_keybind_v1" version="1">
+    <description summary="one global shortcut">
+      The triggering key press and release are consumed. A press fires once,
+      without autorepeat. Release follows the triggering key even when the
+      modifiers change first. Locking the session ends held shortcuts early.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <event name="pressed"/>
+    <event name="released"/>
+  </interface>
+</protocol>

@@ -54,6 +54,13 @@ enum vt_input_pointer_state_t {
   VT_POINTER_STATE_INVALID = 2
 };
 
+enum vt_input_modifier_t {
+  VT_INPUT_MOD_SHIFT = 1 << 0,
+  VT_INPUT_MOD_CTRL = 1 << 1,
+  VT_INPUT_MOD_ALT = 1 << 2,
+  VT_INPUT_MOD_SUPER = 1 << 3,
+};
+
 struct vt_kb_modifiers_t {
   uint32_t shift;
   uint32_t ctrl;
@@ -61,6 +68,24 @@ struct vt_kb_modifiers_t {
   uint32_t super;
   uint32_t caps;
 };
+
+static inline uint32_t vt_input_modifiers(const struct vt_kb_modifiers_t *mods,
+                                          uint32_t mask) {
+  uint32_t result = 0;
+  if (mask & mods->shift)
+    result |= VT_INPUT_MOD_SHIFT;
+
+  if (mask & mods->ctrl)
+    result |= VT_INPUT_MOD_CTRL;
+
+  if (mask & mods->alt)
+    result |= VT_INPUT_MOD_ALT;
+
+  if (mask & mods->super)
+    result |= VT_INPUT_MOD_SUPER;
+
+  return result;
+}
 
 struct vt_input_backend_t;
 

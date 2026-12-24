@@ -24,6 +24,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "protocols/vt_background.h"
+#include "protocols/vt_keybinds.h"
 #include "protocols/vt_shell.h"
 #include "src/core/profiling.h"
 #include "vt-background-v1-server-protocol.h"
@@ -81,6 +82,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #include <wayland-server.h>
@@ -102,6 +104,8 @@ static bool _vt_comp_render_output(struct vt_compositor_t *c,
                                    struct vt_output_t     *output);
 
 static void _vt_comp_log_help(void);
+
+static bool _vt_comp_notify_ready(struct vt_compositor_t *c, int fd);
 
 static bool _vt_comp_wl_init(struct vt_compositor_t *c);
 
@@ -153,6 +157,7 @@ static const struct wl_region_interface region_impl = {
 struct vt_cli_flag_vals_t {
   const char                 *backend_str;
   enum vt_rendering_backend_t selected_renderer;
+  int                         ready_fd;
 };
 
 static void *_vt_comp_dl_handle = NULL;
@@ -358,7 +363,7 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
   if (!c || argc < 0 || (argc > 0 && !argv) || !o_vals)
     return false;
 
-  *o_vals = (struct vt_cli_flag_vals_t){0};
+  *o_vals = (struct vt_cli_flag_vals_t){.ready_fd = -1};
 
   const char *selected_backend = NULL;
 
@@ -387,6 +392,28 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
       } else if (_flag_cmp(flag, "-v", "--version")) {
         printf("%s\n", _VERSION);
         exit(0);
+      } else if (!strcmp(flag, "--ready-fd")) {
+        if (i + 1 >= argc || o_vals->ready_fd >= 0) {
+          VT_ERROR(c->log, "Expected a single file descriptor for --ready-fd.");
+          return false;
+        }
+
+        char *end = NULL;
+        errno = 0;
+        long fd = strtol(argv[++i], &end, 10);
+        if (errno || end == argv[i] || *end || fd < 3 || fd > INT_MAX) {
+          VT_ERROR(c->log, "Invalid --ready-fd '%s'. Use a descriptor >= 3.", argv[i]);
+          return false;
+        }
+
+        int flags = fcntl((int)fd, F_GETFL);
+        if (flags < 0 || (flags & O_ACCMODE) == O_RDONLY ||
+            fcntl((int)fd, F_SETFD, FD_CLOEXEC) < 0) {
+          VT_ERROR(c->log, "--ready-fd %ld must be open for writing.", fd);
+          return false;
+        }
+
+        o_vals->ready_fd = (int)fd;
       } else if (_flag_cmp(flag, "-b", "--backend")) {
         if (i + 1 >= argc) {
           VT_ERROR(c->log, "Missing value for %s", flag);
@@ -533,13 +560,13 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
 #endif
   }
 
-  *o_vals = (struct vt_cli_flag_vals_t){.backend_str = selected_backend,
-                                        .selected_renderer = selected_renderer};
+  o_vals->backend_str = selected_backend;
+  o_vals->selected_renderer = selected_renderer;
   return true;
 }
 
 void _vt_comp_log_help(void) {
-  printf("Usage: vortex [option:s] (value:s)\n");
+  printf("Usage: vortex-server [option:s] (value:s)\n");
   printf("Options: \n");
   printf("%-35s %s\n", "-h, --help", "Show this help message and exit");
   printf("%-35s %s\n", "-v, --version", "Show version information");
@@ -548,6 +575,8 @@ void _vt_comp_log_help(void) {
          "Write logs to a logfile (~/.local/state/vortex/logs/ or if available "
          "$XDG_STATE_HOME/vortex/logs)");
   printf("%-35s %s\n", "-q, --quiet", "Run in quiet mode (no logging)");
+  printf("%-35s %s\n", "--ready-fd FD",
+         "Write the Wayland socket name and a newline to FD (>= 3) when ready, then close it");
   printf("%-35s %s\n", "-vo, --virtual-outputs [val]",
          "Specify the number of virtual outputs (windows) in nested mode");
   printf("%-35s %s\n", "--output-scale [NAME=]SCALE",
@@ -599,6 +628,38 @@ void _vt_comp_log_help(void) {
          "Disable layer-plan caching, re-evaluating Liftoff each frame (worse "
          "performance, more realiable) (ignored when not running DRM backend)");
   exit(0);
+}
+
+static bool _vt_comp_notify_ready(struct vt_compositor_t *c, int fd) {
+  const char *name = c->wl.socket_name;
+  size_t len = strlen(name);
+  struct iovec message[] = {
+      {.iov_base = (void *)name, .iov_len = len},
+      {.iov_base = "\n", .iov_len = 1},
+  };
+
+  /* the launcher might have exited while we were setting up the backend */
+  struct sigaction ignore = {.sa_handler = SIG_IGN}, previous;
+  if (sigaction(SIGPIPE, &ignore, &previous) < 0) {
+    close(fd);
+    return false;
+  }
+
+  ssize_t written;
+  do {
+    written = writev(fd, message, 2);
+  } while (written < 0 && errno == EINTR);
+
+  int error = errno;
+  sigaction(SIGPIPE, &previous, NULL);
+  close(fd);
+  if (written != (ssize_t)(len + 1)) {
+    VT_ERROR(c->log, "Failed to notify launcher on fd %d: %s", fd,
+             written < 0 ? strerror(error) : "short write");
+    return false;
+  }
+
+  return true;
 }
 
 void _vt_comp_wl_bind(struct wl_client *client, void *data, uint32_t version,
@@ -964,6 +1025,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
     goto error;
   }
 
+  if (!vt_proto_vt_keybinds_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize Vortex keybindings protocol.");
+    goto error;
+  }
+
   if (!vt_proto_vt_shell_init(c)) {
     VT_ERROR(c->log, "Cannot initialize Vortex shell protocol.");
     goto error;
@@ -1234,6 +1300,11 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   signal(SIGFPE, _sig_handler);
   signal(SIGILL, _sig_handler);
   signal(SIGBUS, _sig_handler);
+
+  if (flag_vals.ready_fd >= 0 && !_vt_comp_notify_ready(c, flag_vals.ready_fd)) {
+    vt_comp_terminate(c);
+    return false;
+  }
 
   return true;
 }

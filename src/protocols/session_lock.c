@@ -24,6 +24,7 @@
 #include "ext-session-lock-v1-server-protocol.h"
 #include "idle_notify.h"
 #include "vt_shell.h"
+#include "vt_keybinds.h"
 #include "wl_data_device.h"
 #include "wl_subcompositor.h"
 #include "src/core/content_update.h"
@@ -428,6 +429,7 @@ static void _session_lock_start(struct wl_client *client, struct wl_resource *re
   comp->session_lock.resource = lock;
   comp->session_lock.active = true;
   vt_proto_vt_shell_cancel_bindings(&comp->wm);
+  vt_proto_vt_keybinds_release(comp->seat, 0);
   comp->session_lock.epoch++;
 
   struct vt_seat_t *seat = comp->seat;

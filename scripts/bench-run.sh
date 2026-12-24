@@ -72,7 +72,7 @@ new_socket() {
 
 # line-buffered so the last lines before a hang/kill reach the log
 timeout -s ABRT -k 5 "$TIMEOUT" stdbuf -oL -eL \
-	"$BUILD/vortex" "${LOG_ARGS[@]}" "${VT_ARGS[@]}" --backend-path "$BACKEND" \
+	"$BUILD/vortex-server" "${LOG_ARGS[@]}" "${VT_ARGS[@]}" --backend-path "$BACKEND" \
 	>"$LOG" 2>&1 &
 VPID=$!
 trap 'kill "$VPID" || true; wait "$VPID" || true; rm -f "$MARK"' EXIT

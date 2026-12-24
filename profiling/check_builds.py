@@ -38,7 +38,7 @@ for row in rows:
   has_comparison_flag = '-DVT_PROFILE_COMPARISON' in shlex.split(row['command'])
   if has_comparison_flag == detailed:
    raise RuntimeError(f'{build}: C source has unexpected profiling mode: {row["file"]}')
-binary=build/'vortex'
+binary=build/'vortex-server'
 deps=subprocess.check_output(['ldd',str(binary)],text=True)
 if 'tracy' not in deps.lower():raise RuntimeError(f'{binary}: shared Tracy dependency missing')
 print('Tracy build audit passed')

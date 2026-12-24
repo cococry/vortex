@@ -396,6 +396,11 @@ protocols = {
     'xdg-output-unstable-v1-server-protocol.h',
     'xdg-output-unstable-v1-protocol.c',
   ],
+  'vt-keybinds': [
+    'protocols/vt-keybinds-v1.xml',
+    'vt-keybinds-v1-server-protocol.h',
+    'vt-keybinds-v1-protocol.c',
+  ],
   'vt-shell': [
     'protocols/vt-shell-v1.xml',
     'vt-shell-v1-server-protocol.h',
@@ -535,6 +540,7 @@ vortex_src = files(
   'src/protocols/surface_release.c',
   'src/protocols/vt_background.c',
   'src/protocols/vt_shell.c',
+  'src/protocols/vt_keybinds.c',
   'src/protocols/wl_output.c',
   'src/protocols/wl_fixes.c',
   'src/protocols/cursor_shape.c',
@@ -620,7 +626,7 @@ endif
 # ============================================================
 
 vortex_exe = executable(
-  'vortex',
+  'vortex-server',
   [
     vortex_src,
     protocol_sources,

@@ -108,7 +108,7 @@ def backend_hint(env):
 
 
 def binary(mode):
-    return ROOT / BUILD_DIRS[mode] / 'vortex'
+    return ROOT / BUILD_DIRS[mode] / 'vortex-server'
 
 
 def backend_module(executable, backend):

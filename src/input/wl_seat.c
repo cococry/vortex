@@ -35,6 +35,7 @@
 #include "src/protocols/session_lock.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/text_input.h"
+#include "src/protocols/vt_keybinds.h"
 #include "src/protocols/wl_data_device.h"
 
 #include <float.h>
@@ -509,6 +510,7 @@ bool vt_seat_init(struct vt_seat_t *seat) {
   wl_list_init(&seat->gesture_objects);
   wl_list_init(&seat->active_gestures);
   wl_list_init(&seat->keybinds);
+  wl_list_init(&seat->shell_keybinds);
   wl_signal_init(&seat->pointer_button);
   wl_signal_init(&seat->pointer_position);
 
@@ -605,14 +607,19 @@ void vt_seat_handle_key(struct vt_seat_t *seat, uint32_t keycode,
       key < KEY_CNT ? &seat->consumed_keys[key / 32] : NULL;
   uint32_t mask = 1u << (key % 32);
   if (consumed && (*consumed & mask)) {
-    if (state == VT_KEY_STATE_RELEASED)
+    if (state == VT_KEY_STATE_RELEASED) {
       *consumed &= ~mask;
+      vt_proto_vt_keybinds_release(seat, keycode);
+    }
+
     return;
   }
 
   if (!seat->comp->session_lock.active &&
       !vt_proto_keyboard_shortcuts_inhibit_active(seat) &&
-      _wl_handle_global_keybind(seat, keycode, state, mod_states.depressed)) {
+      (_wl_handle_global_keybind(seat, keycode, state, mod_states.depressed) ||
+       (consumed && state == VT_KEY_STATE_PRESSED &&
+        vt_proto_vt_keybinds_press(seat, keycode, mod_states.depressed)))) {
     if (consumed)
       *consumed |= mask;
     return;
