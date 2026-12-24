@@ -26,6 +26,7 @@
 #include "protocols/vt_background.h"
 #include "protocols/vt_keybinds.h"
 #include "protocols/vt_shell.h"
+#include "protocols/vt_window_list.h"
 #include "src/core/profiling.h"
 #include "vt-background-v1-server-protocol.h"
 
@@ -104,6 +105,8 @@ static bool _vt_comp_render_output(struct vt_compositor_t *c,
                                    struct vt_output_t     *output);
 
 static void _vt_comp_log_help(void);
+
+static bool _vt_comp_build_backend(char *path, size_t size, const char *name);
 
 static bool _vt_comp_notify_ready(struct vt_compositor_t *c, int fd);
 
@@ -296,11 +299,48 @@ static char **_get_valid_renderers(size_t *count_out) {
   return renderers;
 }
 
+static bool _vt_comp_build_backend(char *path, size_t size, const char *name) {
+  char    executable[PATH_MAX];
+  ssize_t len = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+  if (len <= 0 || (size_t)len == sizeof(executable) - 1)
+    return false;
+
+  executable[len] = '\0';
+  *strrchr(executable, '/') = '\0';
+  const char *dir = strcmp(name, "wl") == 0 ? "wayland" : name;
+  int n = snprintf(path, size, "%s/src/backends/%s/lib%s-backend.so",
+                   executable, dir, name);
+  return n > 0 && (size_t)n < size && access(path, R_OK) == 0;
+}
+
 static char **_scan_valid_backends(size_t *count_out) {
   if (count_out)
     *count_out = 0;
 
-  char path[512];
+  /* the build tree has a separate directory for each backend */
+  char path[PATH_MAX];
+  const char *names[] = {"drm", "wl", "x11"};
+  char **built = calloc(3, sizeof(*built));
+  if (!built)
+    return NULL;
+
+  size_t count = 0;
+  for (size_t i = 0; i < 3; i++) {
+    if (_vt_comp_build_backend(path, sizeof(path), names[i])) {
+      built[count] = strdup(names[i]);
+      if (built[count])
+        count++;
+    }
+  }
+
+  if (count) {
+    if (count_out)
+      *count_out = count;
+
+    return built;
+  }
+
+  free(built);
   int  path_len =
       snprintf(path, sizeof(path), "%s/%s", VORTEX_PREFIX, VORTEX_BACKEND_DIR);
   if (path_len < 0 || (size_t)path_len >= sizeof(path))
@@ -314,7 +354,6 @@ static char **_scan_valid_backends(size_t *count_out) {
 
   struct dirent *entry;
   char         **list = NULL;
-  size_t         count = 0;
 
   while ((entry = readdir(dir)) != NULL) {
     const char *name = entry->d_name;
@@ -691,11 +730,12 @@ void _vt_comp_load_backend(struct vt_compositor_t *c, const char *backend_name,
   int  path_len;
   if (backend_path) {
     path_len = snprintf(path, sizeof(path), "%s", backend_path);
+  } else if (_vt_comp_build_backend(path, sizeof(path), backend_name)) {
+    path_len = strlen(path);
   } else {
-    path_len =
-        snprintf(path, sizeof(path),
-                 (VORTEX_PREFIX "/" VORTEX_BACKEND_DIR "/lib%s-backend.so"),
-                 backend_name);
+    path_len = snprintf(path, sizeof(path),
+                        VORTEX_PREFIX "/" VORTEX_BACKEND_DIR "/lib%s-backend.so",
+                        backend_name);
   }
   if (path_len < 0 || (size_t)path_len >= sizeof(path)) {
     VT_ERROR(c->log, "Backend path is too long.");
@@ -1027,6 +1067,11 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   if (!vt_proto_vt_keybinds_init(c)) {
     VT_ERROR(c->log, "Cannot initialize Vortex keybindings protocol.");
+    goto error;
+  }
+
+  if (!vt_proto_vt_window_list_init(c)) {
+    VT_ERROR(c->log, "Cannot initialize Vortex window list protocol.");
     goto error;
   }
 

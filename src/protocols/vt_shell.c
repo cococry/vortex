@@ -22,6 +22,8 @@
 
 #include "vt_shell.h"
 #include "vt_keybinds.h"
+#include "vt_window_list.h"
+#include "foreign_toplevel_list.h"
 #include "core/core_types.h"
 #include "core/output.h"
 #include "core/scene.h"
@@ -447,7 +449,7 @@ static void _shell_apply(struct vt_shell_window_t *handle) {
   }
 
   if (handle->pending.mode_set || handle->pending.minimize)
-    _shell_send_state(handle);
+    vt_proto_vt_shell_state(top);
 
   if (!top->fullscreen && !top->maximized) {
     if (handle->pending.position && wm->interaction.window != win) {
@@ -559,7 +561,7 @@ bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
 }
 
 bool vt_proto_vt_shell_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 1, comp,
+  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 2, comp,
                           _shell_bind) != NULL;
 }
 
@@ -590,7 +592,8 @@ void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped) {
     return;
   }
 
-  handle->res = wl_resource_create(client, &vt_shell_window_v1_interface, 1, 0);
+  handle->res = wl_resource_create(client, &vt_shell_window_v1_interface,
+                                   wl_resource_get_version(shell->res), 0);
   if (!handle->res) {
     free(handle);
     wl_client_post_no_memory(client);
@@ -605,6 +608,13 @@ void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped) {
   wl_resource_set_implementation(handle->res, &window_impl, handle,
                                  _shell_window_unbind);
   vt_shell_v1_send_window(shell->res, handle->res);
+  if (wl_resource_get_version(handle->res) >= VT_SHELL_WINDOW_V1_IDENTIFIER_SINCE_VERSION) {
+    char identifier[33];
+    vt_proto_foreign_toplevel_identifier(top, identifier);
+    vt_shell_window_v1_send_identifier(handle->res, identifier);
+    vt_proto_vt_shell_metadata(top);
+  }
+
   vt_proto_vt_shell_geometry(top);
   _shell_send_state(handle);
 
@@ -622,20 +632,39 @@ void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped) {
   }
 }
 
-void vt_proto_vt_shell_geometry(struct vt_xdg_toplevel_t *top) {
+void vt_proto_vt_shell_state(struct vt_xdg_toplevel_t *top) {
+  if (!top || !top->window)
+    return;
+
+  if (top->window->shell)
+    _shell_send_state(top->window->shell);
+
+  vt_proto_vt_window_list_state(top);
+}
+
+void vt_proto_vt_shell_metadata(struct vt_xdg_toplevel_t *top) {
   if (!top || !top->window || !top->window->shell)
     return;
 
+  struct wl_resource *res = top->window->shell->res;
+  if (wl_resource_get_version(res) >= VT_SHELL_WINDOW_V1_METADATA_SINCE_VERSION)
+    vt_shell_window_v1_send_metadata(res, top->app_id ? top->app_id : "",
+                                     top->title ? top->title : "");
+}
+
+void vt_proto_vt_shell_geometry(struct vt_xdg_toplevel_t *top) {
+  if (!top || !top->window)
+    return;
+
   struct vt_shell_window_t *handle = top->window->shell;
-  const struct vt_box_t    *bounds =
-      vt_scene_node_get_global_bounds(top->window->node);
-  const struct vt_xdg_window_geom_t *geom = &top->xdg_surf->geom;
-  struct vt_box_t                    box = {
-                         .x = VT_MIN(INT32_MAX, (int64_t)bounds->x + geom->x),
-                         .y = VT_MIN(INT32_MAX, (int64_t)bounds->y + geom->y),
-                         .width = geom->w ? (int32_t)geom->w : bounds->width,
-                         .height = geom->h ? (int32_t)geom->h : bounds->height,
-  };
+  if (!handle && wl_list_empty(&top->window->observers))
+    return;
+
+  struct vt_box_t box = vt_window_manager_get_geometry(top);
+  vt_proto_vt_window_list_geometry(top->window, &box);
+  if (!handle)
+    return;
+
   if (handle->geometry.width && handle->geometry.x == box.x &&
       handle->geometry.y == box.y && handle->geometry.width == box.width &&
       handle->geometry.height == box.height)

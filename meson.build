@@ -188,6 +188,8 @@ endif
 # Wayland protocol generation
 # ============================================================
 
+vortex_protocols = subproject('vortex-protocols').get_variable('vortex_protocols')
+
 wayland_scanner = find_program(
   'wayland-scanner',
   required: true,
@@ -224,8 +226,6 @@ drm_syncobj_xml = join_paths(
   'linux-drm-syncobj',
   'linux-drm-syncobj-v1.xml',
 )
-
-vt_background_xml = 'protocols/vt-background-v1.xml'
 
 fs = import('fs')
 tablet_xml = protocols_dir / 'stable/tablet/tablet-v2.xml'
@@ -407,17 +407,22 @@ protocols = {
     'xdg-output-unstable-v1-protocol.c',
   ],
   'vt-keybinds': [
-    'protocols/vt-keybinds-v1.xml',
+    vortex_protocols['vt-keybinds-v1'],
     'vt-keybinds-v1-server-protocol.h',
     'vt-keybinds-v1-protocol.c',
   ],
+  'vt-window-list': [
+    vortex_protocols['vt-window-list-v1'],
+    'vt-window-list-v1-server-protocol.h',
+    'vt-window-list-v1-protocol.c',
+  ],
   'vt-shell': [
-    'protocols/vt-shell-v1.xml',
+    vortex_protocols['vt-shell-v1'],
     'vt-shell-v1-server-protocol.h',
     'vt-shell-v1-protocol.c',
   ],
   'vt-background': [
-    vt_background_xml,
+    vortex_protocols['vt-background-v1'],
     'vt-background-v1-server-protocol.h',
     'vt-background-v1-protocol.c',
   ]
@@ -550,6 +555,7 @@ vortex_src = files(
   'src/protocols/surface_release.c',
   'src/protocols/vt_background.c',
   'src/protocols/vt_shell.c',
+  'src/protocols/vt_window_list.c',
   'src/protocols/vt_keybinds.c',
   'src/protocols/wl_output.c',
   'src/protocols/wl_fixes.c',
@@ -654,6 +660,15 @@ vortex_exe = executable(
 # ============================================================
 
 subdir('src/backends')
+
+# Keep the launcher next to vortex-server in the build tree.
+subdir('shell')
+executable(
+  'vortex',
+  shell_sources,
+  dependencies: shell_deps,
+  install: true,
+)
 
 # ============================================================
 # Build summary

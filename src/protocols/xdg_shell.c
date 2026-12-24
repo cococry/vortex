@@ -24,6 +24,7 @@
 
 #include "xdg_shell.h"
 #include "vt_shell.h"
+#include "vt_window_list.h"
 #include "vt-shell-v1-server-protocol.h"
 #include "foreign_toplevel_list.h"
 #include "xdg_toplevel_drag.h"
@@ -699,8 +700,10 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
       (mapped || xdg->toplevel->list_id))
     vt_proto_foreign_toplevel_list_map(xdg->toplevel, mapped);
 
-  if (xdg->toplevel && surf->mapped == mapped)
+  if (xdg->toplevel && surf->mapped == mapped) {
     vt_proto_vt_shell_map(xdg->toplevel, mapped);
+    vt_proto_vt_window_list_map(xdg->toplevel, mapped);
+  }
 
   if (xdg->toplevel && xdg->toplevel->drag) {
     if (!mapped) {
@@ -1519,9 +1522,16 @@ static void _xdg_toplevel_set_title(struct wl_client   *client,
     return;
   }
 
+  if (top->title && !strcmp(top->title, value)) {
+    free(value);
+    return;
+  }
+
   free(top->title);
   top->title = value;
   vt_proto_foreign_toplevel_list_update(top, true);
+  vt_proto_vt_shell_metadata(top);
+  vt_proto_vt_window_list_metadata(top);
 }
 
 static void _xdg_toplevel_set_app_id(struct wl_client   *client,
@@ -1536,9 +1546,16 @@ static void _xdg_toplevel_set_app_id(struct wl_client   *client,
     return;
   }
 
+  if (top->app_id && !strcmp(top->app_id, value)) {
+    free(value);
+    return;
+  }
+
   free(top->app_id);
   top->app_id = value;
   vt_proto_foreign_toplevel_list_update(top, false);
+  vt_proto_vt_shell_metadata(top);
+  vt_proto_vt_window_list_metadata(top);
 }
 
 static void _xdg_toplevel_show_window_menu(struct wl_client   *client,
@@ -2572,6 +2589,7 @@ void vt_proto_xdg_shell_output_changed(struct vt_compositor_t *comp,
         top->fullscreen = false;
         top->maximized = false;
         top->applied_fullscreen = false;
+        vt_proto_vt_shell_state(top);
       }
 
       _xdg_toplevel_configure(top, 0, 0);

@@ -117,10 +117,8 @@ static void _foreign_toplevel_send(struct vt_foreign_toplevel_list_t *list,
   wl_resource_set_implementation(handle->res, &handle_impl, handle,
                                  _foreign_toplevel_handle_unbind);
 
-  struct vt_compositor_t *comp = top->xdg_surf->surf->comp;
   char identifier[33];
-  snprintf(identifier, sizeof(identifier), "%.16s%016" PRIx64,
-            comp->foreign_toplevel_list.generation, top->list_id);
+  vt_proto_foreign_toplevel_identifier(top, identifier);
 
   ext_foreign_toplevel_list_v1_send_toplevel(list->res, handle->res);
   ext_foreign_toplevel_handle_v1_send_identifier(handle->res, identifier);
@@ -167,6 +165,13 @@ static void _foreign_toplevel_bind(struct wl_client *client, void *data,
     if (xdg && xdg->toplevel && xdg->toplevel->list_id)
       _foreign_toplevel_send(list, xdg->toplevel);
   }
+}
+
+void vt_proto_foreign_toplevel_identifier(struct vt_xdg_toplevel_t *top,
+                                          char identifier[33]) {
+  struct vt_compositor_t *comp = top->xdg_surf->surf->comp;
+  snprintf(identifier, 33, "%.16s%016" PRIx64,
+           comp->foreign_toplevel_list.generation, top->list_id);
 }
 
 bool vt_proto_foreign_toplevel_list_init(struct vt_compositor_t *comp) {

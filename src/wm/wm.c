@@ -26,6 +26,7 @@
 #include "core/surface.h"
 #include "input/wl_seat.h"
 #include "protocols/vt_shell.h"
+#include "protocols/vt_window_list.h"
 #include "protocols/wl_data_device.h"
 #include "protocols/wl_subcompositor.h"
 #include "protocols/xdg_shell.h"
@@ -147,8 +148,10 @@ static void _wm_set_keyboard_focus(struct vt_window_manager_t *wm,
   wm->focused_window = win;
   wm->keyboard_focus = surf;
   vt_seat_set_keyboard_focus(wm->comp->seat, surf);
-  if (changed)
+  if (changed) {
     vt_proto_vt_shell_focus(wm);
+    vt_proto_vt_window_list_focus(wm);
+  }
 }
 
 static int32_t _wm_resize_dimension(int64_t size, int32_t min, int32_t max) {
@@ -405,6 +408,7 @@ void vt_window_manager_init(struct vt_window_manager_t *wm,
   wm->resize_timer =
       wl_event_loop_add_timer(comp->wl.evloop, _wm_resize_timer, wm);
   wl_list_init(&wm->windows);
+  wl_list_init(&wm->window_lists);
   wm->pointer_button.notify = _wm_handle_pointer_button;
   wl_signal_add(&comp->seat->pointer_button, &wm->pointer_button);
   wm->pointer_position.notify = _wm_handle_pointer_position;
@@ -533,6 +537,7 @@ vt_window_manager_create_window(struct vt_window_manager_t *wm,
 
   win->wm = wm;
   win->node = node;
+  wl_list_init(&win->observers);
   wl_list_insert(&wm->windows, &win->link);
 
   return win;
@@ -544,6 +549,7 @@ void vt_window_manager_destroy_window(struct vt_window_t *win) {
   if (win->wm->interaction.window == win)
     vt_window_manager_cancel_window_interaction(win);
 
+  vt_proto_vt_window_list_close(win);
   wl_list_remove(&win->link);
   if (win->wm->focused_window == win)
     vt_window_manager_focus_window(win->wm, NULL);
@@ -564,6 +570,17 @@ void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
     _wm_raise_transient_family(top, NULL);
   else
     vt_scene_node_raise_to_top(win->node);
+}
+
+struct vt_box_t vt_window_manager_get_geometry(struct vt_xdg_toplevel_t *top) {
+  const struct vt_box_t *bounds = vt_scene_node_get_global_bounds(top->window->node);
+  const struct vt_xdg_window_geom_t *geom = &top->xdg_surf->geom;
+  return (struct vt_box_t){
+      .x = VT_MIN(INT32_MAX, (int64_t)bounds->x + geom->x),
+      .y = VT_MIN(INT32_MAX, (int64_t)bounds->y + geom->y),
+      .width = geom->w ? (int32_t)geom->w : bounds->width,
+      .height = geom->h ? (int32_t)geom->h : bounds->height,
+  };
 }
 
 void vt_window_manager_position_window(struct vt_window_t *win, int64_t x, int64_t y) {

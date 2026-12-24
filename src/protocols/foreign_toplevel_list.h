@@ -27,6 +27,9 @@
 struct vt_compositor_t;
 struct vt_xdg_toplevel_t;
 
+void vt_proto_foreign_toplevel_identifier(struct vt_xdg_toplevel_t *top,
+                                          char identifier[33]);
+
 bool vt_proto_foreign_toplevel_list_init(struct vt_compositor_t *comp);
 
 void vt_proto_foreign_toplevel_list_map(struct vt_xdg_toplevel_t *top, bool mapped);

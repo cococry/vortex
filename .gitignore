@@ -12,3 +12,4 @@ subprojects/vortex-client/
 **/**.log
 workload.sh
 drm-quickstart.sh
+subprojects/vortex-protocols/

@@ -38,6 +38,8 @@ bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
                                    struct wl_client *client);
 
 void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped);
+void vt_proto_vt_shell_state(struct vt_xdg_toplevel_t *top);
+void vt_proto_vt_shell_metadata(struct vt_xdg_toplevel_t *top);
 void vt_proto_vt_shell_geometry(struct vt_xdg_toplevel_t *top);
 void vt_proto_vt_shell_focus(struct vt_window_manager_t *wm);
 void vt_proto_vt_shell_pointer(struct vt_window_manager_t *wm,

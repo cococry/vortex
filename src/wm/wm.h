@@ -55,6 +55,7 @@ struct vt_window_t {
 
   /* link at vt_window_manager_t->windows */
   struct wl_list link;
+  struct wl_list observers;
 
   struct vt_window_manager_t *wm;
   uint64_t                    geometry_generation;
@@ -76,7 +77,7 @@ struct vt_window_interaction_t {
 
 struct vt_window_manager_t {
   /* list of struct vt_window_t */
-  struct wl_list       windows;
+  struct wl_list       windows, window_lists;
   struct vt_shell_t   *shell;
   struct vt_window_t  *focused_window;
   struct vt_surface_t *keyboard_focus;
@@ -126,6 +127,8 @@ void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm);
 /* raises a window */
 void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t         *win);
+
+struct vt_box_t vt_window_manager_get_geometry(struct vt_xdg_toplevel_t *top);
 
 void vt_window_manager_position_window(struct vt_window_t *win, int64_t x, int64_t y);
 

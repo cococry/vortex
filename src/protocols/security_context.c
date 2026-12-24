@@ -29,6 +29,7 @@
 #include "vt-background-v1-server-protocol.h"
 #include "vt-keybinds-v1-server-protocol.h"
 #include "vt-shell-v1-server-protocol.h"
+#include "vt-window-list-v1-server-protocol.h"
 #include "src/core/core_types.h"
 
 #include <fcntl.h>
@@ -168,6 +169,7 @@ static bool _security_context_global_filter(const struct wl_client *client,
       iface == &ext_session_lock_manager_v1_interface ||
       iface == &vt_keybinds_v1_interface ||
       iface == &vt_shell_v1_interface ||
+      iface == &vt_window_list_v1_interface ||
       iface == &vt_background_shell_v1_interface)
     return vt_proto_security_context_client_trusted(client);
 
