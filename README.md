@@ -1,6 +1,6 @@
 # vortex
 
-<code>vortex</code> is an independent wayland compositor written in C.
+[vortex](https://vortexcomp.org) is an independent wayland compositor written in C.
 
 ---
 
