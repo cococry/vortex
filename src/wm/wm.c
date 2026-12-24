@@ -340,6 +340,9 @@ static void _wm_handle_pointer_button(struct wl_listener *listener,
   struct vt_window_manager_t *wm =
       wl_container_of(listener, wm, pointer_button);
   struct vt_seat_pointer_button_event_t *event = data;
+  if (wm->shell && vt_proto_vt_shell_binding(wm, event))
+    event->handled = true;
+
   if (wm->interaction.window) {
     event->handled = true;
     if (!event->pressed && event->button == wm->interaction.button)
@@ -351,9 +354,9 @@ static void _wm_handle_pointer_button(struct wl_listener *listener,
   if (wm->shell && !event->handled && !wm->comp->session_lock.active) {
     struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(event->surface);
     if (top && top->window && top->window->shell) {
-      uint32_t serial = wl_display_next_serial(wm->comp->wl.dsp);
-      event->serial = serial;
-      vt_proto_vt_shell_button(top->window, serial, event->button, event->pressed);
+      event->serial = wl_display_next_serial(wm->comp->wl.dsp);
+      vt_proto_vt_shell_button(top->window, event->serial, event->button,
+                               event->pressed);
     }
   }
 
@@ -480,6 +483,20 @@ void vt_window_manager_focus_grabbed_popup(struct vt_window_manager_t *wm,
     _wm_set_keyboard_focus(wm, top->window, surf);
 }
 
+struct vt_window_t *vt_window_manager_pointer_window(struct vt_window_manager_t *wm) {
+  struct vt_seat_t *seat = wm->comp->seat;
+  if (!seat->pointer_inside)
+    return NULL;
+
+  /* a grab can keep pointer focus on a different window */
+  struct vt_surface_t *surf = seat->ptr_focus.surf;
+  if (seat->implicit_grab.origin || seat->drag.origin || wm->interaction.window)
+    surf = vt_scene_surface_at(wm->comp->scene, seat->pointer_x, seat->pointer_y);
+
+  struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(surf);
+  return top ? top->window : NULL;
+}
+
 void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm) {
   if (!wm->comp || wm->interaction.window)
     return;
@@ -598,19 +615,28 @@ void vt_window_manager_begin_interaction(struct vt_window_manager_t *wm,
                                           struct vt_xdg_toplevel_t *top,
                                           struct vt_seat_t *seat, uint32_t serial,
                                           uint32_t edges) {
-  if (!top || !seat || seat != wm->comp->seat || !seat->pointer_inside ||
-      wm->interaction.window ||
-      seat->drag.origin || seat->implicit_grab.serial != serial ||
-      !seat->implicit_grab.origin ||
-      _wm_toplevel_at_surface(seat->implicit_grab.origin) != top)
+  if (!top || !top->window || !seat || seat != wm->comp->seat ||
+      !seat->pointer_inside || wm->interaction.window || seat->drag.origin ||
+      wm->comp->session_lock.active)
     return;
 
-  struct wl_resource *origin = seat->implicit_grab.origin->res;
-  if (!origin || wl_resource_get_client(origin) !=
-                     wl_resource_get_client(top->xdg_toplevel_res))
-    return;
+  uint32_t button;
+  if (seat->implicit_grab.origin) {
+    if (seat->implicit_grab.serial != serial ||
+        _wm_toplevel_at_surface(seat->implicit_grab.origin) != top)
+      return;
 
-  if (_wm_start_interaction(wm, top, seat->implicit_grab.button, edges)) {
+    struct wl_resource *origin = seat->implicit_grab.origin->res;
+    if (!origin || wl_resource_get_client(origin) !=
+                       wl_resource_get_client(top->xdg_toplevel_res))
+      return;
+
+    button = seat->implicit_grab.button;
+  } else if (!vt_proto_vt_shell_binding_button(top->window, serial, &button)) {
+    return;
+  }
+
+  if (_wm_start_interaction(wm, top, button, edges)) {
     seat->implicit_grab.origin = NULL;
     vt_seat_set_pointer_focus(seat, NULL, 0, 0);
   }

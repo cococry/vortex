@@ -18,6 +18,15 @@
       <entry name="invalid_size" value="1"/>
       <entry name="invalid_edges" value="2"/>
       <entry name="invalid_mode" value="3"/>
+      <entry name="invalid_binding" value="4"/>
+      <entry name="duplicate_binding" value="5"/>
+    </enum>
+    <enum name="modifier" bitfield="true">
+      <entry name="none" value="0"/>
+      <entry name="shift" value="1"/>
+      <entry name="ctrl" value="2"/>
+      <entry name="alt" value="4"/>
+      <entry name="super" value="8"/>
     </enum>
     <request name="destroy" type="destructor"/>
     <request name="focus">
@@ -26,6 +35,16 @@
         targets are ignored. The shell can keep its own focus history.
       </description>
       <arg name="window" type="object" interface="vt_shell_window_v1" allow-null="true"/>
+    </request>
+    <request name="get_pointer_binding">
+      <description summary="register a button and modifier combination">
+        The button is a Linux input event code such as BTN_LEFT. The modifier
+        mask must match exactly, ignoring lock keys. Each combination may be
+        registered once. A new binding becomes active on the next commit.
+      </description>
+      <arg name="id" type="new_id" interface="vt_shell_pointer_binding_v1"/>
+      <arg name="button" type="uint"/>
+      <arg name="modifiers" type="uint" enum="modifier"/>
     </request>
     <request name="commit">
       <arg name="serial" type="uint" summary="client chosen batch identifier"/>
@@ -99,7 +118,8 @@
     </request>
     <request name="begin_interaction">
       <description summary="start a compositor tracked drag">
-        Use the serial from a button press or interaction_requested. The
+        Use the serial from a button press, a pointer binding press or
+        interaction_requested. The
         grab must still be active on this window at commit time. Zero edges
         moves the window. A release ends the operation.
       </description>
@@ -137,5 +157,40 @@
         Destroy this handle. A remap creates a new handle.
       </description>
     </event>
+  </interface>
+  <interface name="vt_shell_pointer_binding_v1" version="1">
+    <description summary="button events reserved for the shell">
+      A matched press and its release are consumed by the compositor. The
+      shell chooses the action. The window is the toplevel under the pointer
+      at each event, or null over empty space. Coordinates are global logical
+      pixels. Modifiers describe the current state at each event.
+
+      A release follows its press even if the modifiers change or the binding
+      is disabled. Destroying the binding immediately stops events and keeps
+      the matching release away from applications. Bindings are suspended
+      during session lock. A press interrupted by a lock is cancelled.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="set_enabled">
+      <description summary="enable or disable on the next shell commit"/>
+      <arg name="enabled" type="uint" summary="zero disables the binding"/>
+    </request>
+    <event name="pressed">
+      <arg name="serial" type="uint"/>
+      <arg name="time" type="uint" summary="input timestamp in milliseconds"/>
+      <arg name="window" type="object" interface="vt_shell_window_v1" allow-null="true"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="modifiers" type="uint" enum="vt_shell_v1.modifier"/>
+    </event>
+    <event name="released">
+      <arg name="serial" type="uint"/>
+      <arg name="time" type="uint" summary="input timestamp in milliseconds"/>
+      <arg name="window" type="object" interface="vt_shell_window_v1" allow-null="true"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="modifiers" type="uint" enum="vt_shell_v1.modifier"/>
+    </event>
+    <event name="cancelled"/>
   </interface>
 </protocol>

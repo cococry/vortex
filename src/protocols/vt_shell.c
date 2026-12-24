@@ -26,6 +26,7 @@
 #include "core/scene.h"
 #include "core/surface.h"
 #include "input/wl_seat.h"
+#include "protocols/keyboard_shortcuts_inhibit.h"
 #include "vt-shell-v1-server-protocol.h"
 #include "xdg_shell.h"
 #include <stdlib.h>
@@ -34,9 +35,17 @@
 struct vt_shell_t {
   struct wl_resource         *res;
   struct vt_window_manager_t *wm;
-  struct wl_list              pending;
+  struct wl_list              pending, bindings;
   struct vt_window_t         *focus, *pointer;
   bool                        focus_pending;
+};
+
+struct vt_shell_pointer_binding_t {
+  struct wl_resource *res;
+  struct wl_list      link;
+  struct vt_window_t *target;
+  uint32_t            button, modifiers, serial;
+  bool                enabled, pending_enabled, pressed;
 };
 
 struct vt_shell_window_t {
@@ -55,8 +64,15 @@ struct vt_shell_window_t {
 
 static void _shell_destroy(struct wl_client *client, struct wl_resource *res);
 static void _shell_unbind(struct wl_resource *res);
-static void _shell_window_unbind(struct wl_resource *res);
-static void _shell_output_destroy(struct wl_listener *listener, void *data);
+static void _shell_binding_unbind(struct wl_resource *res);
+static void _shell_binding_enable(struct wl_client   *client,
+                                  struct wl_resource *res, uint32_t enabled);
+static void _shell_get_pointer_binding(struct wl_client   *client,
+                                       struct wl_resource *res, uint32_t id,
+                                       uint32_t button, uint32_t modifiers);
+static uint32_t _shell_modifiers(struct vt_input_backend_t *input);
+static void     _shell_window_unbind(struct wl_resource *res);
+static void     _shell_output_destroy(struct wl_listener *listener, void *data);
 static struct vt_shell_window_t *_shell_stage(struct wl_resource *res);
 static void _shell_raise(struct wl_client *client, struct wl_resource *res);
 static void _shell_close(struct wl_client *client, struct wl_resource *res);
@@ -84,7 +100,13 @@ static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
 static const struct vt_shell_v1_interface shell_impl = {
     .destroy = _shell_destroy,
     .focus = _shell_focus,
+    .get_pointer_binding = _shell_get_pointer_binding,
     .commit = _shell_commit,
+};
+
+static const struct vt_shell_pointer_binding_v1_interface binding_impl = {
+    .destroy = _shell_destroy,
+    .set_enabled = _shell_binding_enable,
 };
 
 static const struct vt_shell_window_v1_interface window_impl = {
@@ -110,6 +132,11 @@ static void _shell_unbind(struct wl_resource *res) {
   if (wm->interaction.window)
     vt_window_manager_cancel_window_interaction(wm->interaction.window);
 
+  struct vt_shell_pointer_binding_t *binding, *tmp;
+  wl_list_for_each_safe(binding, tmp, &shell->bindings, link) {
+    _shell_binding_unbind(binding->res);
+  }
+
   struct vt_window_t *win;
   wl_list_for_each(win, &wm->windows, link) {
     if (win->shell)
@@ -119,6 +146,91 @@ static void _shell_unbind(struct wl_resource *res) {
   free(shell);
 }
 
+static void _shell_binding_unbind(struct wl_resource *res) {
+  struct vt_shell_pointer_binding_t *binding = wl_resource_get_user_data(res);
+  if (!binding)
+    return;
+
+  wl_list_remove(&binding->link);
+  wl_resource_set_user_data(res, NULL);
+  free(binding);
+}
+
+static void _shell_binding_enable(struct wl_client   *client,
+                                  struct wl_resource *res, uint32_t enabled) {
+  (void)client;
+  struct vt_shell_pointer_binding_t *binding = wl_resource_get_user_data(res);
+  if (binding)
+    binding->pending_enabled = enabled != 0;
+}
+
+static void _shell_get_pointer_binding(struct wl_client   *client,
+                                       struct wl_resource *res, uint32_t id,
+                                       uint32_t button, uint32_t modifiers) {
+  struct vt_shell_t *shell = wl_resource_get_user_data(res);
+  const uint32_t     supported =
+      VT_SHELL_V1_MODIFIER_SHIFT | VT_SHELL_V1_MODIFIER_CTRL |
+      VT_SHELL_V1_MODIFIER_ALT | VT_SHELL_V1_MODIFIER_SUPER;
+  if (button < BTN_MISC || button >= KEY_CNT || (modifiers & ~supported)) {
+    wl_resource_post_error(res, VT_SHELL_V1_ERROR_INVALID_BINDING,
+                           "invalid pointer button or modifiers");
+    return;
+  }
+
+  struct vt_shell_pointer_binding_t *binding;
+  wl_list_for_each(binding, &shell->bindings, link) {
+    if (binding->button == button && binding->modifiers == modifiers) {
+      wl_resource_post_error(res, VT_SHELL_V1_ERROR_DUPLICATE_BINDING,
+                             "pointer binding already registered");
+      return;
+    }
+  }
+
+  binding = calloc(1, sizeof(*binding));
+  if (!binding) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  binding->res =
+      wl_resource_create(client, &vt_shell_pointer_binding_v1_interface,
+                         wl_resource_get_version(res), id);
+  if (!binding->res) {
+    free(binding);
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  binding->button = button;
+  binding->modifiers = modifiers;
+  binding->pending_enabled = true;
+  wl_list_insert(&shell->bindings, &binding->link);
+  wl_resource_set_implementation(binding->res, &binding_impl, binding,
+                                 _shell_binding_unbind);
+}
+
+static uint32_t _shell_modifiers(struct vt_input_backend_t *input) {
+  if (!input || !input->kb_state)
+    return 0;
+
+  uint32_t mask =
+      xkb_state_serialize_mods(input->kb_state, XKB_STATE_MODS_DEPRESSED);
+  uint32_t modifiers = 0;
+  if (mask & input->mods.shift)
+    modifiers |= VT_SHELL_V1_MODIFIER_SHIFT;
+
+  if (mask & input->mods.ctrl)
+    modifiers |= VT_SHELL_V1_MODIFIER_CTRL;
+
+  if (mask & input->mods.alt)
+    modifiers |= VT_SHELL_V1_MODIFIER_ALT;
+
+  if (mask & input->mods.super)
+    modifiers |= VT_SHELL_V1_MODIFIER_SUPER;
+
+  return modifiers;
+}
+
 static void _shell_window_unbind(struct wl_resource *res) {
   struct vt_shell_window_t *handle = wl_resource_get_user_data(res);
   if (!handle)
@@ -126,6 +238,14 @@ static void _shell_window_unbind(struct wl_resource *res) {
 
   struct vt_window_t *win = handle->top->window;
   struct vt_shell_t  *shell = win->wm->shell;
+  if (shell) {
+    struct vt_shell_pointer_binding_t *binding;
+    wl_list_for_each(binding, &shell->bindings, link) {
+      if (binding->target == win)
+        binding->target = NULL;
+    }
+  }
+
   if (shell && shell->focus == win) {
     shell->focus = NULL;
     shell->focus_pending = false;
@@ -373,7 +493,12 @@ static void _shell_apply(struct vt_shell_window_t *handle) {
 static void _shell_commit(struct wl_client *client, struct wl_resource *res,
                           uint32_t serial) {
   (void)client;
-  struct vt_shell_t        *shell = wl_resource_get_user_data(res);
+  struct vt_shell_t                 *shell = wl_resource_get_user_data(res);
+  struct vt_shell_pointer_binding_t *binding;
+  wl_list_for_each(binding, &shell->bindings, link) {
+    binding->enabled = binding->pending_enabled;
+  }
+
   struct vt_shell_window_t *handle, *tmp;
   wl_list_for_each_safe(handle, tmp, &shell->pending, link) {
     if (!shell->wm->comp->session_lock.active)
@@ -421,6 +546,7 @@ static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
   shell->wm = wm;
   shell->res = res;
   wl_list_init(&shell->pending);
+  wl_list_init(&shell->bindings);
   wm->shell = shell;
   wl_resource_set_implementation(res, &shell_impl, shell, _shell_unbind);
 
@@ -548,6 +674,87 @@ void vt_proto_vt_shell_pointer(struct vt_window_manager_t *wm,
 
   wm->shell->pointer = win;
   vt_shell_v1_send_pointer_focus(wm->shell->res, win ? win->shell->res : NULL);
+}
+
+bool vt_proto_vt_shell_binding(struct vt_window_manager_t            *wm,
+                               struct vt_seat_pointer_button_event_t *event) {
+  struct vt_shell_t *shell = wm->shell;
+  if (!shell || wl_list_empty(&shell->bindings) ||
+      wm->comp->session_lock.active)
+    return false;
+
+  struct vt_seat_t *seat = wm->comp->seat;
+  if (event->pressed && (event->handled || wm->interaction.window ||
+                         vt_proto_keyboard_shortcuts_inhibit_active(seat)))
+    return false;
+
+  uint32_t modifiers = _shell_modifiers(wm->comp->input_backend);
+  struct vt_shell_pointer_binding_t *binding;
+  wl_list_for_each(binding, &shell->bindings, link) {
+    if (binding->button != event->button)
+      continue;
+
+    if (event->pressed) {
+      if (!binding->enabled || binding->modifiers != modifiers)
+        continue;
+    } else if (!binding->pressed) {
+      continue;
+    }
+
+    struct vt_window_t *win = vt_window_manager_pointer_window(wm);
+    struct wl_resource *window = win && win->shell ? win->shell->res : NULL;
+    uint32_t            serial = wl_display_next_serial(wm->comp->wl.dsp);
+    wl_fixed_t          x = wl_fixed_from_double(seat->pointer_x);
+    wl_fixed_t          y = wl_fixed_from_double(seat->pointer_y);
+    binding->pressed = event->pressed;
+    if (event->pressed) {
+      binding->serial = serial;
+      binding->target = window ? win : NULL;
+      vt_shell_pointer_binding_v1_send_pressed(
+          binding->res, serial, event->time, window, x, y, modifiers);
+    } else {
+      binding->target = NULL;
+      vt_shell_pointer_binding_v1_send_released(
+          binding->res, serial, event->time, window, x, y, modifiers);
+    }
+
+    return true;
+  }
+
+  return false;
+}
+
+bool vt_proto_vt_shell_binding_button(struct vt_window_t *win, uint32_t serial,
+                                      uint32_t *button) {
+  struct vt_shell_t *shell = win->wm->shell;
+  if (!shell)
+    return false;
+
+  struct vt_shell_pointer_binding_t *binding;
+  wl_list_for_each(binding, &shell->bindings, link) {
+    if (binding->pressed && binding->target == win &&
+        binding->serial == serial) {
+      *button = binding->button;
+      return true;
+    }
+  }
+
+  return false;
+}
+
+void vt_proto_vt_shell_cancel_bindings(struct vt_window_manager_t *wm) {
+  if (!wm->shell)
+    return;
+
+  struct vt_shell_pointer_binding_t *binding;
+  wl_list_for_each(binding, &wm->shell->bindings, link) {
+    if (!binding->pressed)
+      continue;
+
+    binding->pressed = false;
+    binding->target = NULL;
+    vt_shell_pointer_binding_v1_send_cancelled(binding->res);
+  }
 }
 
 void vt_proto_vt_shell_button(struct vt_window_t *win, uint32_t serial,

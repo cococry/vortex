@@ -119,6 +119,8 @@ void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
 void vt_window_manager_focus_grabbed_popup(struct vt_window_manager_t *wm,
                                            struct vt_surface_t        *surf);
 
+struct vt_window_t *vt_window_manager_pointer_window(struct vt_window_manager_t *wm);
+
 void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm);
 
 /* raises a window */

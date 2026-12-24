@@ -1013,14 +1013,27 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
 
   vt_proto_idle_notify_activity(seat);
 
+  uint32_t *consumed =
+      button < KEY_CNT ? &seat->consumed_buttons[button / 32] : NULL;
+  uint32_t                              mask = UINT32_C(1) << (button % 32);
+  struct vt_seat_pointer_button_event_t event = {
+      .surface = seat->ptr_focus.surf,
+      .button = button,
+      .pressed = pressed,
+      .time = time,
+      .handled = !pressed && consumed && (*consumed & mask),
+  };
   if (seat->drag.origin) {
-    if (button < KEY_CNT) {
-      uint32_t mask = UINT32_C(1) << (button % 32);
+    if (consumed) {
       if (pressed)
-        seat->consumed_buttons[button / 32] |= mask;
+        *consumed |= mask;
       else
-        seat->consumed_buttons[button / 32] &= ~mask;
+        *consumed &= ~mask;
     }
+
+    /* a binding may have been pressed before the client started its drag */
+    if (event.handled)
+      vt_util_emit_signal(&seat->pointer_button, &event);
 
     if (!pressed && button == seat->drag.button)
       vt_proto_wl_data_device_drag_release(seat);
@@ -1033,16 +1046,6 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
   if (ends_grab)
     seat->implicit_grab.origin = NULL;
 
-  uint32_t *consumed =
-      button < KEY_CNT ? &seat->consumed_buttons[button / 32] : NULL;
-  uint32_t                              mask = UINT32_C(1) << (button % 32);
-  struct vt_seat_pointer_button_event_t event = {
-      .surface = seat->ptr_focus.surf,
-      .button = button,
-      .pressed = pressed,
-      .time = time,
-      .handled = !pressed && consumed && (*consumed & mask),
-  };
   vt_util_emit_signal(&seat->pointer_button, &event);
 
   if (consumed) {
@@ -1051,8 +1054,12 @@ void vt_seat_handle_pointer_button(struct vt_seat_t *seat, uint32_t button,
       *consumed |= mask;
   }
 
-  if (event.handled)
+  if (event.handled) {
+    if (ends_grab)
+      vt_window_manager_repick_pointer(&seat->comp->wm);
+
     return;
+  }
 
   struct wl_client    *client = seat->ptr_focus.client;
   struct vt_surface_t *surf = seat->ptr_focus.surf;

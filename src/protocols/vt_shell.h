@@ -26,6 +26,7 @@
 #include <stdint.h>
 
 struct vt_compositor_t;
+struct vt_seat_pointer_button_event_t;
 struct vt_window_manager_t;
 struct vt_window_t;
 struct vt_xdg_toplevel_t;
@@ -38,6 +39,11 @@ void vt_proto_vt_shell_geometry(struct vt_xdg_toplevel_t *top);
 void vt_proto_vt_shell_focus(struct vt_window_manager_t *wm);
 void vt_proto_vt_shell_pointer(struct vt_window_manager_t *wm,
                                struct vt_window_t         *win);
+bool vt_proto_vt_shell_binding(struct vt_window_manager_t            *wm,
+                               struct vt_seat_pointer_button_event_t *event);
+bool vt_proto_vt_shell_binding_button(struct vt_window_t *win, uint32_t serial,
+                                      uint32_t *button);
+void vt_proto_vt_shell_cancel_bindings(struct vt_window_manager_t *wm);
 void vt_proto_vt_shell_button(struct vt_window_t *win, uint32_t serial,
                               uint32_t button, bool pressed);
 void vt_proto_vt_shell_interaction(struct vt_xdg_toplevel_t *top,
