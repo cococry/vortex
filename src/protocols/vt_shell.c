@@ -76,6 +76,8 @@ struct vt_shell_window_t {
   struct {
     int32_t  x, y, width, height;
     uint32_t mode, serial, edges;
+    struct vt_window_effects_t effects;
+    bool effects_set;
     bool     position, mode_set, minimize, minimized, raise, close, interact;
   } pending;
 };
@@ -105,6 +107,10 @@ static uint32_t _shell_modifiers(struct vt_input_backend_t *input);
 static void     _shell_window_unbind(struct wl_resource *res);
 static void     _shell_output_destroy(struct wl_listener *listener, void *data);
 static struct vt_shell_window_t *_shell_stage(struct wl_resource *res);
+static void _shell_effects(struct wl_client *client, struct wl_resource *res,
+                           uint32_t padding, uint32_t blur, uint32_t unfiltered);
+static void _shell_projection(struct wl_client *client, struct wl_resource *res,
+                              int32_t x, int32_t y, int32_t width, int32_t height);
 static void _shell_raise(struct wl_client *client, struct wl_resource *res);
 static void _shell_close(struct wl_client *client, struct wl_resource *res);
 static void _shell_position(struct wl_client *client, struct wl_resource *res,
@@ -159,6 +165,8 @@ static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
 
 static const struct vt_shell_window_v1_interface window_impl = {
     .get_surfaces = _get_surfaces,
+    .set_effects = _shell_effects,
+    .set_projection = _shell_projection,
     .destroy = _shell_destroy,
     .raise = _shell_raise,
     .close = _shell_close,
@@ -479,6 +487,7 @@ static void _shell_window_unbind(struct wl_resource *res) {
   }
 
   vt_proto_vt_surface_close(win, res);
+  win->effects = (struct vt_window_effects_t){0};
   win->shell = NULL;
   wl_list_remove(&handle->link);
   wl_list_remove(&handle->output_destroy.link);
@@ -503,6 +512,37 @@ static struct vt_shell_window_t *_shell_stage(struct wl_resource *res) {
   }
 
   return handle;
+}
+
+static void _shell_effects(struct wl_client *client, struct wl_resource *res,
+                           uint32_t padding, uint32_t blur, uint32_t unfiltered) {
+  (void)client;
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (!handle)
+    return;
+
+  if (!handle->pending.effects_set)
+    handle->pending.effects = handle->top->window->effects;
+
+  handle->pending.effects_set = true;
+  handle->pending.effects.padding = VT_MIN(padding, INT32_MAX);
+  handle->pending.effects.blur_radius = VT_MIN(blur, INT32_MAX);
+  handle->pending.effects.unfiltered = unfiltered != 0;
+}
+
+static void _shell_projection(struct wl_client *client, struct wl_resource *res,
+                              int32_t x, int32_t y, int32_t width, int32_t height) {
+  (void)client;
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (!handle)
+    return;
+
+  if (!handle->pending.effects_set)
+    handle->pending.effects = handle->top->window->effects;
+
+  handle->pending.effects_set = true;
+  handle->pending.effects.projection = width > 0 && height > 0
+      ? (struct vt_box_t){x, y, width, height} : (struct vt_box_t){0};
 }
 
 static void _shell_raise(struct wl_client *client, struct wl_resource *res) {
@@ -652,6 +692,13 @@ static void _shell_apply(struct vt_shell_window_t *handle) {
   struct vt_window_t         *win = top->window;
   struct vt_window_manager_t *wm = win->wm;
   struct vt_scene_node_t     *node = win->node;
+  if (handle->pending.effects_set) {
+    vt_scene_node_damage_whole(wm->comp, node);
+    win->effects = handle->pending.effects;
+    vt_scene_invalidate_visibility(wm->comp);
+    vt_scene_node_damage_whole(wm->comp, node);
+  }
+
   if (handle->pending.minimize && node->hidden != handle->pending.minimized) {
     vt_scene_node_damage_whole(wm->comp, node);
     node->hidden = handle->pending.minimized;

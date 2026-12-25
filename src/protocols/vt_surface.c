@@ -129,7 +129,8 @@ static int _snapshot(const struct vt_shm_attr_t *shm) {
 
 static bool _filtered(struct stream_t *stream) {
   struct vt_window_manager_t *wm = stream->window->wm;
-  if (!vt_proto_vt_shell_owns_client(wm, wl_resource_get_client(stream->res)))
+  if (!vt_proto_vt_shell_owns_client(wm, wl_resource_get_client(stream->res)) ||
+      stream->window->effects.unfiltered || stream->window->effects.projection.width)
     return false;
 
   /* a mixed desktop can still need the same buffer on another output */
@@ -488,13 +489,14 @@ bool vt_proto_vt_surface_flush(struct vt_output_t *output, pixman_region32_t *da
   struct vt_window_manager_t *wm = &output->backend->comp->wm;
   struct stream_t *stream;
   wl_list_for_each(stream, &wm->streams, link) {
-    if (!_filtered(stream))
+    if (!vt_proto_vt_shell_owns_client(wm, wl_resource_get_client(stream->res)))
       continue;
 
+    bool filtered = _filtered(stream);
     struct view_t *view;
     wl_list_for_each(view, &stream->views, link) {
       if (!view->dirty ||
-          !vt_scene_surface_intersects_damage(view->surface, output, damage))
+          (filtered && !vt_scene_surface_intersects_damage(view->surface, output, damage)))
         continue;
 
       if (view->waiting)

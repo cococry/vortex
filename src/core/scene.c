@@ -56,6 +56,9 @@ struct vt_scene_occlusion_t {
 static struct vt_output_layer_state_t *
 _scene_push_layer(struct vt_scene_t *scene);
 
+static struct vt_window_t *_scene_window(struct vt_scene_node_t *node);
+static void _scene_damage_box(struct vt_compositor_t *comp, const struct vt_box_t *box,
+                              struct vt_scene_node_t *node, bool shell_only);
 static bool _scene_node_is_layer_candidate(struct vt_scene_node_t *node);
 static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
                                           struct vt_output_t     *output,
@@ -111,6 +114,20 @@ _scene_push_layer(struct vt_scene_t *scene) {
 
   memset(layer, 0, sizeof(*layer));
   return layer;
+}
+
+static struct vt_window_t *_scene_window(struct vt_scene_node_t *node) {
+  while (node) {
+    if (node->type == VT_SCENE_NODE_SURFACE &&
+        vt_surface_has_role(node->surf, VT_SURFACE_ROLE_XDG_TOPLEVEL)) {
+      struct vt_xdg_surface_t *xdg = node->surf->role.data;
+      return xdg && xdg->toplevel ? xdg->toplevel->window : NULL;
+    }
+
+    node = node->parent;
+  }
+
+  return NULL;
 }
 
 static bool _scene_node_is_layer_candidate(struct vt_scene_node_t *node) {
@@ -470,6 +487,13 @@ static void _scene_update_occlusion(const struct vt_scene_t *scene,
       if (!pixman_region32_intersect_rect(&entry->covered, &covered,
                                           dst->x, dst->y, dst->width, dst->height))
         goto finish;
+    }
+
+    if (vt_proto_vt_shell_damage(output)) {
+      struct vt_window_t *win = _scene_window(layer->surface->scene_node);
+      if (win && (win->effects.unfiltered || win->effects.projection.width ||
+                  win->effects.blur_radius))
+        continue;
     }
 
     if (!_scene_add_opaque_coverage(layer, &covered, &opaque))
@@ -847,8 +871,8 @@ bool vt_scene_node_destroy(struct vt_compositor_t *c,
   return true;
 }
 
-void vt_scene_damage_box(struct vt_compositor_t *comp,
-                         const struct vt_box_t  *box) {
+static void _scene_damage_box(struct vt_compositor_t *comp, const struct vt_box_t *box,
+                              struct vt_scene_node_t *node, bool shell_only) {
   VT_PROFILE_SCOPE();
   if (!comp || !box || box->width <= 0 || box->height <= 0)
     return;
@@ -856,14 +880,27 @@ void vt_scene_damage_box(struct vt_compositor_t *comp,
   wl_list_for_each(output, &comp->outputs, link_global) {
     bool cursor = comp->seat && box == &comp->seat->cursor_box;
     pixman_region32_t *shell = cursor ? NULL : vt_proto_vt_shell_damage(output);
-    if (output->shell_surface && !cursor && !shell)
+    if (!shell && (shell_only || (output->shell_surface && !cursor)))
       continue;
 
-    int32_t x1 = VT_MAX(box->x, output->x);
-    int32_t y1 = VT_MAX(box->y, output->y);
-    int32_t x2 = VT_MIN((int64_t)box->x + box->width,
+    const struct vt_box_t *bounds = box;
+    int64_t padding = 0;
+    if (shell && node) {
+      struct vt_window_t *win = _scene_window(node);
+      if (win && win->effects.projection.width)
+        bounds = &win->effects.projection;
+      else if (win && win->effects.unfiltered) {
+        vt_proto_vt_shell_damage_whole(output);
+        continue;
+      } else if (win && win->node == node)
+        padding = win->effects.padding;
+    }
+
+    int32_t x1 = VT_MAX((int64_t)bounds->x - padding, output->x);
+    int32_t y1 = VT_MAX((int64_t)bounds->y - padding, output->y);
+    int32_t x2 = VT_MIN((int64_t)bounds->x + bounds->width + padding,
                         (int64_t)output->x + output->logical_width);
-    int32_t y2 = VT_MIN((int64_t)box->y + box->height,
+    int32_t y2 = VT_MIN((int64_t)bounds->y + bounds->height + padding,
                         (int64_t)output->y + output->logical_height);
     if (x2 <= x1 || y2 <= y1)
       continue;
@@ -878,6 +915,10 @@ void vt_scene_damage_box(struct vt_compositor_t *comp,
       vt_comp_schedule_repaint(comp, output);
     }
   }
+}
+
+void vt_scene_damage_box(struct vt_compositor_t *comp, const struct vt_box_t *box) {
+  _scene_damage_box(comp, box, NULL, false);
 }
 
 void vt_scene_node_damage_region(struct vt_compositor_t  *comp,
@@ -901,11 +942,23 @@ void vt_scene_node_damage_region(struct vt_compositor_t  *comp,
   if (!count)
     goto finish;
 
+  bool projected = false;
   struct vt_output_t *output;
   wl_list_for_each(output, &comp->outputs, link_global) {
     pixman_region32_t *shell = vt_proto_vt_shell_damage(output);
     if (output->shell_surface && !shell)
       continue;
+
+    if (shell) {
+      struct vt_window_t *win = _scene_window(node);
+      if (win && (win->effects.unfiltered || win->effects.projection.width)) {
+        if (!projected)
+          _scene_damage_box(comp, bounds, node, true);
+
+        projected = true;
+        continue;
+      }
+    }
 
     int64_t x = (int64_t)bounds->x - output->x;
     int64_t y = (int64_t)bounds->y - output->y;
@@ -1035,7 +1088,7 @@ bool vt_scene_node_damage_whole(struct vt_compositor_t *comp,
 
   if (node->type != VT_SCENE_NODE_INVISIBLE_GEOMETRY &&
       node->type != VT_SCENE_NODE_ROOT)
-    vt_scene_damage_box(comp, vt_scene_node_get_global_bounds(node));
+    _scene_damage_box(comp, vt_scene_node_get_global_bounds(node), node, false);
   for (uint32_t i = 0; i < node->child_count; i++)
     vt_scene_node_damage_whole(comp, node->childs[i]);
   return true;

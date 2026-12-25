@@ -49,7 +49,14 @@ struct vt_window_resize_t {
   bool     resizing;
 };
 
+struct vt_window_effects_t {
+  uint32_t padding, blur_radius;
+  bool unfiltered;
+  struct vt_box_t projection;
+};
+
 struct vt_window_t {
+  struct vt_window_effects_t effects;
   /* root of the window's scene subtree */
   struct vt_scene_node_t *node;
 
