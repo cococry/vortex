@@ -26,6 +26,9 @@
 #include <stdint.h>
 
 struct vt_compositor_t;
+struct vt_output_t;
+void vt_proto_vt_shell_output_changed(struct vt_output_t *output, bool removed);
+void vt_proto_vt_shell_frame(struct vt_output_t *output, uint32_t time);
 struct vt_seat_pointer_button_event_t;
 struct vt_window_manager_t;
 struct vt_window_t;

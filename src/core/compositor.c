@@ -221,6 +221,7 @@ void vt_comp_frame_done(struct vt_compositor_t *c, struct vt_output_t *output,
   if (!c || !output)
     return;
 
+  vt_proto_vt_shell_frame(output, t);
   struct vt_presented_surface_t *entry, *tmp;
 
   wl_list_for_each_safe(entry, tmp, &output->presented_surfaces, link) {
@@ -239,6 +240,11 @@ void vt_comp_frame_done_all(struct vt_compositor_t *c, uint32_t t) {
   VT_PROFILE_SCOPE();
   if (!c)
     return;
+
+  struct vt_output_t *output;
+  wl_list_for_each(output, &c->outputs, link_global) {
+    vt_proto_vt_shell_frame(output, t);
+  }
 
   struct vt_surface_t *surf;
   wl_list_for_each(surf, &c->surfaces, link) {
@@ -1131,6 +1137,7 @@ static void _handle_output_changed_backend(struct vt_backend_t *backend,
 
   output->scene_cache_valid = false;
   vt_proto_wl_output_update(output);
+  vt_proto_vt_shell_output_changed(output, false);
   vt_proto_surface_outputs_layout_changed(backend->comp);
   vt_proto_xdg_shell_output_changed(backend->comp, output, false);
   vt_proto_session_lock_output_changed(output, false);

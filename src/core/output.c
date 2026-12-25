@@ -27,6 +27,7 @@
 #include "src/protocols/session_lock.h"
 #include "src/protocols/presentation.h"
 #include "src/protocols/wl_output.h"
+#include "src/protocols/vt_shell.h"
 #include "src/protocols/xdg_shell.h"
 
 #include "core/compositor.h"
@@ -102,6 +103,7 @@ void vt_output_fini(struct vt_output_t *output) {
   assert(output && output->backend && output->backend->comp);
 
   vt_proto_presentation_discard(&output->presentation_feedbacks);
+  vt_proto_vt_shell_output_changed(output, true);
   vt_proto_wl_output_fini(output);
   wl_list_remove(&output->link_global);
   wl_list_remove(&output->link_local);

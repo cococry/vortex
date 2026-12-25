@@ -26,6 +26,8 @@
 #include "foreign_toplevel_list.h"
 #include "core/core_types.h"
 #include "core/output.h"
+#include "core/compositor.h"
+#include "core/content_update.h"
 #include "core/scene.h"
 #include "core/surface.h"
 #include "input/wl_seat.h"
@@ -41,6 +43,14 @@ struct vt_shell_t {
   struct wl_list              pending, bindings;
   struct vt_window_t         *focus, *pointer;
   bool                        focus_pending;
+};
+
+struct vt_shell_output_t {
+  struct wl_resource *res;
+  struct vt_output_t *output;
+  struct vt_surface_t *surface;
+  struct wl_listener destroy;
+  bool frame_pending;
 };
 
 struct vt_shell_pointer_binding_t {
@@ -66,6 +76,13 @@ struct vt_shell_window_t {
 };
 
 static void _shell_destroy(struct wl_client *client, struct wl_resource *res);
+static void _output_detach(struct vt_shell_output_t *handle);
+static void _output_surface_destroy(struct wl_listener *listener, void *data);
+static void _output_unbind(struct wl_resource *res);
+static bool _output_apply(struct vt_surface_t *surf, struct vt_content_update_t *cu);
+static void _output_set_surface(struct wl_client *client, struct wl_resource *res,
+                                struct wl_resource *surface);
+static void _output_request_frame(struct wl_client *client, struct wl_resource *res);
 static void _shell_unbind(struct wl_resource *res);
 static void _shell_binding_unbind(struct wl_resource *res);
 static void _shell_binding_enable(struct wl_client   *client,
@@ -100,6 +117,17 @@ static void _shell_commit(struct wl_client *client, struct wl_resource *res,
 static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
                         uint32_t id);
 
+static const struct vt_shell_output_v1_interface output_impl = {
+    .destroy = _shell_destroy,
+    .set_surface = _output_set_surface,
+    .request_frame = _output_request_frame,
+};
+
+static const struct vt_surface_role_impl_t output_role = {
+    .type = VT_SURFACE_ROLE_VT_SHELL_OUTPUT,
+    .apply = _output_apply,
+};
+
 static const struct vt_shell_v1_interface shell_impl = {
     .destroy = _shell_destroy,
     .focus = _shell_focus,
@@ -128,10 +156,100 @@ static void _shell_destroy(struct wl_client *client, struct wl_resource *res) {
   wl_resource_destroy(res);
 }
 
+static void _output_detach(struct vt_shell_output_t *handle) {
+  if (!handle->surface)
+    return;
+
+  wl_list_remove(&handle->destroy.link);
+  handle->surface->role.data = NULL;
+  handle->surface = NULL;
+  struct vt_output_t *output = handle->output;
+  if (output->shell_surface) {
+    output->shell_surface = NULL;
+    output->scene_cache_valid = false;
+    vt_output_invalidate_layer_plan(output);
+    vt_output_damage_whole(output);
+    vt_window_manager_repick_pointer(&output->backend->comp->wm);
+  }
+}
+
+static void _output_surface_destroy(struct wl_listener *listener, void *data) {
+  (void)data;
+  struct vt_shell_output_t *handle = wl_container_of(listener, handle, destroy);
+  _output_detach(handle);
+}
+
+static void _output_unbind(struct wl_resource *res) {
+  struct vt_shell_output_t *handle = wl_resource_get_user_data(res);
+  if (!handle)
+    return;
+
+  _output_detach(handle);
+  handle->output->shell_output = NULL;
+  wl_resource_set_user_data(res, NULL);
+  free(handle);
+}
+
+static bool _output_apply(struct vt_surface_t *surf, struct vt_content_update_t *cu) {
+  struct vt_shell_output_t *handle = surf->role.data;
+  struct vt_output_t *output = handle->output;
+  struct vt_buffer_t *buf = vt_surface_get_buffer(surf);
+  bool active = buf && buf->width == output->width && buf->height == output->height;
+  if (active != (output->shell_surface != NULL)) {
+    output->shell_surface = active ? surf : NULL;
+    output->scene_cache_valid = false;
+    vt_output_invalidate_layer_plan(output);
+    vt_output_damage_whole(output);
+  } else if (active) {
+    /* the shell supplies pixel damage even on a scaled output */
+    pixman_region32_union(&output->damage, &output->damage, &surf->applied.damage);
+    if (cu->state.buffer_attached || pixman_region32_not_empty(&output->damage) ||
+        !wl_list_empty(&surf->frame_callbacks))
+      vt_comp_schedule_repaint(surf->comp, output);
+  }
+
+  return true;
+}
+
+static void _output_set_surface(struct wl_client *client, struct wl_resource *res,
+                                struct wl_resource *surface) {
+  struct vt_shell_output_t *handle = wl_resource_get_user_data(res);
+  if (!handle)
+    return;
+
+  struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+  if (!vt_proto_vt_shell_owns_client(&surf->comp->wm, client) ||
+      handle->surface || surf->role.data || surf->current_buf_use ||
+      !vt_surface_set_role(surf, &output_role, handle)) {
+    wl_resource_post_error(res, 0, "expected an unused shell surface");
+    return;
+  }
+
+  handle->surface = surf;
+  handle->destroy.notify = _output_surface_destroy;
+  wl_resource_add_destroy_listener(surface, &handle->destroy);
+}
+
+static void _output_request_frame(struct wl_client *client, struct wl_resource *res) {
+  (void)client;
+  struct vt_shell_output_t *handle = wl_resource_get_user_data(res);
+  if (!handle || handle->frame_pending)
+    return;
+
+  handle->frame_pending = true;
+  vt_comp_schedule_repaint(handle->output->backend->comp, handle->output);
+}
+
 static void _shell_unbind(struct wl_resource *res) {
   struct vt_shell_t          *shell = wl_resource_get_user_data(res);
   struct vt_window_manager_t *wm = shell->wm;
   wm->shell = NULL;
+  struct vt_output_t *output;
+  wl_list_for_each(output, &wm->comp->outputs, link_global) {
+    if (output->shell_output)
+      _output_unbind(output->shell_output->res);
+  }
+
   vt_proto_vt_keybinds_clear(wm->comp->seat);
   if (wm->interaction.window)
     vt_window_manager_cancel_window_interaction(wm->interaction.window);
@@ -550,6 +668,11 @@ static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
     vt_proto_vt_shell_map(xdg->toplevel, true);
   }
 
+  struct vt_output_t *output;
+  wl_list_for_each(output, &comp->outputs, link_global) {
+    vt_proto_vt_shell_output_changed(output, false);
+  }
+
   vt_proto_vt_shell_focus(wm);
   vt_window_manager_repick_pointer(wm);
   vt_shell_v1_send_done(res, 0);
@@ -561,7 +684,7 @@ bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
 }
 
 bool vt_proto_vt_shell_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 2, comp,
+  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 3, comp,
                           _shell_bind) != NULL;
 }
 
@@ -833,4 +956,51 @@ void vt_proto_vt_shell_minimize(struct vt_xdg_toplevel_t *top) {
 void vt_proto_vt_shell_activate(struct vt_xdg_toplevel_t *top) {
   if (top && top->window && top->window->shell)
     vt_shell_window_v1_send_activate_requested(top->window->shell->res);
+}
+
+void vt_proto_vt_shell_output_changed(struct vt_output_t *output, bool removed) {
+  struct vt_shell_output_t *handle = output->shell_output;
+  if (removed) {
+    if (handle) {
+      vt_shell_output_v1_send_removed(handle->res);
+      _output_unbind(handle->res);
+    }
+
+    return;
+  }
+
+  struct vt_shell_t *shell = output->backend->comp->wm.shell;
+  if (!shell || wl_resource_get_version(shell->res) < VT_SHELL_V1_OUTPUT_SINCE_VERSION)
+    return;
+
+  if (!handle) {
+    struct wl_client *client = wl_resource_get_client(shell->res);
+    handle = calloc(1, sizeof(*handle));
+    if (handle)
+      handle->res = wl_resource_create(client, &vt_shell_output_v1_interface, 1, 0);
+
+    if (!handle || !handle->res) {
+      free(handle);
+      wl_client_post_no_memory(client);
+      return;
+    }
+
+    handle->output = output;
+    output->shell_output = handle;
+    wl_resource_set_implementation(handle->res, &output_impl, handle, _output_unbind);
+    vt_shell_v1_send_output(shell->res, handle->res);
+  }
+
+  vt_shell_output_v1_send_configure(handle->res, output->x, output->y,
+                                    output->logical_width, output->logical_height,
+                                    output->width, output->height);
+}
+
+void vt_proto_vt_shell_frame(struct vt_output_t *output, uint32_t time) {
+  struct vt_shell_output_t *handle = output->shell_output;
+  if (handle && handle->frame_pending &&
+      !output->backend->comp->session_lock.active) {
+    handle->frame_pending = false;
+    vt_shell_output_v1_send_frame(handle->res, time);
+  }
 }

@@ -416,6 +416,11 @@ protocols = {
     'vt-window-list-v1-server-protocol.h',
     'vt-window-list-v1-protocol.c',
   ],
+  'vt-surface': [
+    vortex_protocols['vt-surface-v1'],
+    'vt-surface-v1-server-protocol.h',
+    'vt-surface-v1-protocol.c',
+  ],
   'vt-shell': [
     vortex_protocols['vt-shell-v1'],
     'vt-shell-v1-server-protocol.h',

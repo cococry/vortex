@@ -121,6 +121,7 @@ enum vt_surface_role_type_t {
   VT_SURFACE_ROLE_XWAYLAND,
 
   VT_SURFACE_ROLE_VT_BACKGROUND,
+  VT_SURFACE_ROLE_VT_SHELL_OUTPUT,
 };
 
 struct vt_content_update_t;

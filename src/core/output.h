@@ -84,6 +84,8 @@ struct vt_output_layer_state_t;
 
 struct vt_output_t {
   struct vt_output_implementation_t *impl;
+  struct vt_shell_output_t *shell_output;
+  struct vt_surface_t *shell_surface;
 
   struct wl_list       presented_surfaces;
   struct wl_list presentation_feedbacks;

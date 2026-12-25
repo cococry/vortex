@@ -324,7 +324,8 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   if (surf->proto_state.linux_dmabuf_v1)
     vt_proto_linux_dmabuf_v1_update_surface_feedback(surf);
 
-  if (surf->scene_node && !vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR)) {
+  if (surf->scene_node && !vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR) &&
+      !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_SHELL_OUTPUT)) {
     struct vt_box_t bounds = *vt_scene_node_get_global_bounds(surf->scene_node);
     bool            mapped = vt_surface_effectively_mapped(surf);
     bool geometry_changed = memcmp(&old_bounds, &bounds, sizeof(bounds)) != 0;

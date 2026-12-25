@@ -124,7 +124,8 @@ static bool _scene_node_is_layer_candidate(struct vt_scene_node_t *node) {
     return false;
 
   if (vt_surface_has_role(node->surf, VT_SURFACE_ROLE_CURSOR) ||
-      vt_surface_has_role(node->surf, VT_SURFACE_ROLE_VT_BACKGROUND))
+      vt_surface_has_role(node->surf, VT_SURFACE_ROLE_VT_BACKGROUND) ||
+      vt_surface_has_role(node->surf, VT_SURFACE_ROLE_VT_SHELL_OUTPUT))
     return false;
 
   return true;
@@ -338,6 +339,19 @@ static void _scene_accumulate_layers(struct vt_scene_t  *scene,
     struct vt_surface_t *surf = vt_proto_session_lock_output_surface(output);
     if (surf)
       _scene_node_accumulate_layers(scene, output, surf->scene_node, 0, 0);
+
+    return;
+  }
+
+  if (output->shell_surface) {
+    struct vt_output_layer_state_t *layer = _scene_push_layer(scene);
+    if (layer) {
+      layer->surface = output->shell_surface;
+      layer->use_source = &layer->surface->current_buf_use;
+      layer->use = *layer->use_source;
+      layer->src = layer->dst = (struct vt_box_t){
+          .width = output->width, .height = output->height};
+    }
 
     return;
   }
@@ -1265,7 +1279,8 @@ static struct vt_surface_t *_scene_pick_surface(struct vt_scene_node_t *node,
 
     if (child->type == VT_SCENE_NODE_SURFACE && child->surf &&
         (vt_surface_has_role(child->surf, VT_SURFACE_ROLE_CURSOR) ||
-         vt_surface_has_role(child->surf, VT_SURFACE_ROLE_DRAG_ICON))) {
+         vt_surface_has_role(child->surf, VT_SURFACE_ROLE_DRAG_ICON) ||
+         vt_surface_has_role(child->surf, VT_SURFACE_ROLE_VT_SHELL_OUTPUT))) {
       continue;
     }
 

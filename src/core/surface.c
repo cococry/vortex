@@ -80,7 +80,8 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
 
   bool damage_scene = surf->scene_node &&
                       !vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR) &&
-                      !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_BACKGROUND);
+                      !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_BACKGROUND) &&
+                      !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_SHELL_OUTPUT);
   if (damage_scene && vt_surface_effectively_mapped(surf))
     vt_scene_node_damage_whole(surf->comp, surf->scene_node);
   surf->mapped = mapped;
