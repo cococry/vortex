@@ -78,6 +78,8 @@ struct vt_shell_window_t {
     uint32_t mode, serial, edges;
     struct vt_window_visibility_t visibility;
     bool visibility_set;
+    pixman_region32_t *opaque_region;
+    bool opaque_set;
     bool     position, mode_set, minimize, minimized, raise, close, interact;
   } pending;
 };
@@ -108,6 +110,9 @@ static uint32_t _shell_modifiers(struct vt_input_backend_t *input);
 static void     _shell_window_unbind(struct wl_resource *res);
 static void     _shell_output_destroy(struct wl_listener *listener, void *data);
 static struct vt_shell_window_t *_shell_stage(struct wl_resource *res);
+static void _free_region(pixman_region32_t *region);
+static void _shell_opaque_region(struct wl_client *client, struct wl_resource *res,
+                                struct wl_resource *region);
 static void _shell_occlusion(struct wl_client *client, struct wl_resource *res,
                            uint32_t flags);
 static void _shell_projection(struct wl_client *client, struct wl_resource *res,
@@ -168,6 +173,7 @@ static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
 static const struct vt_shell_window_v1_interface window_impl = {
     .get_surfaces = _get_surfaces,
     .set_occlusion = _shell_occlusion,
+    .set_opaque_region = _shell_opaque_region,
     .set_projection = _shell_projection,
     .destroy = _shell_destroy,
     .raise = _shell_raise,
@@ -503,6 +509,14 @@ static void _shell_window_unbind(struct wl_resource *res) {
     vt_shell_v1_send_pointer_focus(shell->res, NULL);
   }
 
+  if (win->opaque_region && win->node) {
+    vt_scene_node_damage_whole(win->wm->comp, win->node);
+    vt_scene_invalidate_visibility(win->wm->comp);
+  }
+
+  _free_region(win->opaque_region);
+  win->opaque_region = NULL;
+  _free_region(handle->pending.opaque_region);
   vt_proto_vt_surface_close(win, res);
   win->visibility = (struct vt_window_visibility_t){0};
   win->shell = NULL;
@@ -529,6 +543,42 @@ static struct vt_shell_window_t *_shell_stage(struct wl_resource *res) {
   }
 
   return handle;
+}
+
+static void _free_region(pixman_region32_t *region) {
+  if (!region)
+    return;
+
+  pixman_region32_fini(region);
+  free(region);
+}
+
+static void _shell_opaque_region(struct wl_client *client, struct wl_resource *res,
+                                struct wl_resource *region) {
+  struct vt_shell_window_t *handle = _shell_stage(res);
+  if (!handle)
+    return;
+
+  pixman_region32_t *copy = NULL;
+  if (region) {
+    struct vt_region_t *source = wl_resource_get_user_data(region);
+    copy = malloc(sizeof(*copy));
+    if (!copy) {
+      wl_client_post_no_memory(client);
+      return;
+    }
+
+    pixman_region32_init(copy);
+    if (!pixman_region32_copy(copy, &source->region)) {
+      _free_region(copy);
+      wl_client_post_no_memory(client);
+      return;
+    }
+  }
+
+  _free_region(handle->pending.opaque_region);
+  handle->pending.opaque_region = copy;
+  handle->pending.opaque_set = true;
 }
 
 static void _shell_occlusion(struct wl_client *client, struct wl_resource *res,
@@ -708,9 +758,23 @@ static void _shell_apply(struct vt_shell_window_t *handle) {
   struct vt_window_t         *win = top->window;
   struct vt_window_manager_t *wm = win->wm;
   struct vt_scene_node_t     *node = win->node;
-  if (handle->pending.visibility_set) {
+  if (handle->pending.opaque_set &&
+      ((!win->opaque_region && !handle->pending.opaque_region) ||
+       (win->opaque_region && handle->pending.opaque_region &&
+        pixman_region32_equal(win->opaque_region, handle->pending.opaque_region))))
+    handle->pending.opaque_set = false;
+
+  if (handle->pending.visibility_set || handle->pending.opaque_set) {
     vt_scene_node_damage_whole(wm->comp, node);
-    win->visibility = handle->pending.visibility;
+    if (handle->pending.visibility_set)
+      win->visibility = handle->pending.visibility;
+
+    if (handle->pending.opaque_set) {
+      _free_region(win->opaque_region);
+      win->opaque_region = handle->pending.opaque_region;
+      handle->pending.opaque_region = NULL;
+    }
+
     vt_scene_invalidate_visibility(wm->comp);
     vt_scene_node_damage_whole(wm->comp, node);
   }
@@ -795,6 +859,7 @@ static void _shell_commit(struct wl_client *client, struct wl_resource *res,
     wl_list_remove(&handle->output_destroy.link);
     wl_list_init(&handle->output_destroy.link);
     handle->output = NULL;
+    _free_region(handle->pending.opaque_region);
     memset(&handle->pending, 0, sizeof(handle->pending));
   }
 
@@ -861,7 +926,7 @@ bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
 }
 
 bool vt_proto_vt_shell_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 4, comp,
+  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 5, comp,
                           _shell_bind) != NULL;
 }
 

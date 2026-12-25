@@ -57,6 +57,8 @@ static struct vt_output_layer_state_t *
 _scene_push_layer(struct vt_scene_t *scene);
 
 static struct vt_window_t *_scene_window(struct vt_scene_node_t *node);
+static bool _scene_window_region(struct vt_output_t *output, struct vt_window_t *win,
+                                pixman_region32_t *region, bool damage);
 static void _scene_damage_box(struct vt_compositor_t *comp, const struct vt_box_t *box,
                               struct vt_scene_node_t *node, bool shell_only);
 static bool _scene_node_is_layer_candidate(struct vt_scene_node_t *node);
@@ -128,6 +130,36 @@ static struct vt_window_t *_scene_window(struct vt_scene_node_t *node) {
   }
 
   return NULL;
+}
+
+static bool _scene_window_region(struct vt_output_t *output, struct vt_window_t *win,
+                                pixman_region32_t *region, bool damage) {
+  struct vt_xdg_surface_t *xdg = win->node->surf->role.data;
+  struct vt_box_t bounds = vt_window_manager_get_geometry(xdg->toplevel);
+  int64_t x = (int64_t)bounds.x - output->x;
+  int64_t y = (int64_t)bounds.y - output->y;
+  int count;
+  pixman_box32_t *rects = pixman_region32_rectangles(win->opaque_region, &count);
+  for (int i = 0; i < count; i++) {
+    int64_t x1 = VT_MAX(0, x + rects[i].x1);
+    int64_t y1 = VT_MAX(0, y + rects[i].y1);
+    int64_t x2 = VT_MIN(output->logical_width, x + rects[i].x2);
+    int64_t y2 = VT_MIN(output->logical_height, y + rects[i].y2);
+    if (x2 <= x1 || y2 <= y1)
+      continue;
+
+    /* round coverage inwards and damage outwards at fractional scales */
+    double sx = output->pixels_per_logical_x, sy = output->pixels_per_logical_y;
+    int32_t left = damage ? floor(x1 * sx) : ceil(x1 * sx);
+    int32_t top = damage ? floor(y1 * sy) : ceil(y1 * sy);
+    int32_t right = damage ? ceil(x2 * sx) : floor(x2 * sx);
+    int32_t bottom = damage ? ceil(y2 * sy) : floor(y2 * sy);
+    if (right > left && bottom > top &&
+        !pixman_region32_union_rect(region, region, left, top, right - left, bottom - top))
+      return false;
+  }
+
+  return true;
 }
 
 static bool _scene_node_is_layer_candidate(struct vt_scene_node_t *node) {
@@ -317,8 +349,21 @@ static void _scene_node_accumulate_layers(struct vt_scene_t      *scene,
   }
 
   if (_scene_node_is_layer_candidate(node)) {
-    if (!_scene_node_on_output(node, output))
+    if (!_scene_node_on_output(node, output)) {
+      /* the window can be offscreen while its opaque region crosses the edge */
+      if (vt_proto_vt_shell_damage(output) && node->type == VT_SCENE_NODE_SURFACE) {
+        struct vt_window_t *win = _scene_window(node);
+        if (win && win->node == node && win->opaque_region) {
+          struct vt_output_layer_state_t *layer = _scene_push_layer(scene);
+          if (layer) {
+            layer->surface = node->surf;
+            layer->use_source = &node->surf->current_buf_use;
+          }
+        }
+      }
+
       goto children;
+    }
 
     if (node->type == VT_SCENE_NODE_SURFACE) {
       _scene_node_push_surface_layer(scene, output, node);
@@ -472,6 +517,13 @@ static void _scene_update_occlusion(const struct vt_scene_t *scene,
     if (!layer->surface)
       continue;
 
+    struct vt_window_t *win = NULL;
+    if (vt_proto_vt_shell_damage(output))
+      win = _scene_window(layer->surface->scene_node);
+
+    bool override = win && win->node == layer->surface->scene_node &&
+                    win->opaque_region && !win->visibility.flags &&
+                    !win->visibility.projection.width;
     const struct vt_box_t *dst = &layer->dst;
     pixman_box32_t box = {dst->x, dst->y, dst->x + dst->width, dst->y + dst->height};
     pixman_region_overlap_t overlap = pixman_region32_contains_rectangle(&covered, &box);
@@ -481,7 +533,7 @@ static void _scene_update_occlusion(const struct vt_scene_t *scene,
       entry->surface = (uintptr_t)layer->surface;
       entry->hidden = overlap == PIXMAN_REGION_IN;
       pixman_region32_init(&entry->covered);
-      if (entry->hidden)
+      if (entry->hidden && !override)
         continue;
 
       if (!pixman_region32_intersect_rect(&entry->covered, &covered,
@@ -489,10 +541,14 @@ static void _scene_update_occlusion(const struct vt_scene_t *scene,
         goto finish;
     }
 
-    if (vt_proto_vt_shell_damage(output)) {
-      struct vt_window_t *win = _scene_window(layer->surface->scene_node);
-      if (win && (win->visibility.flags || win->visibility.projection.width))
-        continue;
+    if (win && (win->visibility.flags || win->visibility.projection.width))
+      continue;
+
+    if (override) {
+      if (!_scene_window_region(output, win, &covered, false))
+        goto finish;
+
+      continue;
     }
 
     if (!_scene_add_opaque_coverage(layer, &covered, &opaque))
@@ -1087,6 +1143,25 @@ bool vt_scene_node_damage_whole(struct vt_compositor_t *comp,
   if (node->type != VT_SCENE_NODE_INVISIBLE_GEOMETRY &&
       node->type != VT_SCENE_NODE_ROOT)
     _scene_damage_box(comp, vt_scene_node_get_global_bounds(node), node, false);
+
+  if (node->type == VT_SCENE_NODE_SURFACE && comp->wm.shell) {
+    struct vt_window_t *win = _scene_window(node);
+    if (win && win->node == node && win->opaque_region &&
+        !win->visibility.flags && !win->visibility.projection.width) {
+      struct vt_output_t *output;
+      wl_list_for_each(output, &comp->outputs, link_global) {
+        pixman_region32_t *damage = vt_proto_vt_shell_damage(output);
+        if (!damage)
+          continue;
+
+        if (!_scene_window_region(output, win, damage, true))
+          vt_proto_vt_shell_damage_whole(output);
+
+        vt_proto_vt_shell_schedule_damage(output);
+      }
+    }
+  }
+
   for (uint32_t i = 0; i < node->child_count; i++)
     vt_scene_node_damage_whole(comp, node->childs[i]);
   return true;

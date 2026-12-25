@@ -23,6 +23,7 @@
 #pragma once
 
 #include "core/util.h"
+#include <pixman.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <wayland-server-core.h>
@@ -61,6 +62,7 @@ struct vt_window_visibility_t {
 
 struct vt_window_t {
   struct vt_window_visibility_t visibility;
+  pixman_region32_t *opaque_region;
   /* root of the window's scene subtree */
   struct vt_scene_node_t *node;
 
