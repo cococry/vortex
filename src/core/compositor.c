@@ -26,6 +26,7 @@
 #include "protocols/vt_background.h"
 #include "protocols/vt_keybinds.h"
 #include "protocols/vt_shell.h"
+#include "protocols/vt_surface.h"
 #include "protocols/vt_window_list.h"
 #include "src/core/profiling.h"
 #include "vt-background-v1-server-protocol.h"
@@ -222,6 +223,7 @@ void vt_comp_frame_done(struct vt_compositor_t *c, struct vt_output_t *output,
     return;
 
   vt_proto_vt_shell_frame(output, t);
+  vt_proto_vt_surface_frame(output, t);
   struct vt_presented_surface_t *entry, *tmp;
 
   wl_list_for_each_safe(entry, tmp, &output->presented_surfaces, link) {

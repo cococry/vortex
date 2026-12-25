@@ -22,6 +22,9 @@
 
 #define _GNU_SOURCE
 #include "vt_surface.h"
+#include "vt_shell.h"
+#include "core/output.h"
+#include "core/compositor.h"
 #include "core/core_types.h"
 #include "core/scene.h"
 #include "core/surface.h"
@@ -49,6 +52,7 @@ struct view_t {
   struct vt_box_t geometry;
   uint32_t order;
   bool seen, waiting, dirty;
+  struct vt_box_t damage;
 };
 
 static void _destroy(struct wl_client *client, struct wl_resource *res);
@@ -148,8 +152,13 @@ static void _send_frame(struct view_t *view) {
 
   wl_resource_set_implementation(lease, &buffer_impl,
                                  direct ? vt_buffer_use_ref(use) : NULL, _lease_destroy);
-  /* a full rectangle is conservative when several commits were coalesced */
-  vt_surface_view_v1_send_frame(view->res, lease, 0, 0, use->buf->width, use->buf->height);
+  struct vt_box_t damage = view->damage;
+  if (!damage.width || !damage.height)
+    damage = (struct vt_box_t){0, 0, use->buf->width, use->buf->height};
+
+  vt_surface_view_v1_send_frame(view->res, lease, damage.x, damage.y,
+                                damage.width, damage.height);
+  view->damage = (struct vt_box_t){0};
   if (direct) {
     vt_surface_buffer_v1_send_dmabuf(lease, dma.width, dma.height, dma.format,
                                      dma.mod >> 32, dma.mod);
@@ -178,7 +187,7 @@ static void _ack(struct wl_client *client, struct wl_resource *res) {
 
   view->waiting = false;
   if (view->dirty)
-    _send_frame(view);
+    _refresh(view->stream, NULL, false);
 }
 
 static void _view_destroy(struct wl_resource *res) {
@@ -264,6 +273,12 @@ static void _walk(struct stream_t *stream, struct vt_scene_node_t *node,
 
     view->seen = true;
     parent = view;
+    struct vt_subsurface_t *sub;
+    wl_list_for_each(sub, &surf->subsurface.stacking, stacking_link) {
+      if (sub->below_parent)
+        _walk(stream, sub->scene_node, parent, changed, pixels, order);
+    }
+
     struct vt_box_t box = *vt_scene_node_get_global_bounds(node);
     struct vt_xdg_surface_t *xdg = stream->window->node->surf->role.data;
     struct vt_box_t root = vt_window_manager_get_geometry(xdg->toplevel);
@@ -292,8 +307,22 @@ static void _walk(struct stream_t *stream, struct vt_scene_node_t *node,
     }
   }
 
-  for (uint32_t i = 0; i < node->child_count; i++)
-    _walk(stream, node->childs[i], parent, changed, pixels, order);
+  if (surf) {
+    struct vt_subsurface_t *sub;
+    wl_list_for_each(sub, &surf->subsurface.stacking, stacking_link) {
+      if (!sub->below_parent)
+        _walk(stream, sub->scene_node, parent, changed, pixels, order);
+    }
+  }
+
+  for (uint32_t i = 0; i < node->child_count; i++) {
+    struct vt_scene_node_t *child = node->childs[i];
+    if (child->type == VT_SCENE_NODE_SURFACE &&
+        vt_surface_has_role(child->surf, VT_SURFACE_ROLE_SUBSURFACE))
+      continue;
+
+    _walk(stream, child, parent, changed, pixels, order);
+  }
 }
 
 static void _refresh(struct stream_t *stream, struct vt_surface_t *changed, bool pixels) {
@@ -345,6 +374,9 @@ void vt_proto_vt_surface_close(struct vt_window_t *window, struct wl_resource *o
 }
 
 void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels) {
+  if (!surface)
+    return;
+
   struct vt_window_manager_t *wm = &surface->comp->wm;
   if (wl_list_empty(&wm->streams))
     return;
@@ -356,7 +388,51 @@ void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels) {
 
   struct stream_t *stream;
   wl_list_for_each(stream, &wm->streams, link) {
-    if (stream->window->node == node)
-      _refresh(stream, surface, pixels);
+    if (stream->window->node != node)
+      continue;
+
+    struct view_t *view = _find_view(stream, surface);
+    if (pixels && view) {
+      /* the damage on the surface already includes any earlier undrawn pixels */
+      const pixman_box32_t *box = pixman_region32_extents(&surface->applied.damage);
+      if (view->dirty || !pixman_region32_not_empty(&surface->applied.damage))
+        view->damage = (struct vt_box_t){0};
+      else
+        view->damage = (struct vt_box_t){box->x1, box->y1,
+                                         box->x2 - box->x1, box->y2 - box->y1};
+    }
+
+    _refresh(stream, surface, pixels);
+    if (!pixels && !wl_list_empty(&surface->frame_callbacks) &&
+        vt_proto_vt_shell_owns_client(wm, wl_resource_get_client(stream->res))) {
+      /* a callback-only commit shouldn't make the shell redraw */
+      struct vt_output_t *output;
+      wl_list_for_each(output, &surface->comp->outputs, link_global) {
+        if (output->shell_surface) {
+          vt_comp_schedule_repaint(surface->comp, output);
+          break;
+        }
+      }
+    }
+  }
+}
+
+void vt_proto_vt_surface_frame(struct vt_output_t *output, uint32_t time) {
+  struct vt_compositor_t *comp = output->backend->comp;
+  if (!output->shell_surface || comp->session_lock.active)
+    return;
+
+  /* the application's surface isn't a layer anymore, but it still needs
+   * frame callbacks to keep producing content for the shell */
+  struct stream_t *stream;
+  wl_list_for_each(stream, &comp->wm.streams, link) {
+    if (!vt_proto_vt_shell_owns_client(&comp->wm, wl_resource_get_client(stream->res)))
+      continue;
+
+    struct view_t *view;
+    wl_list_for_each(view, &stream->views, link) {
+      if (!view->dirty && !wl_list_empty(&view->surface->frame_callbacks))
+        vt_surface_frame_done(view->surface, time);
+    }
   }
 }
