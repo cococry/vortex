@@ -267,6 +267,11 @@ static void _output_detach(struct vt_shell_output_t *handle) {
   struct vt_output_t *output = handle->output;
   if (output->shell_surface) {
     output->shell_surface = NULL;
+    handle->outstanding = handle->ack = 0;
+    pixman_region32_clear(&handle->pending_damage);
+    if (handle->tracking)
+      vt_proto_vt_surface_flush(output, NULL);
+
     output->scene_cache_valid = false;
     vt_output_invalidate_layer_plan(output);
     vt_output_damage_whole(output);
@@ -320,6 +325,9 @@ static bool _output_apply(struct vt_surface_t *surf, struct vt_content_update_t 
     output->shell_surface = active ? surf : NULL;
     if (active)
       vt_scene_node_set_position(surf->scene_node, output->x, output->y);
+    else if (handle->tracking)
+      vt_proto_vt_surface_flush(output, NULL);
+
     output->scene_cache_valid = false;
     vt_output_invalidate_layer_plan(output);
     vt_output_damage_whole(output);

@@ -221,11 +221,10 @@ static void _ack(struct wl_client *client, struct wl_resource *res) {
   if (!view->dirty)
     return;
 
-  if (!_filtered(view->stream)) {
+  if (!_filtered(view->stream))
     _send_frame(view);
-    return;
-  }
 
+  /* visibility may have changed since the batch started waiting */
   struct vt_output_t *output;
   wl_list_for_each(output, &view->surface->comp->outputs, link_global) {
     vt_proto_vt_shell_schedule_damage(output);
@@ -490,13 +489,15 @@ bool vt_proto_vt_surface_flush(struct vt_output_t *output, pixman_region32_t *da
       continue;
 
     bool filtered = _filtered(stream);
+    if (filtered && !damage)
+      continue;
     struct view_t *view;
     wl_list_for_each(view, &stream->views, link) {
       if (!view->dirty ||
           (filtered && !vt_scene_surface_intersects_damage(view->surface, output, damage)))
         continue;
 
-      if (view->waiting)
+      if (view->waiting && damage)
         return false;
 
       _send_frame(view);

@@ -948,7 +948,8 @@ void vt_scene_node_damage_region(struct vt_compositor_t  *comp,
 
     if (shell) {
       struct vt_window_t *win = _scene_window(node);
-      if (win && ((win->visibility.flags & VT_OCCLUSION_UNFILTERED) || win->visibility.projection.width)) {
+      if (win && ((win->visibility.flags & VT_OCCLUSION_UNFILTERED) ||
+                  win->visibility.projection.width)) {
         if (!projected)
           _scene_damage_box(comp, bounds, node, true);
 
