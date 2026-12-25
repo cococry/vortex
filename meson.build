@@ -560,6 +560,7 @@ vortex_src = files(
   'src/protocols/surface_release.c',
   'src/protocols/vt_background.c',
   'src/protocols/vt_shell.c',
+  'src/protocols/vt_surface.c',
   'src/protocols/vt_window_list.c',
   'src/protocols/vt_keybinds.c',
   'src/protocols/wl_output.c',

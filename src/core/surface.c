@@ -33,6 +33,7 @@
 #include "src/protocols/surface_release.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_subcompositor.h"
+#include "src/protocols/vt_surface.h"
 #include <string.h>
 #include <wayland-server-protocol.h>
 #include <wayland-util.h>
@@ -101,6 +102,7 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
     surf->role.impl->mapping_changed(surf, mapped);
   }
 
+  vt_proto_vt_surface_update(surf, false);
   vt_window_manager_repick_pointer(wm);
   if (damage_scene && vt_surface_effectively_mapped(surf))
     vt_scene_node_damage_whole(surf->comp, surf->scene_node);

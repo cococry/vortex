@@ -1,0 +1,362 @@
+/*
+ * Copyright (c) 2026 Luca Machiedo
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+#define _GNU_SOURCE
+#include "vt_surface.h"
+#include "core/core_types.h"
+#include "core/scene.h"
+#include "core/surface.h"
+#include "vt-surface-v1-server-protocol.h"
+#include "wl_subcompositor.h"
+#include "xdg_shell.h"
+#include <fcntl.h>
+#include <linux/sync_file.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+struct stream_t {
+  struct wl_resource *res, *owner;
+  struct vt_window_t *window;
+  struct wl_list link, views;
+};
+
+struct view_t {
+  struct wl_resource *res;
+  struct stream_t *stream;
+  struct vt_surface_t *surface;
+  struct wl_list link;
+  struct vt_box_t geometry;
+  uint32_t order;
+  bool seen, waiting, dirty;
+};
+
+static void _destroy(struct wl_client *client, struct wl_resource *res);
+static void _lease_destroy(struct wl_resource *res);
+static void _release_fence(struct wl_client *client, struct wl_resource *res, int fd);
+static int _snapshot(const struct vt_shm_attr_t *shm);
+static void _send_frame(struct view_t *view);
+static void _ack(struct wl_client *client, struct wl_resource *res);
+static void _view_destroy(struct wl_resource *res);
+static void _stream_destroy(struct wl_resource *res);
+static struct view_t *_find_view(struct stream_t *stream, struct vt_surface_t *surf);
+static struct view_t *_add_view(struct stream_t *stream, struct vt_surface_t *surf,
+                                struct view_t *parent);
+static void _walk(struct stream_t *stream, struct vt_scene_node_t *node,
+                  struct view_t *parent, struct vt_surface_t *changed,
+                  bool pixels, uint32_t *order);
+static void _refresh(struct stream_t *stream, struct vt_surface_t *changed, bool pixels);
+
+static const struct vt_surface_stream_v1_interface stream_impl = {
+    .destroy = _destroy,
+};
+
+static const struct vt_surface_view_v1_interface view_impl = {
+    .destroy = _destroy,
+    .ack = _ack,
+};
+
+static const struct vt_surface_buffer_v1_interface buffer_impl = {
+    .destroy = _destroy,
+    .release_fence = _release_fence,
+};
+
+static void _destroy(struct wl_client *client, struct wl_resource *res) {
+  (void)client;
+  wl_resource_destroy(res);
+}
+
+static void _lease_destroy(struct wl_resource *res) {
+  struct vt_buffer_use_t *use = wl_resource_get_user_data(res);
+  if (use)
+    vt_buffer_use_unref(&use);
+}
+
+static void _release_fence(struct wl_client *client, struct wl_resource *res, int fd) {
+  (void)client;
+  struct vt_buffer_use_t *use = wl_resource_get_user_data(res);
+  struct sync_file_info info = {0};
+  if (!use || ioctl(fd, SYNC_IOC_FILE_INFO, &info) < 0 ||
+      !vt_buffer_use_set_release_fence_fd(use, fd))
+    wl_resource_post_error(res, 0, "invalid release fence");
+
+  close(fd);
+}
+
+static int _snapshot(const struct vt_shm_attr_t *shm) {
+  /* never hand out the application's whole pool, even for a small subsurface */
+  if (!shm->size || shm->size > UINT32_MAX)
+    return -1;
+
+  int fd = memfd_create("vortex-surface", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  if (fd < 0)
+    return -1;
+
+  if (write(fd, shm->data, shm->size) != (ssize_t)shm->size ||
+      fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK |
+                            F_SEAL_SEAL) < 0) {
+    close(fd);
+    return -1;
+  }
+
+  return fd;
+}
+
+static void _send_frame(struct view_t *view) {
+  struct vt_surface_t *surf = view->surface;
+  struct vt_buffer_use_t *use = surf->current_buf_use;
+  if (!use || view->waiting)
+    return;
+
+  struct vt_dmabuf_attr_t dma;
+  struct vt_shm_attr_t shm;
+  bool direct = vt_buffer_get_dmabuf(use->buf, &dma);
+  int fd = -1;
+  if (!direct && (!vt_buffer_get_shm(use->buf, &shm) || (fd = _snapshot(&shm)) < 0))
+    return;
+
+  struct wl_client *client = wl_resource_get_client(view->res);
+  struct wl_resource *lease = wl_resource_create(client, &vt_surface_buffer_v1_interface,
+                                                 1, 0);
+  if (!lease) {
+    if (fd >= 0)
+      close(fd);
+
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  wl_resource_set_implementation(lease, &buffer_impl,
+                                 direct ? vt_buffer_use_ref(use) : NULL, _lease_destroy);
+  /* a full rectangle is conservative when several commits were coalesced */
+  vt_surface_view_v1_send_frame(view->res, lease, 0, 0, use->buf->width, use->buf->height);
+  if (direct) {
+    vt_surface_buffer_v1_send_dmabuf(lease, dma.width, dma.height, dma.format,
+                                     dma.mod >> 32, dma.mod);
+    for (int i = 0; i < dma.num_planes; i++)
+      vt_surface_buffer_v1_send_plane(lease, dma.fds[i], dma.offsets[i], dma.strides[i]);
+
+    int fence = vt_buffer_use_acquire_fence(use);
+    if (fence >= 0)
+      vt_surface_buffer_v1_send_acquire_fence(lease, fence);
+  } else {
+    vt_surface_buffer_v1_send_shm(lease, fd, shm.width, shm.height, shm.stride,
+                                  shm.format, shm.size);
+    close(fd);
+  }
+
+  vt_surface_buffer_v1_send_ready(lease);
+  view->waiting = true;
+  view->dirty = false;
+}
+
+static void _ack(struct wl_client *client, struct wl_resource *res) {
+  (void)client;
+  struct view_t *view = wl_resource_get_user_data(res);
+  if (!view || !view->waiting)
+    return;
+
+  view->waiting = false;
+  if (view->dirty)
+    _send_frame(view);
+}
+
+static void _view_destroy(struct wl_resource *res) {
+  struct view_t *view = wl_resource_get_user_data(res);
+  if (!view)
+    return;
+
+  wl_list_remove(&view->link);
+  wl_resource_set_user_data(res, NULL);
+  free(view);
+}
+
+static void _stream_destroy(struct wl_resource *res) {
+  struct stream_t *stream = wl_resource_get_user_data(res);
+  if (!stream)
+    return;
+
+  struct view_t *view, *next;
+  wl_list_for_each_safe(view, next, &stream->views, link) {
+    vt_surface_view_v1_send_closed(view->res);
+    _view_destroy(view->res);
+  }
+
+  wl_list_remove(&stream->link);
+  wl_resource_set_user_data(res, NULL);
+  free(stream);
+}
+
+static struct view_t *_find_view(struct stream_t *stream, struct vt_surface_t *surf) {
+  struct view_t *view;
+  wl_list_for_each(view, &stream->views, link) {
+    if (view->surface == surf)
+      return view;
+  }
+
+  return NULL;
+}
+
+static struct view_t *_add_view(struct stream_t *stream, struct vt_surface_t *surf,
+                                struct view_t *parent) {
+  struct wl_client *client = wl_resource_get_client(stream->res);
+  struct view_t *view = calloc(1, sizeof(*view));
+  if (view)
+    view->res = wl_resource_create(client, &vt_surface_view_v1_interface, 1, 0);
+
+  if (!view || !view->res) {
+    free(view);
+    wl_client_post_no_memory(client);
+    return NULL;
+  }
+
+  view->surface = surf;
+  view->stream = stream;
+  view->dirty = true;
+  view->order = UINT32_MAX;
+  wl_list_insert(stream->views.prev, &view->link);
+  wl_resource_set_implementation(view->res, &view_impl, view, _view_destroy);
+  uint32_t role = VT_SURFACE_VIEW_V1_ROLE_TOPLEVEL;
+  if (vt_surface_has_role(surf, VT_SURFACE_ROLE_SUBSURFACE))
+    role = VT_SURFACE_VIEW_V1_ROLE_SUBSURFACE;
+  else if (vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_POPUP))
+    role = VT_SURFACE_VIEW_V1_ROLE_POPUP;
+
+  vt_surface_stream_v1_send_surface(stream->res, view->res, parent ? parent->res : NULL, role);
+  return view;
+}
+
+static void _walk(struct stream_t *stream, struct vt_scene_node_t *node,
+                  struct view_t *parent, struct vt_surface_t *changed,
+                  bool pixels, uint32_t *order) {
+  struct vt_surface_t *surf = node->type == VT_SCENE_NODE_SURFACE ? node->surf : NULL;
+  if (surf) {
+    if (!surf->mapped || !surf->current_buf_use ||
+        (parent && vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_TOPLEVEL)))
+      return;
+
+    struct view_t *view = _find_view(stream, surf);
+    if (!view)
+      view = _add_view(stream, surf, parent);
+
+    if (!view)
+      return;
+
+    view->seen = true;
+    parent = view;
+    struct vt_box_t box = *vt_scene_node_get_global_bounds(node);
+    struct vt_xdg_surface_t *xdg = stream->window->node->surf->role.data;
+    struct vt_box_t root = vt_window_manager_get_geometry(xdg->toplevel);
+    box.x -= root.x;
+    box.y -= root.y;
+    if (view->order != *order || box.x != view->geometry.x ||
+        box.y != view->geometry.y || box.width != view->geometry.width ||
+        box.height != view->geometry.height) {
+      view->order = *order;
+      view->geometry = box;
+      vt_surface_view_v1_send_geometry(view->res, box.x, box.y, box.width,
+                                       box.height, *order);
+    }
+
+    (*order)++;
+    if (changed == surf && pixels)
+      view->dirty = true;
+
+    if (view->dirty && !view->waiting) {
+      double x, y, width, height;
+      vt_surface_source_pixels(surf, &x, &y, &width, &height);
+      vt_surface_view_v1_send_mapping(view->res, wl_fixed_from_double(x),
+          wl_fixed_from_double(y), wl_fixed_from_double(width), wl_fixed_from_double(height),
+          surf->applied.buffer_transform, surf->applied.alpha_factor);
+      _send_frame(view);
+    }
+  }
+
+  for (uint32_t i = 0; i < node->child_count; i++)
+    _walk(stream, node->childs[i], parent, changed, pixels, order);
+}
+
+static void _refresh(struct stream_t *stream, struct vt_surface_t *changed, bool pixels) {
+  struct view_t *view, *next;
+  wl_list_for_each(view, &stream->views, link) {
+    view->seen = false;
+  }
+
+  uint32_t order = 0;
+  _walk(stream, stream->window->node, NULL, changed, pixels, &order);
+  wl_list_for_each_reverse_safe(view, next, &stream->views, link) {
+    if (!view->seen) {
+      vt_surface_view_v1_send_closed(view->res);
+      _view_destroy(view->res);
+    }
+  }
+}
+
+void vt_proto_vt_surface_subscribe(struct wl_resource *owner, uint32_t id,
+                                  struct vt_window_t *window) {
+  struct wl_client *client = wl_resource_get_client(owner);
+  struct stream_t *stream = calloc(1, sizeof(*stream));
+  if (stream)
+    stream->res = wl_resource_create(client, &vt_surface_stream_v1_interface, 1, id);
+
+  if (!stream || !stream->res) {
+    free(stream);
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  stream->owner = owner;
+  stream->window = window;
+  wl_list_init(&stream->views);
+  wl_list_init(&stream->link);
+  wl_resource_set_implementation(stream->res, &stream_impl, stream, _stream_destroy);
+  if (window) {
+    wl_list_insert(&window->wm->streams, &stream->link);
+    _refresh(stream, NULL, false);
+  }
+}
+
+void vt_proto_vt_surface_close(struct vt_window_t *window, struct wl_resource *owner) {
+  struct stream_t *stream, *next;
+  wl_list_for_each_safe(stream, next, &window->wm->streams, link) {
+    if (stream->owner == owner)
+      _stream_destroy(stream->res);
+  }
+}
+
+void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels) {
+  struct vt_window_manager_t *wm = &surface->comp->wm;
+  if (wl_list_empty(&wm->streams))
+    return;
+
+  struct vt_scene_node_t *node = surface->scene_node;
+  while (node && !(node->type == VT_SCENE_NODE_SURFACE &&
+                   vt_surface_has_role(node->surf, VT_SURFACE_ROLE_XDG_TOPLEVEL)))
+    node = node->parent;
+
+  struct stream_t *stream;
+  wl_list_for_each(stream, &wm->streams, link) {
+    if (stream->window->node == node)
+      _refresh(stream, surface, pixels);
+  }
+}

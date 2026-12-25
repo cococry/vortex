@@ -34,6 +34,7 @@
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/surface_release.h"
 #include "src/protocols/wl_subcompositor.h"
+#include "src/protocols/vt_surface.h"
 #include "src/render/renderer.h"
 #include <wayland-util.h>
 
@@ -363,6 +364,14 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
           !vt_scene_surface_occluded_on_output(surf, output))
         vt_comp_schedule_repaint(surf->comp, output);
     }
+  }
+
+  if (!wl_list_empty(&surf->comp->wm.streams)) {
+    bool pixels = cu->state.buffer_attached || cu->viewport_changed ||
+                  cu->state.buffer_transform_changed || cu->state.buffer_scale_changed ||
+                  cu->alpha_changed || pixman_region32_not_empty(&cu->state.damage_surface) ||
+                  pixman_region32_not_empty(&cu->state.damage_buffer);
+    vt_proto_vt_surface_update(surf, pixels);
   }
 
   if (cu->state.fifo_set_barrier)

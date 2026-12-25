@@ -409,6 +409,7 @@ void vt_window_manager_init(struct vt_window_manager_t *wm,
       wl_event_loop_add_timer(comp->wl.evloop, _wm_resize_timer, wm);
   wl_list_init(&wm->windows);
   wl_list_init(&wm->window_lists);
+  wl_list_init(&wm->streams);
   wm->pointer_button.notify = _wm_handle_pointer_button;
   wl_signal_add(&comp->seat->pointer_button, &wm->pointer_button);
   wm->pointer_position.notify = _wm_handle_pointer_position;

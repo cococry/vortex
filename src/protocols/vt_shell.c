@@ -21,6 +21,7 @@
  */
 
 #include "vt_shell.h"
+#include "vt_surface.h"
 #include "vt_keybinds.h"
 #include "vt_window_list.h"
 #include "foreign_toplevel_list.h"
@@ -141,7 +142,11 @@ static const struct vt_shell_pointer_binding_v1_interface binding_impl = {
     .set_enabled = _shell_binding_enable,
 };
 
+static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
+                          uint32_t id);
+
 static const struct vt_shell_window_v1_interface window_impl = {
+    .get_surfaces = _get_surfaces,
     .destroy = _shell_destroy,
     .raise = _shell_raise,
     .close = _shell_close,
@@ -368,6 +373,7 @@ static void _shell_window_unbind(struct wl_resource *res) {
     vt_shell_v1_send_pointer_focus(shell->res, NULL);
   }
 
+  vt_proto_vt_surface_close(win, res);
   win->shell = NULL;
   wl_list_remove(&handle->link);
   wl_list_remove(&handle->output_destroy.link);
@@ -1033,4 +1039,11 @@ void vt_proto_vt_shell_motion(struct vt_window_manager_t *wm, uint32_t time,
     vt_shell_v1_send_pointer_leave(shell->res);
 
   shell->custom_pointer = custom;
+}
+
+static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
+                          uint32_t id) {
+  (void)client;
+  struct vt_shell_window_t *handle = wl_resource_get_user_data(res);
+  vt_proto_vt_surface_subscribe(res, id, handle ? handle->top->window : NULL);
 }

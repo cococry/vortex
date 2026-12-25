@@ -21,6 +21,7 @@
  */
 
 #include "vt_window_list.h"
+#include "vt_surface.h"
 #include "core/core_types.h"
 #include "core/scene.h"
 #include "core/surface.h"
@@ -66,7 +67,11 @@ static const struct vt_window_list_v1_interface list_impl = {
     .subscribe = _list_subscribe,
 };
 
+static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
+                          uint32_t id);
+
 static const struct vt_window_info_v1_interface info_impl = {
+    .get_surfaces = _get_surfaces,
     .destroy = _list_destroy,
 };
 
@@ -91,6 +96,7 @@ static void _info_unbind(struct wl_resource *res) {
   if (!info)
     return;
 
+  vt_proto_vt_surface_close(info->win, res);
   wl_list_remove(&info->list_link);
   wl_list_remove(&info->window_link);
   wl_resource_set_user_data(res, NULL);
@@ -129,7 +135,8 @@ static void _list_add(struct vt_window_list_t  *list,
     return;
   }
 
-  info->res = wl_resource_create(client, &vt_window_info_v1_interface, 1, 0);
+  info->res = wl_resource_create(client, &vt_window_info_v1_interface,
+                                 wl_resource_get_version(list->res), 0);
   if (!info->res) {
     free(info);
     wl_client_post_no_memory(client);
@@ -240,7 +247,7 @@ static void _list_bind(struct wl_client *client, void *data, uint32_t version,
 }
 
 bool vt_proto_vt_window_list_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &vt_window_list_v1_interface, 1, comp,
+  return wl_global_create(comp->wl.dsp, &vt_window_list_v1_interface, 2, comp,
                           _list_bind) != NULL;
 }
 
@@ -310,4 +317,11 @@ void vt_proto_vt_window_list_state(struct vt_xdg_toplevel_t *top) {
 void vt_proto_vt_window_list_focus(struct vt_window_manager_t *wm) {
   struct vt_window_list_t *list;
   wl_list_for_each(list, &wm->window_lists, link) { _list_focus(list); }
+}
+
+static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
+                          uint32_t id) {
+  (void)client;
+  struct vt_window_info_t *handle = wl_resource_get_user_data(res);
+  vt_proto_vt_surface_subscribe(res, id, handle ? handle->win : NULL);
 }
