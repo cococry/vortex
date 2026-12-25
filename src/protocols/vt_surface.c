@@ -168,8 +168,14 @@ static void _send_frame(struct view_t *view) {
                                 damage.width, damage.height);
   view->damage = (struct vt_box_t){0};
   if (direct) {
+    /* the same wl_buffer can return after several intervening frames */
+    static uint64_t next_id;
+    if (!use->buf->storage_id)
+      use->buf->storage_id = ++next_id;
+
+    uint64_t id = use->buf->storage_id;
     vt_surface_buffer_v1_send_dmabuf(lease, dma.width, dma.height, dma.format,
-                                     dma.mod >> 32, dma.mod);
+                                     dma.mod >> 32, dma.mod, id >> 32, id);
     for (int i = 0; i < dma.num_planes; i++)
       vt_surface_buffer_v1_send_plane(lease, dma.fds[i], dma.offsets[i], dma.strides[i]);
 

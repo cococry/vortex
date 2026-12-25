@@ -63,6 +63,7 @@ struct vt_buffer_t {
   struct vt_compositor_t *comp;
 
   uint32_t refcount, uses;
+  uint64_t storage_id;
 
   uint32_t width, height;
 
