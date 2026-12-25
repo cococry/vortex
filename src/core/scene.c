@@ -25,6 +25,7 @@
 #include "src/protocols/pointer_constraints.h"
 #include "src/protocols/session_lock.h"
 #include "src/protocols/surface_outputs.h"
+#include "src/protocols/vt_shell.h"
 #include <drm/drm_fourcc.h>
 #include <math.h>
 #include "core/buffer.h"
@@ -343,19 +344,6 @@ static void _scene_accumulate_layers(struct vt_scene_t  *scene,
     return;
   }
 
-  if (output->shell_surface) {
-    struct vt_output_layer_state_t *layer = _scene_push_layer(scene);
-    if (layer) {
-      layer->surface = output->shell_surface;
-      layer->use_source = &layer->surface->current_buf_use;
-      layer->use = *layer->use_source;
-      layer->src = layer->dst = (struct vt_box_t){
-          .width = output->width, .height = output->height};
-    }
-
-    return;
-  }
-
   if (output->background.node &&
       _scene_node_push_buffer_layer(scene, output->background.node)) {
     struct vt_output_layer_state_t *bg = &scene->layers[scene->n_layers - 1];
@@ -571,6 +559,20 @@ _scene_get_occlusion(struct vt_output_t *output, const struct vt_surface_t *surf
 static bool _scene_load_output_layers(struct vt_scene_t *scene,
                                       struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
+  /* keep the desktop layers cached for damage even when we present one frame */
+  if (output->shell_surface && !output->backend->comp->session_lock.active) {
+    struct vt_output_layer_state_t *layer = _scene_push_layer(scene);
+    if (layer) {
+      layer->surface = output->shell_surface;
+      layer->use_source = &layer->surface->current_buf_use;
+      layer->use = *layer->use_source;
+      layer->src = layer->dst = (struct vt_box_t){
+          .width = output->width, .height = output->height};
+    }
+
+    return layer != NULL;
+  }
+
   if (!output->scene_cache_valid &&
       !_scene_collect_output_layers(scene, output))
     return false;
@@ -852,7 +854,9 @@ void vt_scene_damage_box(struct vt_compositor_t *comp,
     return;
   struct vt_output_t *output;
   wl_list_for_each(output, &comp->outputs, link_global) {
-    if (output->shell_surface && (!comp->seat || box != &comp->seat->cursor_box))
+    bool cursor = comp->seat && box == &comp->seat->cursor_box;
+    pixman_region32_t *shell = cursor ? NULL : vt_proto_vt_shell_damage(output);
+    if (output->shell_surface && !cursor && !shell)
       continue;
 
     int32_t x1 = VT_MAX(box->x, output->x);
@@ -863,9 +867,16 @@ void vt_scene_damage_box(struct vt_compositor_t *comp,
                         (int64_t)output->y + output->logical_height);
     if (x2 <= x1 || y2 <= y1)
       continue;
-    vt_output_damage_logical(output, (struct vt_box_t){x1 - output->x, y1 - output->y,
-                                                        x2 - x1, y2 - y1});
-    vt_comp_schedule_repaint(comp, output);
+    struct vt_box_t local = {x1 - output->x, y1 - output->y, x2 - x1, y2 - y1};
+    if (shell) {
+      struct vt_box_t pixels = vt_output_damage_to_pixels(output, local);
+      pixman_region32_union_rect(shell, shell, pixels.x, pixels.y,
+                                 pixels.width, pixels.height);
+      vt_proto_vt_shell_schedule_damage(output);
+    } else {
+      vt_output_damage_logical(output, local);
+      vt_comp_schedule_repaint(comp, output);
+    }
   }
 }
 
@@ -892,7 +903,8 @@ void vt_scene_node_damage_region(struct vt_compositor_t  *comp,
 
   struct vt_output_t *output;
   wl_list_for_each(output, &comp->outputs, link_global) {
-    if (output->shell_surface)
+    pixman_region32_t *shell = vt_proto_vt_shell_damage(output);
+    if (output->shell_surface && !shell)
       continue;
 
     int64_t x = (int64_t)bounds->x - output->x;
@@ -929,7 +941,19 @@ void vt_scene_node_damage_region(struct vt_compositor_t  *comp,
 
     if (!ok ||
         (entry && !pixman_region32_subtract(&pixels, &pixels, &entry->covered))) {
-      vt_output_damage_whole(output);
+      if (shell)
+        vt_proto_vt_shell_damage_whole(output);
+      else
+        vt_output_damage_whole(output);
+
+      continue;
+    }
+
+    if (shell && pixman_region32_not_empty(&pixels)) {
+      if (!pixman_region32_union(shell, shell, &pixels))
+        vt_proto_vt_shell_damage_whole(output);
+
+      vt_proto_vt_shell_schedule_damage(output);
       continue;
     }
 
@@ -1005,6 +1029,10 @@ bool vt_scene_node_damage_whole(struct vt_compositor_t *comp,
   VT_PROFILE_SCOPE();
   if (!node || !comp)
     return false;
+  if (node->type == VT_SCENE_NODE_SURFACE &&
+      vt_surface_has_role(node->surf, VT_SURFACE_ROLE_VT_SHELL_OUTPUT))
+    return true;
+
   if (node->type != VT_SCENE_NODE_INVISIBLE_GEOMETRY &&
       node->type != VT_SCENE_NODE_ROOT)
     vt_scene_damage_box(comp, vt_scene_node_get_global_bounds(node));

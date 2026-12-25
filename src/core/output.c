@@ -329,7 +329,10 @@ void vt_output_set_background(struct vt_output_t     *output,
   output->background.node->use = next;
   vt_scene_node_mark_geometry_dirty(output->background.node);
   vt_buffer_use_unref(&old);
-  vt_output_damage_whole(output);
+  if (output->shell_surface)
+    vt_proto_vt_shell_damage_whole(output);
+  else
+    vt_output_damage_whole(output);
 }
 
 bool vt_output_resize_background(struct vt_output_t *output) {

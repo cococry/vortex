@@ -406,6 +406,11 @@ static void _session_lock_unlock(struct wl_client *client, struct wl_resource *r
   comp->seat->implicit_grab.origin = NULL;
   wl_resource_destroy(res);
   comp->session_lock.active = false;
+  struct vt_output_t *output;
+  wl_list_for_each(output, &comp->outputs, link_global) {
+    vt_proto_vt_shell_damage_whole(output);
+  }
+
   vt_scene_invalidate_visibility(comp);
   vt_window_manager_repick_pointer(&comp->wm);
 }
