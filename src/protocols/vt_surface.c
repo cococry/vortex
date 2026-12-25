@@ -132,12 +132,20 @@ static void _send_frame(struct view_t *view) {
   if (!use || view->waiting)
     return;
 
+  double x, y, width, height;
+  vt_surface_source_pixels(surf, &x, &y, &width, &height);
+  vt_surface_view_v1_send_mapping(view->res, wl_fixed_from_double(x),
+      wl_fixed_from_double(y), wl_fixed_from_double(width), wl_fixed_from_double(height),
+      surf->applied.buffer_transform, surf->applied.alpha_factor);
+
   struct vt_dmabuf_attr_t dma;
   struct vt_shm_attr_t shm;
   bool direct = vt_buffer_get_dmabuf(use->buf, &dma);
   int fd = -1;
-  if (!direct && (!vt_buffer_get_shm(use->buf, &shm) || (fd = _snapshot(&shm)) < 0))
+  if (!direct && (!vt_buffer_get_shm(use->buf, &shm) || (fd = _snapshot(&shm)) < 0)) {
+    wl_resource_post_error(view->res, 0, "could not export surface pixels");
     return;
+  }
 
   struct wl_client *client = wl_resource_get_client(view->res);
   struct wl_resource *lease = wl_resource_create(client, &vt_surface_buffer_v1_interface,
@@ -187,7 +195,7 @@ static void _ack(struct wl_client *client, struct wl_resource *res) {
 
   view->waiting = false;
   if (view->dirty)
-    _refresh(view->stream, NULL, false);
+    _send_frame(view);
 }
 
 static void _view_destroy(struct wl_resource *res) {
@@ -297,14 +305,8 @@ static void _walk(struct stream_t *stream, struct vt_scene_node_t *node,
     if (changed == surf && pixels)
       view->dirty = true;
 
-    if (view->dirty && !view->waiting) {
-      double x, y, width, height;
-      vt_surface_source_pixels(surf, &x, &y, &width, &height);
-      vt_surface_view_v1_send_mapping(view->res, wl_fixed_from_double(x),
-          wl_fixed_from_double(y), wl_fixed_from_double(width), wl_fixed_from_double(height),
-          surf->applied.buffer_transform, surf->applied.alpha_factor);
+    if (view->dirty)
       _send_frame(view);
-    }
   }
 
   if (surf) {
@@ -373,7 +375,8 @@ void vt_proto_vt_surface_close(struct vt_window_t *window, struct wl_resource *o
   }
 }
 
-void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels) {
+void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels,
+                                bool refresh) {
   if (!surface)
     return;
 
@@ -402,7 +405,13 @@ void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels) {
                                          box->x2 - box->x1, box->y2 - box->y1};
     }
 
-    _refresh(stream, surface, pixels);
+    if (refresh || !view)
+      _refresh(stream, surface, pixels);
+    else if (pixels) {
+      view->dirty = true;
+      _send_frame(view);
+    }
+
     if (!pixels && !wl_list_empty(&surface->frame_callbacks) &&
         vt_proto_vt_shell_owns_client(wm, wl_resource_get_client(stream->res))) {
       /* a callback-only commit shouldn't make the shell redraw */

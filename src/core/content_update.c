@@ -371,7 +371,12 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
                   cu->state.buffer_transform_changed || cu->state.buffer_scale_changed ||
                   cu->alpha_changed || pixman_region32_not_empty(&cu->state.damage_surface) ||
                   pixman_region32_not_empty(&cu->state.damage_buffer);
-    vt_proto_vt_surface_update(surf, pixels);
+    bool refresh = !was_mapped || !wl_list_empty(&surf->subsurface.stacking) ||
+                   !surf->scene_node ||
+                   memcmp(&old_bounds, vt_scene_node_get_global_bounds(surf->scene_node),
+                          sizeof(old_bounds)) != 0;
+    if (pixels || refresh || !wl_list_empty(&surf->frame_callbacks))
+      vt_proto_vt_surface_update(surf, pixels, refresh);
   }
 
   if (cu->state.fifo_set_barrier)

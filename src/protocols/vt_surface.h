@@ -34,5 +34,6 @@ void vt_proto_vt_surface_subscribe(struct wl_resource *owner, uint32_t id,
                                   struct vt_window_t *window);
 void vt_proto_vt_surface_close(struct vt_window_t *window,
                               struct wl_resource *owner);
-void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels);
+void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels,
+                                bool refresh);
 void vt_proto_vt_surface_frame(struct vt_output_t *output, uint32_t time);

@@ -208,10 +208,14 @@ static bool _output_apply(struct vt_surface_t *surf, struct vt_content_update_t 
     output->scene_cache_valid = false;
     vt_output_invalidate_layer_plan(output);
     vt_output_damage_whole(output);
+    vt_window_manager_repick_pointer(&surf->comp->wm);
   } else if (active) {
     /* the shell supplies pixel damage even on a scaled output */
     pixman_region32_union(&output->damage, &output->damage, &surf->applied.damage);
-    if (cu->state.buffer_attached || pixman_region32_not_empty(&output->damage) ||
+    if (cu->state.buffer_attached && !pixman_region32_not_empty(&output->damage))
+      vt_output_damage_whole(output);
+
+    if (pixman_region32_not_empty(&output->damage) ||
         !wl_list_empty(&surf->frame_callbacks))
       vt_comp_schedule_repaint(surf->comp, output);
   }
