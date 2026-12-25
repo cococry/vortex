@@ -359,7 +359,8 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
         (content_type_changed || !wl_list_empty(&surf->frame_callbacks))) {
       struct vt_output_t *output =
           vt_scene_node_primary_output(surf->comp, surf->scene_node);
-      if (output && !vt_scene_surface_occluded_on_output(surf, output))
+      if (output && !output->shell_surface &&
+          !vt_scene_surface_occluded_on_output(surf, output))
         vt_comp_schedule_repaint(surf->comp, output);
     }
   }
@@ -378,7 +379,8 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
       } else {
         struct vt_output_t *output =
             vt_scene_node_primary_output(surf->comp, surf->scene_node);
-        if (output && !vt_scene_surface_occluded_on_output(surf, output)) {
+        if (output && !output->shell_surface &&
+            !vt_scene_surface_occluded_on_output(surf, output)) {
           const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
           int32_t x = VT_MAX(box->x, output->x) - output->x;
           int32_t y = VT_MAX(box->y, output->y) - output->y;

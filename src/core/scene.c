@@ -852,6 +852,9 @@ void vt_scene_damage_box(struct vt_compositor_t *comp,
     return;
   struct vt_output_t *output;
   wl_list_for_each(output, &comp->outputs, link_global) {
+    if (output->shell_surface && (!comp->seat || box != &comp->seat->cursor_box))
+      continue;
+
     int32_t x1 = VT_MAX(box->x, output->x);
     int32_t y1 = VT_MAX(box->y, output->y);
     int32_t x2 = VT_MIN((int64_t)box->x + box->width,
@@ -889,6 +892,9 @@ void vt_scene_node_damage_region(struct vt_compositor_t  *comp,
 
   struct vt_output_t *output;
   wl_list_for_each(output, &comp->outputs, link_global) {
+    if (output->shell_surface)
+      continue;
+
     int64_t x = (int64_t)bounds->x - output->x;
     int64_t y = (int64_t)bounds->y - output->y;
     if (x >= output->logical_width || x + bounds->width <= 0 ||
@@ -1361,6 +1367,14 @@ struct vt_surface_t *vt_scene_surface_at_except(struct vt_scene_t *scene, double
     }
 
     return NULL;
+  }
+
+  struct vt_output_t *output;
+  wl_list_for_each(output, &comp->outputs, link_global) {
+    if (output->shell_surface && x >= output->x && y >= output->y &&
+        x < (double)output->x + output->logical_width &&
+        y < (double)output->y + output->logical_height)
+      return output->shell_surface;
   }
 
   return _scene_pick_surface(scene->root, 0, 0, x, y, excluded);

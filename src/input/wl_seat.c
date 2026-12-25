@@ -36,6 +36,7 @@
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/text_input.h"
 #include "src/protocols/vt_keybinds.h"
+#include "src/protocols/vt_shell.h"
 #include "src/protocols/wl_data_device.h"
 
 #include <float.h>
@@ -955,6 +956,9 @@ static void _seat_update_pointer_position(struct vt_seat_t *seat, double x,
   struct vt_surface_t   *surf = seat->ptr_focus.surf;
   const struct vt_box_t *bounds =
       surf ? vt_scene_node_get_global_bounds(surf->scene_node) : NULL;
+  if (event.moved)
+    vt_proto_vt_shell_motion(&seat->comp->wm, time, true);
+
   if (bounds)
     _send_pointer_position(seat, time, x - bounds->x, y - bounds->y, !from_input);
 

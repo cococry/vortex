@@ -42,7 +42,8 @@ struct vt_shell_t {
   struct vt_window_manager_t *wm;
   struct wl_list              pending, bindings;
   struct vt_window_t         *focus, *pointer;
-  bool                        focus_pending;
+  bool                        focus_pending, custom_pointer;
+  double                      pointer_x, pointer_y;
 };
 
 struct vt_shell_output_t {
@@ -197,6 +198,8 @@ static bool _output_apply(struct vt_surface_t *surf, struct vt_content_update_t 
   bool active = buf && buf->width == output->width && buf->height == output->height;
   if (active != (output->shell_surface != NULL)) {
     output->shell_surface = active ? surf : NULL;
+    if (active)
+      vt_scene_node_set_position(surf->scene_node, output->x, output->y);
     output->scene_cache_valid = false;
     vt_output_invalidate_layer_plan(output);
     vt_output_damage_whole(output);
@@ -991,6 +994,9 @@ void vt_proto_vt_shell_output_changed(struct vt_output_t *output, bool removed) 
     vt_shell_v1_send_output(shell->res, handle->res);
   }
 
+  if (handle->surface)
+    vt_scene_node_set_position(handle->surface->scene_node, output->x, output->y);
+
   vt_shell_output_v1_send_configure(handle->res, output->x, output->y,
                                     output->logical_width, output->logical_height,
                                     output->width, output->height);
@@ -1003,4 +1009,28 @@ void vt_proto_vt_shell_frame(struct vt_output_t *output, uint32_t time) {
     handle->frame_pending = false;
     vt_shell_output_v1_send_frame(handle->res, time);
   }
+}
+
+void vt_proto_vt_shell_motion(struct vt_window_manager_t *wm, uint32_t time,
+                              bool moved) {
+  struct vt_shell_t *shell = wm->shell;
+  if (!shell || wl_resource_get_version(shell->res) < VT_SHELL_V1_POINTER_MOTION_SINCE_VERSION)
+    return;
+
+  struct vt_seat_t *seat = wm->comp->seat;
+  struct vt_surface_t *surf = seat->ptr_focus.surf;
+  bool custom = seat->pointer_inside && !wm->comp->session_lock.active &&
+                vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_SHELL_OUTPUT);
+  if (custom && (!shell->custom_pointer ||
+                 (moved && (shell->pointer_x != seat->pointer_x ||
+                            shell->pointer_y != seat->pointer_y)))) {
+    shell->pointer_x = seat->pointer_x;
+    shell->pointer_y = seat->pointer_y;
+    vt_shell_v1_send_pointer_motion(shell->res, wl_fixed_from_double(seat->pointer_x),
+                                    wl_fixed_from_double(seat->pointer_y), time);
+  }
+  else if (!custom && shell->custom_pointer)
+    vt_shell_v1_send_pointer_leave(shell->res);
+
+  shell->custom_pointer = custom;
 }

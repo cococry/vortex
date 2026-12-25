@@ -523,6 +523,7 @@ void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm) {
   if (wm->shell) {
     struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(seat->ptr_focus.surf);
     vt_proto_vt_shell_pointer(wm, top ? top->window : NULL);
+    vt_proto_vt_shell_motion(wm, vt_util_get_time_msec(), false);
   }
 }
 
