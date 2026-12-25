@@ -59,6 +59,7 @@ static void _destroy(struct wl_client *client, struct wl_resource *res);
 static void _lease_destroy(struct wl_resource *res);
 static void _release_fence(struct wl_client *client, struct wl_resource *res, int fd);
 static int _snapshot(const struct vt_shm_attr_t *shm);
+static bool _filtered(struct stream_t *stream);
 static void _send_frame(struct view_t *view);
 static void _ack(struct wl_client *client, struct wl_resource *res);
 static void _view_destroy(struct wl_resource *res);
@@ -124,6 +125,21 @@ static int _snapshot(const struct vt_shm_attr_t *shm) {
   }
 
   return fd;
+}
+
+static bool _filtered(struct stream_t *stream) {
+  struct vt_window_manager_t *wm = stream->window->wm;
+  if (!vt_proto_vt_shell_owns_client(wm, wl_resource_get_client(stream->res)))
+    return false;
+
+  /* a mixed desktop can still need the same buffer on another output */
+  struct vt_output_t *output;
+  wl_list_for_each(output, &wm->comp->outputs, link_global) {
+    if (!vt_proto_vt_shell_damage(output))
+      return false;
+  }
+
+  return !wl_list_empty(&wm->comp->outputs);
 }
 
 static void _send_frame(struct view_t *view) {
@@ -200,8 +216,18 @@ static void _ack(struct wl_client *client, struct wl_resource *res) {
     return;
 
   view->waiting = false;
-  if (view->dirty)
+  if (!view->dirty)
+    return;
+
+  if (!_filtered(view->stream)) {
     _send_frame(view);
+    return;
+  }
+
+  struct vt_output_t *output;
+  wl_list_for_each(output, &view->surface->comp->outputs, link_global) {
+    vt_proto_vt_shell_schedule_damage(output);
+  }
 }
 
 static void _view_destroy(struct wl_resource *res) {
@@ -311,7 +337,7 @@ static void _walk(struct stream_t *stream, struct vt_scene_node_t *node,
     if (changed == surf && pixels)
       view->dirty = true;
 
-    if (view->dirty)
+    if (view->dirty && !_filtered(stream))
       _send_frame(view);
   }
 
@@ -370,6 +396,12 @@ void vt_proto_vt_surface_subscribe(struct wl_resource *owner, uint32_t id,
   if (window) {
     wl_list_insert(&window->wm->streams, &stream->link);
     _refresh(stream, NULL, false);
+    if (_filtered(stream)) {
+      struct vt_output_t *output;
+      wl_list_for_each(output, &window->wm->comp->outputs, link_global) {
+        vt_proto_vt_shell_damage_whole(output);
+      }
+    }
   }
 }
 
@@ -382,7 +414,7 @@ void vt_proto_vt_surface_close(struct vt_window_t *window, struct wl_resource *o
 }
 
 void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels,
-                                bool refresh) {
+                                bool refresh, pixman_region32_t *damage) {
   if (!surface)
     return;
 
@@ -402,9 +434,8 @@ void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels,
 
     struct view_t *view = _find_view(stream, surface);
     if (pixels && view) {
-      /* the damage on the surface already includes any earlier undrawn pixels */
-      const pixman_box32_t *box = pixman_region32_extents(&surface->applied.damage);
-      if (view->dirty || !pixman_region32_not_empty(&surface->applied.damage))
+      const pixman_box32_t *box = pixman_region32_extents(damage);
+      if (view->dirty || !pixman_region32_not_empty(damage))
         view->damage = (struct vt_box_t){0};
       else
         view->damage = (struct vt_box_t){box->x1, box->y1,
@@ -415,7 +446,8 @@ void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels,
       _refresh(stream, surface, pixels);
     else if (pixels) {
       view->dirty = true;
-      _send_frame(view);
+      if (!_filtered(stream))
+        _send_frame(view);
     }
 
     if (!pixels && !wl_list_empty(&surface->frame_callbacks) &&
@@ -450,4 +482,27 @@ void vt_proto_vt_surface_frame(struct vt_output_t *output, uint32_t time) {
         vt_surface_frame_done(view->surface, time);
     }
   }
+}
+
+bool vt_proto_vt_surface_flush(struct vt_output_t *output, pixman_region32_t *damage) {
+  struct vt_window_manager_t *wm = &output->backend->comp->wm;
+  struct stream_t *stream;
+  wl_list_for_each(stream, &wm->streams, link) {
+    if (!_filtered(stream))
+      continue;
+
+    struct view_t *view;
+    wl_list_for_each(view, &stream->views, link) {
+      if (!view->dirty ||
+          !vt_scene_surface_intersects_damage(view->surface, output, damage))
+        continue;
+
+      if (view->waiting)
+        return false;
+
+      _send_frame(view);
+    }
+  }
+
+  return true;
 }

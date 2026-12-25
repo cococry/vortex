@@ -1562,6 +1562,34 @@ void vt_scene_output_finish_cache(struct vt_output_t *output) {
   output->scene_cache_valid = false;
 }
 
+bool vt_scene_surface_intersects_damage(struct vt_surface_t *surf,
+                                        struct vt_output_t *output,
+                                        pixman_region32_t *damage) {
+  const struct vt_scene_occlusion_t *entry = _scene_get_occlusion(output, surf);
+  if (entry && entry->hidden)
+    return false;
+
+  for (size_t i = 0; i < output->scene_layer_count; i++) {
+    struct vt_output_layer_state_t *layer = &output->scene_layers[i];
+    if (layer->surface != surf)
+      continue;
+
+    const struct vt_box_t *box = &layer->dst;
+    pixman_region32_t visible;
+    pixman_region32_init(&visible);
+    bool ok = pixman_region32_intersect_rect(&visible, damage, box->x, box->y,
+                                             box->width, box->height);
+    if (ok && entry)
+      ok = pixman_region32_subtract(&visible, &visible, &entry->covered);
+
+    bool intersects = !ok || pixman_region32_not_empty(&visible);
+    pixman_region32_fini(&visible);
+    return intersects;
+  }
+
+  return !output->scene_cache_valid;
+}
+
 bool vt_scene_surface_occluded_on_output(struct vt_surface_t *surf,
                                          struct vt_output_t *output) {
   const struct vt_scene_occlusion_t *entry = _scene_get_occlusion(output, surf);

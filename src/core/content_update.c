@@ -225,10 +225,6 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
    * independently. */
   struct vt_buffer_t *buf = vt_surface_get_buffer(surf);
   if (buf) {
-    /* buffer-damage is already in buffer coordinates*/
-    pixman_region32_union(&surf->applied.damage, &surf->applied.damage,
-                          &pending->damage_buffer);
-
     /* clip surface-damage to buffer size and convert surface coordinates to
      * buffer coordinates by applying scale and reversing the transform.*/
     pixman_region32_t clipped;
@@ -249,16 +245,20 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
         int32_t y1 = VT_MAX(0, floor(VT_MIN(coords[1], coords[3])) - pad);
         int32_t x2 = VT_MIN(buf->width, ceil(VT_MAX(coords[0], coords[2])) + pad);
         int32_t y2 = VT_MIN(buf->height, ceil(VT_MAX(coords[1], coords[3])) + pad);
-        pixman_region32_union_rect(&surf->applied.damage, &surf->applied.damage,
+        pixman_region32_union_rect(&pending->damage_buffer, &pending->damage_buffer,
                                    x1, y1, x2 - x1, y2 - y1);
       }
     } else {
-      pixman_region32_union(&surf->applied.damage, &surf->applied.damage, &clipped);
+      pixman_region32_union(&pending->damage_buffer, &pending->damage_buffer, &clipped);
     }
 
     pixman_region32_fini(&clipped);
-    pixman_region32_intersect_rect(&surf->applied.damage, &surf->applied.damage,
+    pixman_region32_intersect_rect(&pending->damage_buffer, &pending->damage_buffer,
                                    0, 0, buf->width, buf->height);
+    /* the renderer can still need older pixels, but a shell needs only
+     * the damage from this commit to decide whether to wake up */
+    pixman_region32_union(&surf->applied.damage, &surf->applied.damage,
+                         &pending->damage_buffer);
   } else {
     pixman_region32_clear(&surf->applied.damage);
   }
@@ -351,7 +351,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
         pixman_region32_fini(&damage);
       } else {
         vt_scene_node_damage_buffer(surf->comp, surf->scene_node,
-                                    &surf->applied.damage);
+                                    &cu->state.damage_buffer);
       }
     }
     /* A callback-only commit still needs presentation pacing, without
@@ -376,7 +376,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
                    memcmp(&old_bounds, vt_scene_node_get_global_bounds(surf->scene_node),
                           sizeof(old_bounds)) != 0;
     if (pixels || refresh || !wl_list_empty(&surf->frame_callbacks))
-      vt_proto_vt_surface_update(surf, pixels, refresh);
+      vt_proto_vt_surface_update(surf, pixels, refresh, &cu->state.damage_buffer);
   }
 
   if (cu->state.fifo_set_barrier)

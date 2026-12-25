@@ -147,6 +147,9 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
 
 void vt_scene_invalidate_visibility(struct vt_compositor_t *comp);
 void vt_scene_output_finish_cache(struct vt_output_t *output);
+bool vt_scene_surface_intersects_damage(struct vt_surface_t *surf,
+                                        struct vt_output_t *output,
+                                        pixman_region32_t *damage);
 bool vt_scene_surface_occluded_on_output(struct vt_surface_t *surf,
                                          struct vt_output_t *output);
 

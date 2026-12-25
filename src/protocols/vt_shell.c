@@ -182,6 +182,10 @@ static void _send_damage(void *data) {
       handle->outstanding || !pixman_region32_not_empty(&handle->pending_damage))
     return;
 
+  /* a newly exposed buffer must arrive before the shell draws this batch */
+  if (!vt_proto_vt_surface_flush(output, &handle->pending_damage))
+    return;
+
   int count;
   pixman_box32_t *boxes = pixman_region32_rectangles(&handle->pending_damage, &count);
   if (count > VT_OUTPUT_MAX_DAMAGE_RECTS) {

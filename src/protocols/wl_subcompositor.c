@@ -125,7 +125,7 @@ static void _destroy_subsurface(struct vt_subsurface_t *sub) {
   wl_list_remove(&sub->stacking_link);
   vt_scene_node_damage_whole(sub->surf->comp, sub->scene_node);
   vt_scene_node_destroy(sub->surf->comp, sub->scene_node);
-  vt_proto_vt_surface_update(sub->parent, false, true);
+  vt_proto_vt_surface_update(sub->parent, false, true, NULL);
   free(sub);
 }
 

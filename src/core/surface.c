@@ -103,7 +103,7 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
   }
 
   if (!mapped)
-    vt_proto_vt_surface_update(surf, false, true);
+    vt_proto_vt_surface_update(surf, false, true, NULL);
   vt_window_manager_repick_pointer(wm);
   if (damage_scene && vt_surface_effectively_mapped(surf))
     vt_scene_node_damage_whole(surf->comp, surf->scene_node);
