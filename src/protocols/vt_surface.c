@@ -130,7 +130,8 @@ static int _snapshot(const struct vt_shm_attr_t *shm) {
 static bool _filtered(struct stream_t *stream) {
   struct vt_window_manager_t *wm = stream->window->wm;
   if (!vt_proto_vt_shell_owns_client(wm, wl_resource_get_client(stream->res)) ||
-      stream->window->effects.unfiltered || stream->window->effects.projection.width)
+      (stream->window->visibility.flags & VT_OCCLUSION_UNFILTERED) ||
+      stream->window->visibility.projection.width)
     return false;
 
   /* a mixed desktop can still need the same buffer on another output */
@@ -397,12 +398,8 @@ void vt_proto_vt_surface_subscribe(struct wl_resource *owner, uint32_t id,
   if (window) {
     wl_list_insert(&window->wm->streams, &stream->link);
     _refresh(stream, NULL, false);
-    if (_filtered(stream)) {
-      struct vt_output_t *output;
-      wl_list_for_each(output, &window->wm->comp->outputs, link_global) {
-        vt_proto_vt_shell_damage_whole(output);
-      }
-    }
+    if (_filtered(stream))
+      vt_scene_node_damage_whole(window->wm->comp, window->node);
   }
 }
 

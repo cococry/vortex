@@ -221,8 +221,7 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
     vt_proto_idle_notify_visibility_changed(surf->comp->seat);
   }
 
-  /* we need to accumulate both buffer-damage and surface-damage
-   * independently. */
+  /* keep this commit separate from the renderer's accumulated damage */
   struct vt_buffer_t *buf = vt_surface_get_buffer(surf);
   if (buf) {
     /* clip surface-damage to buffer size and convert surface coordinates to
@@ -258,7 +257,7 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
     /* the renderer can still need older pixels, but a shell needs only
      * the damage from this commit to decide whether to wake up */
     pixman_region32_union(&surf->applied.damage, &surf->applied.damage,
-                         &pending->damage_buffer);
+                          &pending->damage_buffer);
   } else {
     pixman_region32_clear(&surf->applied.damage);
   }

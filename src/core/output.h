@@ -125,7 +125,7 @@ struct vt_output_t {
   size_t scene_occlusion_count, scene_occlusion_capacity;
   struct vt_output_layer_state_t *scene_layers;
   size_t scene_layer_count, scene_layer_capacity;
-  bool scene_cache_valid, scene_has_blur;
+  bool scene_cache_valid;
 
   bool     had_scanout_layers;
   uint64_t layer_plan_generation;

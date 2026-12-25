@@ -76,8 +76,8 @@ struct vt_shell_window_t {
   struct {
     int32_t  x, y, width, height;
     uint32_t mode, serial, edges;
-    struct vt_window_effects_t effects;
-    bool effects_set;
+    struct vt_window_visibility_t visibility;
+    bool visibility_set;
     bool     position, mode_set, minimize, minimized, raise, close, interact;
   } pending;
 };
@@ -92,6 +92,7 @@ static void _ack_damage(struct wl_client *client, struct wl_resource *res,
 static void _output_detach(struct vt_shell_output_t *handle);
 static void _output_surface_destroy(struct wl_listener *listener, void *data);
 static void _output_unbind(struct wl_resource *res);
+static bool _output_commit(struct vt_surface_t *surf, struct vt_content_update_t *cu);
 static bool _output_apply(struct vt_surface_t *surf, struct vt_content_update_t *cu);
 static void _output_set_surface(struct wl_client *client, struct wl_resource *res,
                                 struct wl_resource *surface);
@@ -107,8 +108,8 @@ static uint32_t _shell_modifiers(struct vt_input_backend_t *input);
 static void     _shell_window_unbind(struct wl_resource *res);
 static void     _shell_output_destroy(struct wl_listener *listener, void *data);
 static struct vt_shell_window_t *_shell_stage(struct wl_resource *res);
-static void _shell_effects(struct wl_client *client, struct wl_resource *res,
-                           uint32_t padding, uint32_t blur, uint32_t unfiltered);
+static void _shell_occlusion(struct wl_client *client, struct wl_resource *res,
+                           uint32_t flags);
 static void _shell_projection(struct wl_client *client, struct wl_resource *res,
                               int32_t x, int32_t y, int32_t width, int32_t height);
 static void _shell_raise(struct wl_client *client, struct wl_resource *res);
@@ -145,6 +146,7 @@ static const struct vt_shell_output_v1_interface output_impl = {
 
 static const struct vt_surface_role_impl_t output_role = {
     .type = VT_SURFACE_ROLE_VT_SHELL_OUTPUT,
+    .commit = _output_commit,
     .apply = _output_apply,
 };
 
@@ -165,7 +167,7 @@ static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
 
 static const struct vt_shell_window_v1_interface window_impl = {
     .get_surfaces = _get_surfaces,
-    .set_effects = _shell_effects,
+    .set_occlusion = _shell_occlusion,
     .set_projection = _shell_projection,
     .destroy = _shell_destroy,
     .raise = _shell_raise,
@@ -293,18 +295,25 @@ static void _output_unbind(struct wl_resource *res) {
   free(handle);
 }
 
+static bool _output_commit(struct vt_surface_t *surf, struct vt_content_update_t *cu) {
+  /* a later commit can arrive while this one is waiting for its fence */
+  struct vt_shell_output_t *handle = surf->role.data;
+  cu->shell_damage_ack = handle->ack;
+  handle->ack = 0;
+  return true;
+}
+
 static bool _output_apply(struct vt_surface_t *surf, struct vt_content_update_t *cu) {
   struct vt_shell_output_t *handle = surf->role.data;
   struct vt_output_t *output = handle->output;
   struct vt_buffer_t *buf = vt_surface_get_buffer(surf);
   bool active = buf && buf->width == output->width && buf->height == output->height;
-  if (cu->state.buffer_attached && handle->ack && active &&
-      handle->ack == handle->outstanding) {
+  if (cu->state.buffer_attached && cu->shell_damage_ack && active &&
+      cu->shell_damage_ack == handle->outstanding) {
     handle->outstanding = 0;
     vt_proto_vt_shell_schedule_damage(output);
   }
 
-  handle->ack = 0;
   if (active != (output->shell_surface != NULL)) {
     handle->outstanding = 0;
     pixman_region32_clear(&handle->pending_damage);
@@ -487,7 +496,7 @@ static void _shell_window_unbind(struct wl_resource *res) {
   }
 
   vt_proto_vt_surface_close(win, res);
-  win->effects = (struct vt_window_effects_t){0};
+  win->visibility = (struct vt_window_visibility_t){0};
   win->shell = NULL;
   wl_list_remove(&handle->link);
   wl_list_remove(&handle->output_destroy.link);
@@ -514,20 +523,19 @@ static struct vt_shell_window_t *_shell_stage(struct wl_resource *res) {
   return handle;
 }
 
-static void _shell_effects(struct wl_client *client, struct wl_resource *res,
-                           uint32_t padding, uint32_t blur, uint32_t unfiltered) {
+static void _shell_occlusion(struct wl_client *client, struct wl_resource *res,
+                           uint32_t flags) {
   (void)client;
   struct vt_shell_window_t *handle = _shell_stage(res);
   if (!handle)
     return;
 
-  if (!handle->pending.effects_set)
-    handle->pending.effects = handle->top->window->effects;
+  if (!handle->pending.visibility_set)
+    handle->pending.visibility = handle->top->window->visibility;
 
-  handle->pending.effects_set = true;
-  handle->pending.effects.padding = VT_MIN(padding, INT32_MAX);
-  handle->pending.effects.blur_radius = VT_MIN(blur, INT32_MAX);
-  handle->pending.effects.unfiltered = unfiltered != 0;
+  handle->pending.visibility_set = true;
+  handle->pending.visibility.flags = flags & (VT_OCCLUSION_NO_COVERAGE |
+                                           VT_OCCLUSION_UNFILTERED);
 }
 
 static void _shell_projection(struct wl_client *client, struct wl_resource *res,
@@ -537,11 +545,11 @@ static void _shell_projection(struct wl_client *client, struct wl_resource *res,
   if (!handle)
     return;
 
-  if (!handle->pending.effects_set)
-    handle->pending.effects = handle->top->window->effects;
+  if (!handle->pending.visibility_set)
+    handle->pending.visibility = handle->top->window->visibility;
 
-  handle->pending.effects_set = true;
-  handle->pending.effects.projection = width > 0 && height > 0
+  handle->pending.visibility_set = true;
+  handle->pending.visibility.projection = width > 0 && height > 0
       ? (struct vt_box_t){x, y, width, height} : (struct vt_box_t){0};
 }
 
@@ -692,9 +700,9 @@ static void _shell_apply(struct vt_shell_window_t *handle) {
   struct vt_window_t         *win = top->window;
   struct vt_window_manager_t *wm = win->wm;
   struct vt_scene_node_t     *node = win->node;
-  if (handle->pending.effects_set) {
+  if (handle->pending.visibility_set) {
     vt_scene_node_damage_whole(wm->comp, node);
-    win->effects = handle->pending.effects;
+    win->visibility = handle->pending.visibility;
     vt_scene_invalidate_visibility(wm->comp);
     vt_scene_node_damage_whole(wm->comp, node);
   }
