@@ -75,6 +75,8 @@ static void _scene_update_occlusion(const struct vt_scene_t *scene,
                                     struct vt_output_t *output);
 static const struct vt_scene_occlusion_t *
 _scene_find_occlusion(const struct vt_output_t *output, const struct vt_surface_t *surf);
+static void _scene_expand_blur(struct vt_output_t *output, struct vt_surface_t *source,
+                               pixman_region32_t *pixels);
 static void _scene_cull_layers(struct vt_scene_t *scene, struct vt_output_t *output);
 static bool _scene_collect_output_layers(struct vt_scene_t *scene,
                                          struct vt_output_t *output);
@@ -454,6 +456,7 @@ static void _scene_update_occlusion(const struct vt_scene_t *scene,
     pixman_region32_fini(&output->scene_occlusion[i].covered);
 
   output->scene_occlusion_count = 0;
+  output->scene_has_blur = false;
   if (scene->n_layers > output->scene_occlusion_capacity) {
     struct vt_scene_occlusion_t *entries =
         realloc(output->scene_occlusion, scene->n_layers * sizeof(*entries));
@@ -491,6 +494,9 @@ static void _scene_update_occlusion(const struct vt_scene_t *scene,
 
     if (vt_proto_vt_shell_damage(output)) {
       struct vt_window_t *win = _scene_window(layer->surface->scene_node);
+      if (win && win->effects.blur_radius)
+        output->scene_has_blur = true;
+
       if (win && (win->effects.unfiltered || win->effects.projection.width ||
                   win->effects.blur_radius))
         continue;
@@ -519,6 +525,49 @@ _scene_find_occlusion(const struct vt_output_t *output, const struct vt_surface_
   struct vt_scene_occlusion_t key = {.surface = (uintptr_t)surf};
   return bsearch(&key, output->scene_occlusion, output->scene_occlusion_count,
                  sizeof(key), _scene_compare_occlusion);
+}
+
+static void _scene_expand_blur(struct vt_output_t *output, struct vt_surface_t *source,
+                               pixman_region32_t *pixels) {
+  if (!output->scene_has_blur)
+    return;
+
+  /* a blur can sample a changed pixel outside its own rectangle. walk
+   * upwards so a second blur sees the damage of the first one too */
+  bool above = !source;
+  for (size_t i = 0; i < output->scene_layer_count; i++) {
+    struct vt_output_layer_state_t *layer = &output->scene_layers[i];
+    if (!above) {
+      above = layer->surface == source;
+      continue;
+    }
+
+    if (!layer->surface)
+      continue;
+
+    struct vt_window_t *win = _scene_window(layer->surface->scene_node);
+    if (!win || win->node != layer->surface->scene_node || !win->effects.blur_radius)
+      continue;
+
+    const struct vt_box_t *dst = &layer->dst;
+    int64_t rx = ceil(win->effects.blur_radius * output->pixels_per_logical_x);
+    int64_t ry = ceil(win->effects.blur_radius * output->pixels_per_logical_y);
+    pixman_region32_t expanded;
+    pixman_region32_init(&expanded);
+    int count;
+    pixman_box32_t *boxes = pixman_region32_rectangles(pixels, &count);
+    for (int j = 0; j < count; j++) {
+      int64_t x1 = VT_MAX(dst->x, boxes[j].x1 - rx);
+      int64_t y1 = VT_MAX(dst->y, boxes[j].y1 - ry);
+      int64_t x2 = VT_MIN(dst->x + dst->width, boxes[j].x2 + rx);
+      int64_t y2 = VT_MIN(dst->y + dst->height, boxes[j].y2 + ry);
+      if (x2 > x1 && y2 > y1)
+        pixman_region32_union_rect(&expanded, &expanded, x1, y1, x2 - x1, y2 - y1);
+    }
+
+    pixman_region32_union(pixels, pixels, &expanded);
+    pixman_region32_fini(&expanded);
+  }
 }
 
 static void _scene_cull_layers(struct vt_scene_t *scene, struct vt_output_t *output) {
@@ -907,8 +956,20 @@ static void _scene_damage_box(struct vt_compositor_t *comp, const struct vt_box_
     struct vt_box_t local = {x1 - output->x, y1 - output->y, x2 - x1, y2 - y1};
     if (shell) {
       struct vt_box_t pixels = vt_output_damage_to_pixels(output, local);
-      pixman_region32_union_rect(shell, shell, pixels.x, pixels.y,
-                                 pixels.width, pixels.height);
+      if (output->scene_has_blur && !output->scene_cache_valid)
+        _scene_collect_output_layers(comp->scene, output);
+
+      if (output->scene_has_blur) {
+        pixman_region32_t changed;
+        pixman_region32_init_rect(&changed, pixels.x, pixels.y, pixels.width, pixels.height);
+        _scene_expand_blur(output, NULL, &changed);
+        pixman_region32_union(shell, shell, &changed);
+        pixman_region32_fini(&changed);
+      } else {
+        pixman_region32_union_rect(shell, shell, pixels.x, pixels.y,
+                                   pixels.width, pixels.height);
+      }
+
       vt_proto_vt_shell_schedule_damage(output);
     } else {
       vt_output_damage_logical(output, local);
@@ -991,6 +1052,9 @@ void vt_scene_node_damage_region(struct vt_compositor_t  *comp,
         break;
       }
     }
+
+    if (shell && ok && node->type == VT_SCENE_NODE_SURFACE)
+      _scene_expand_blur(output, node->surf, &pixels);
 
     if (!ok ||
         (entry && !pixman_region32_subtract(&pixels, &pixels, &entry->covered))) {
