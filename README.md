@@ -45,9 +45,9 @@ meson compile -C build
 meson install -C build
 ```
 
-On Linux, Vortex requests the minimum `SCHED_RR` priority for the server’s main thread after initializing the backend and renderer. If the request fails, the server logs a warning and continues with its existing scheduler.
+On Linux, vortex requests the minimum `SCHED_RR` priority for the server’s main thread after initializing the backend and renderer. If the request fails, the server logs a warning and continues with its existing scheduler.
 
-For a system install, use a system prefix and install `setcap` (`libcap2-bin` on Debian). The privileged install grants `cap_sys_nice=ep` to `vortex-server` only. Run Vortex as your regular user.
+For a system install, use a system prefix and install `setcap` (`libcap2-bin` on Debian). The privileged install grants `cap_sys_nice=ep` to `vortex-server` only. Run vortex as your regular user.
 
 ```bash
 meson setup build-system --prefix=/usr/local --buildtype=release
@@ -60,7 +60,7 @@ User installs and `DESTDIR` staging skip the capability grant. Packages can appl
 
 ### Build Options
 
-Vortex supports configuring which sink backends and rendering backends are built through Meson options.
+vortex supports configuring which sink backends and rendering backends are built through Meson options.
 
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
@@ -141,7 +141,7 @@ vortex -bp /usr/lib/vortex/backends/libcustom.so
 ```
 
 ### Environment Variables
-Vortex handles the following environment variables:
+vortex handles the following environment variables:
 
 | Env | Description |
 |--------|--------------|
@@ -151,3 +151,77 @@ Vortex handles the following environment variables:
 | `VT_DRM_NO_LAYER_PLAN_CACHE` | Disable layer-plan caching, reevaluating Liftoff each frame (Worse performance, but more realiable). |
 
 ---
+
+## Profiling
+
+vortex has both tracy function profiling and a [performance comparison suite](https://github.com/cococry/vortex-profiling) that is used to compare performance against different compositors by binary. 
+
+### Profiling individual functions with Tracy
+
+From the repository root, build vortex with Tracy enabled and start the built-in shell nested inside your current Wayland session.
+
+```sh
+meson setup build-tracy --buildtype=release -Dprofiling=true
+meson compile -C build-tracy
+./build-tracy/vortex -b wl
+```
+
+In a second terminal, download the prebuilt Tracy UI and launch it.
+
+```sh
+meson subprojects download vortex-profiling
+./subprojects/vortex-profiling/prebuilt/tracy-ui
+```
+
+In Tracy, connect to `127.0.0.1:8086` and perform the action you want to measure in vortex.
+
+- Open **Statistics** to see which instrumented functions account for the most total time.
+- Open **Find zone** and search for a function by name to inspect its call durations.
+- Enable **Self time** to exclude time spent in nested Tracy zones.
+
+
+### Comparing against other compositors 
+
+From the repository root, build a release build with real-time scheduling and the comparison runner enabled.
+
+```sh
+meson setup build-compare --buildtype=release \
+  -Drealtime=true -Dprofiling=false -Dprofiling_comparison=true
+meson compile -C build-compare
+```
+
+For a DRM comparison, run the following as your regular user from an active TTY. It may prompt for `sudo` to grant `CAP_SYS_NICE` to a temporary copy of `vortex-server` and checks that the server runs with `SCHED_RR`.
+
+> [!NOTE]
+> This comparison command needs globally installed binaries of `Hyprland`, `sway`, `river`, `alacritty`, `weston-simple-dmabuf`, and `weston-simple-egl`. If you do not want to install any one of the binaries, adjust the comparison command and workload script. 
+
+```bash
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
+configs="$PWD/subprojects/vortex-profiling/configs"
+
+./build-compare/profile-compare.sh \
+  --repeats 4 --warmup 2 --seconds 10 \
+  --compositor Hyprland \
+    --compositor-arg=--config --compositor-arg="$configs/hyprland.lua" \
+  --compositor sway \
+    --compositor-arg=-c --compositor-arg="$configs/sway.conf" \
+  --compositor river \
+    --compositor-arg=-no-xwayland \
+    --compositor-arg=-c --compositor-arg="exec sh '$configs/river.sh'" \
+  -- bash -c '
+    alacritty --class org.vortexcomp.profile -e python3 -u -c "
+import time
+while True:
+    print(time.time_ns(), end=chr(13))
+    time.sleep(0.016)
+" &
+    for i in 1 2 3; do weston-simple-egl & done
+    for i in 1 2; do weston-simple-dmabuf-egl & done
+    wait -n
+    exit 1
+  '
+```
+
+Each pass runs the same six clients on every compositor. To compare other binaries, repeat `--compositor` and pass each argument separately with `--compositor-arg=VALUE`. Replace everything after `--` to use your own workload.
+
+Results go under `build-compare/results/compare-*`. Check `flagged-*.txt` for passes affected by background activity or other measurement issues.
