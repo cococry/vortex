@@ -682,7 +682,7 @@ if get_option('profiling_comparison')
   if get_option('buildtype') != 'release' or get_option('profiling')
     error('Comparison requires --buildtype=release -Dprofiling=false')
   endif
-  comparison = subproject('vortex-profiling', version: '>=1.0.3')
+  comparison = subproject('vortex-profiling', version: '>=1.0.4')
   runner_config = comparison.get_variable('runner_config')
   runner_config.set('VORTEX_SCHEDULER', realtime ? 'SCHED_RR' : 'SCHED_OTHER')
   configure_file(
