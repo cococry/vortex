@@ -407,8 +407,9 @@ _drm_update_layer_plan_output(struct vt_drm_output_state_t *drm_output) {
   struct vt_output_t               *output = drm_output->base;
   struct vt_drm_layer_plan_output_t state;
   memset(&state, 0, sizeof(state));
+  /* The plane rectangles are local to the CRTC, even when the desktop moves. */
   state.geometry =
-      (struct vt_box_t){output->x, output->y, output->width, output->height};
+      (struct vt_box_t){.width = output->width, .height = output->height};
   state.format = output->format;
   state.refresh = output->refresh_rate;
   state.transform = output->transform;
@@ -422,7 +423,7 @@ _drm_update_layer_plan_output(struct vt_drm_output_state_t *drm_output) {
 
   if (memcmp(&state, &drm_output->layer_plan_output, sizeof(state)) != 0) {
     memcpy(&drm_output->layer_plan_output, &state, sizeof(state));
-    _drm_invalidate_device_layer_plans(drm_output->drm_backend);
+    vt_output_invalidate_layer_plan(output);
   }
 }
 
@@ -431,12 +432,61 @@ _drm_layer_scanout_blocked(struct vt_drm_output_state_t          *output,
                            const struct vt_output_layer_state_t *layer) {
   struct vt_surface_t    *surface = layer->surface;
   struct vt_buffer_use_t *use = layer->use;
-  return output->force_composition || output->drm_backend->no_direct_scanout ||
+  const struct vt_box_t *src = &layer->src;
+  return !use->buf->impl->get_dmabuf ||
+         src->x < 0 || src->y < 0 || src->width <= 0 || src->height <= 0 ||
+         (int64_t)src->x + src->width > use->buf->width ||
+         (int64_t)src->y + src->height > use->buf->height ||
+         output->force_composition || output->drm_backend->no_direct_scanout ||
          output->base->cursor_mode != VT_CURSOR_MODE_HARDWARE ||
          (surface && (vt_surface_has_buffer_mapping(surface) ||
                       surface->applied.alpha_factor != UINT32_MAX)) ||
          (use && use->release && vt_buffer_release_needs_fence(use->release) &&
           !output->crtc->props[VT_DRM_CRTC_OUT_FENCE_PTR]);
+}
+
+static bool _drm_boxes_overlap(const struct vt_box_t *a, const struct vt_box_t *b) {
+  return a->x < (int64_t)b->x + b->width && b->x < (int64_t)a->x + a->width &&
+         a->y < (int64_t)b->y + b->height && b->y < (int64_t)a->y + a->height;
+}
+
+static bool _drm_fits_output(const struct vt_output_t *output,
+                             const struct vt_box_t *dst) {
+  return dst->x >= 0 && dst->y >= 0 && dst->width > 0 && dst->height > 0 &&
+         (int64_t)dst->x + dst->width <= output->width &&
+         (int64_t)dst->y + dst->height <= output->height;
+}
+
+/* GPU-only layers share one plane. Only a new stacking constraint between
+ * that plane and a direct layer can make a different allocation necessary. */
+static bool _drm_stack_compatible(const struct vt_drm_layer_plan_t *plan,
+                                  struct wl_array *frames) {
+  struct vt_drm_layer_state_t *frame;
+  wl_array_for_each(frame, frames) {
+    if (frame->role != VT_DRM_LAYER_DIRECT)
+      continue;
+
+    const struct vt_drm_layer_plan_t *previous = &plan[frame->plan_index];
+    struct vt_drm_layer_state_t *other;
+    wl_array_for_each(other, frames) {
+      if (other->role == VT_DRM_LAYER_COMPOSITED) {
+        bool already_overlapped = other->zpos < frame->zpos
+                                      ? previous->composition_below
+                                      : previous->composition_above;
+        if (!already_overlapped && _drm_boxes_overlap(&frame->dst, &other->dst))
+          return false;
+        continue;
+      }
+
+      /* Check each pair of direct planes once. A previously disjoint pair
+       * may have been assigned in either hardware stacking order. */
+      if (other->zpos > frame->zpos &&
+          _drm_boxes_overlap(&frame->dst, &other->dst) &&
+          !_drm_boxes_overlap(&previous->dst, &plan[other->plan_index].dst))
+        return false;
+    }
+  }
+  return true;
 }
 
 static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
@@ -459,10 +509,6 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
       drm_output->tested_layer_plan_generation != output->layer_plan_generation)
     return false;
 
-  if (drm_output->layer_plan.size !=
-      layer_count * sizeof(struct vt_drm_layer_plan_t))
-    goto miss;
-
   if (!_drm_ensure_scanout_formats(backend, drm_output))
     goto miss;
 
@@ -471,43 +517,21 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
   size_t current_count = drm_output->current_layers.size / sizeof(*current);
   size_t current_index = 0;
   struct vt_drm_layer_plan_t *plan = drm_output->layer_plan.data;
+  size_t plan_count = drm_output->layer_plan.size / sizeof(*plan);
+  size_t next = 0;
+  bool needs_compositing = layer_count == 0;
   for (size_t i = 0; i < layer_count; i++) {
     struct vt_output_layer_state_t *layer = &layers[i];
     struct vt_buffer_use_t         *use = layer->use;
-    bool cursor = vt_surface_has_role(layer->surface, VT_SURFACE_ROLE_CURSOR);
-    bool has_layer = !cursor && use && use->buf;
     bool is_background = i == 0 && output->background.node &&
                          use == output->background.node->use;
 
-    /* scene changes only matter if they affect the visible plane inputs */
-    if (plan[i].surface != layer->surface ||
-        plan[i].is_background != is_background ||
-        has_layer != (plan[i].liftoff_layer != NULL) ||
-        memcmp(&plan[i].src, &layer->src, sizeof(layer->src)) != 0 ||
-        memcmp(&plan[i].dst, &layer->dst, sizeof(layer->dst)) != 0)
-      goto miss;
-
-    if (has_layer) {
-      bool blocked = _drm_layer_scanout_blocked(drm_output, layer);
-      if (blocked != plan[i].scanout_blocked)
-        goto miss;
-
-      if (!blocked) {
-        bool changed = false;
-        bool eligible =
-            _drm_layer_format_eligible(drm_output, use->buf, i, &changed);
-        if (changed || (plan[i].has_fb && !eligible))
-          goto miss;
-      }
-    }
-
-    layer->accepted = plan[i].role == VT_DRM_LAYER_DIRECT;
-    if (!plan[i].liftoff_layer)
+    layer->accepted = false;
+    if (!use || !use->buf ||
+        vt_surface_has_role(layer->surface, VT_SURFACE_ROLE_CURSOR)) {
+      needs_compositing = true;
       continue;
-
-    struct vt_drm_layer_state_t *previous =
-        current_index < current_count ? &current[current_index] : NULL;
-    current_index++;
+    }
 
     struct vt_drm_layer_state_t *frame =
         wl_array_add(&drm_output->frame_layers, sizeof(*frame));
@@ -515,22 +539,51 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
       goto miss;
 
     *frame = (struct vt_drm_layer_state_t){
-        .role = plan[i].role,
-        .is_background = plan[i].is_background,
+        .role = VT_DRM_LAYER_COMPOSITED,
+        .is_background = is_background,
         .surface = layer->surface,
-        .src = plan[i].src,
-        .dst = plan[i].dst,
-        .zpos = plan[i].zpos,
-        .liftoff_layer = plan[i].liftoff_layer,
+        .src = layer->src,
+        .dst = layer->dst,
+        .zpos = i,
         .acquire_fence_fd = -1,
     };
 
-    if (!plan[i].has_fb)
+    /* Match only framebuffer candidates. SHM can move, appear or disappear
+     * between them without changing the set of available planes. */
+    bool changed = false;
+    if (_drm_layer_scanout_blocked(drm_output, layer) ||
+        !_drm_layer_format_eligible(drm_output, use->buf, i, &changed) ||
+        !_drm_scanout_fence_ready(layer->surface, use)) {
+      needs_compositing = true;
       continue;
+    }
 
-    if ((layer->surface && layer->surface->scanout_backoff) ||
-        !_drm_scanout_fence_ready(layer->surface, use))
+    if (next == plan_count)
       goto miss;
+    frame->plan_index = next;
+    const struct vt_drm_layer_plan_t *entry = &plan[next++];
+    if (entry->is_background != is_background ||
+        memcmp(&entry->src, &layer->src, sizeof(layer->src)) != 0 ||
+        entry->dst.width != layer->dst.width ||
+        entry->dst.height != layer->dst.height)
+      goto miss;
+
+    frame->position_changed = entry->dst.x != layer->dst.x ||
+                              entry->dst.y != layer->dst.y;
+    if (frame->position_changed &&
+        (!_drm_fits_output(output, &entry->dst) ||
+         !_drm_fits_output(output, &layer->dst)))
+      goto miss;
+
+    frame->liftoff_layer = entry->liftoff_layer;
+    frame->role = entry->role;
+    layer->accepted = entry->role == VT_DRM_LAYER_DIRECT;
+    needs_compositing |= !layer->accepted;
+
+    while (current_index < current_count && !current[current_index].has_fb)
+      current_index++;
+    struct vt_drm_layer_state_t *previous =
+        current_index < current_count ? &current[current_index++] : NULL;
 
     /* we can copy the displayed framebuffer while its buffer is still held. */
     if (previous && previous->liftoff_layer == frame->liftoff_layer &&
@@ -547,43 +600,27 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
 
     frame->has_fb = true;
     if (frame->fb.id == 0 ||
-        memcmp(&frame->fb.layout, &plan[i].fb_layout,
+        memcmp(&frame->fb.layout, &entry->fb_layout,
                sizeof(frame->fb.layout)) != 0)
       goto miss;
 
-    int fence_fd = vt_buffer_use_acquire_fence(use);
-    if (frame->fb.id != plan[i].fb_id) {
-      if (liftoff_layer_set_property(frame->liftoff_layer, "FB_ID",
-                                     frame->fb.id) < 0)
-        goto miss;
-
-      plan[i].fb_id = frame->fb.id;
-    }
-
-    if (fence_fd != plan[i].acquire_fence_fd) {
-      if (fence_fd >= 0) {
-        if (liftoff_layer_set_property(frame->liftoff_layer, "IN_FENCE_FD",
-                                       (uint64_t)(int64_t)fence_fd) < 0)
-          goto miss;
-      } else {
-        liftoff_layer_unset_property(frame->liftoff_layer, "IN_FENCE_FD");
-      }
-
-      plan[i].acquire_fence_fd = fence_fd;
-    }
-
+    frame->acquire_fence_fd = vt_buffer_use_acquire_fence(use);
     if (frame->role == VT_DRM_LAYER_DIRECT) {
       frame->use = vt_buffer_use_ref(use);
       if (!frame->use)
         goto miss;
 
-      frame->acquire_fence_fd = fence_fd;
       direct_layers++;
-      if (fence_fd >= 0)
+      if (frame->acquire_fence_fd >= 0)
         direct_fenced++;
     }
   }
 
+  if (next != plan_count || needs_compositing != drm_output->needs_compositing ||
+      !_drm_stack_compatible(plan, &drm_output->frame_layers))
+    goto miss;
+
+  drm_output->layer_plan_reused = true;
   drm_output->frame_stats.direct_layers += direct_layers;
   drm_output->frame_stats.direct_fenced += direct_fenced;
   return true;
@@ -641,6 +678,75 @@ static void _drm_output_disable_unused_liftoff_layers(
     liftoff_layer_set_property(layers[i], "FB_ID", 0);
     liftoff_layer_unset_property(layers[i], "IN_FENCE_FD");
   }
+}
+
+static bool _drm_save_layer_plan(struct vt_drm_output_state_t *output,
+                                 struct wl_array *frames) {
+  output->layer_plan.size = 0;
+  struct vt_drm_layer_state_t *frame;
+  wl_array_for_each(frame, frames) {
+    if (!frame->has_fb || frame->role == VT_DRM_LAYER_COMPOSITED_SCENE)
+      continue;
+
+    struct vt_drm_layer_plan_t *entry =
+        wl_array_add(&output->layer_plan, sizeof(*entry));
+    if (!entry)
+      return false;
+    *entry = (struct vt_drm_layer_plan_t){
+        .src = frame->src,
+        .dst = frame->dst,
+        .liftoff_layer = frame->liftoff_layer,
+        .role = frame->role,
+        .is_background = frame->is_background,
+        .fb_layout = frame->fb.layout,
+    };
+
+    if (frame->role != VT_DRM_LAYER_DIRECT)
+      continue;
+
+    /* Keep only the ordering constraints, never the SHM layers themselves. */
+    struct vt_drm_layer_state_t *other;
+    wl_array_for_each(other, frames) {
+      if (other->role != VT_DRM_LAYER_COMPOSITED ||
+          !_drm_boxes_overlap(&frame->dst, &other->dst))
+        continue;
+      if (other->zpos < frame->zpos)
+        entry->composition_below = true;
+      else
+        entry->composition_above = true;
+    }
+  }
+  return true;
+}
+
+/* A cached request only needs the active planes. If we have to allocate
+ * again, restore the complete current stack, including GPU-only blockers. */
+bool drm_refresh_liftoff_layers(struct vt_drm_kms_commit_t *commit) {
+  struct vt_drm_output_state_t *output = commit->output;
+  size_t used = 0;
+  struct vt_drm_layer_state_t *frame;
+  wl_array_for_each(frame, &commit->layers) {
+    if (frame->role == VT_DRM_LAYER_COMPOSITED_SCENE)
+      continue;
+
+    frame->liftoff_layer = _drm_output_get_liftoff_layer(output, used++);
+    if (!frame->liftoff_layer)
+      return false;
+
+    struct vt_output_layer_state_t layer = {.src = frame->src, .dst = frame->dst};
+    if (!frame->has_fb) {
+      if (!drm_liftoff_set_layer_props_composited(frame->liftoff_layer, &layer,
+                                                  frame->zpos))
+        return false;
+      continue;
+    }
+
+    if (!drm_liftoff_set_layer_props(frame->liftoff_layer, &layer, frame->fb.id,
+                                     frame->acquire_fence_fd, frame->zpos, false))
+      return false;
+  }
+  _drm_output_disable_unused_liftoff_layers(output, used);
+  return _drm_save_layer_plan(output, &commit->layers);
 }
 
 static void
@@ -4339,12 +4445,6 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
    */
   const size_t frame_layers_start = drm_output->frame_layers.size;
 
-  struct vt_drm_layer_plan_t *plan =
-      wl_array_add(&drm_output->layer_plan, layer_count * sizeof(*plan));
-
-  if (!plan)
-    return false;
-
   bool ok = false;
   bool have_scanout_candidate = false;
 
@@ -4393,8 +4493,7 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
 
     test->liftoff_layer = liftoff_layer;
 
-    test->scanout_blocked = _drm_layer_scanout_blocked(drm_output, layer);
-    if (test->scanout_blocked)
+    if (_drm_layer_scanout_blocked(drm_output, layer))
       goto composited;
 
     /* test (cached) if the layer's format/modifier pair is elibable for direct
@@ -4421,35 +4520,8 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
      * stall the whole output. Compositing waits on the GPU instead. Back off
      * for a while so a client that is late half the time does not flap
      * between plane and composition every frame. */
-    if (use && !_drm_scanout_fence_ready(layer->surface, use)) {
-      drm_output->layer_plan_retry = true;
+    if (!_drm_scanout_fence_ready(layer->surface, use))
       goto composited;
-    }
-
-    /* Leave allocation and remaining plane constraints to liftoff, but
-     * reject invalid source geometry before setting plane properties. */
-    if (layer->src.x < 0 || layer->src.y < 0 || layer->src.width == 0 ||
-        layer->src.height == 0) {
-      VT_TRACE(backend->comp->log,
-               "layer %zu surface=%p rejected from liftoff test: "
-               "invalid source geometry [%d,%d %ux%u].",
-               i, (void *)layer->surface, layer->src.x, layer->src.y,
-               layer->src.width, layer->src.height);
-      goto composited;
-    }
-
-    /* check bounds using the immutable buffer dimensions. */
-    if ((uint64_t)layer->src.x + (uint64_t)layer->src.width >
-            (uint64_t)buf->width ||
-        (uint64_t)layer->src.y + (uint64_t)layer->src.height >
-            (uint64_t)buf->height) {
-      VT_TRACE(backend->comp->log,
-               "layer %zu surface=%p rejected from liftoff test: "
-               "source [%d,%d %ux%u] exceeds buffer bounds %ux%u.",
-               i, (void *)layer->surface, layer->src.x, layer->src.y,
-               layer->src.width, layer->src.height, buf->width, buf->height);
-      goto composited;
-    }
 
     /* This reuses the buffer attachment after its first successful import. */
     if (!drm_fb_init_from_buffer(drm, &test->fb, buf)) {
@@ -4546,23 +4618,6 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
     struct vt_output_layer_state_t     *layer = &layers[i];
     struct vt_drm_liftoff_test_layer_t *test = &test_layers[i];
 
-    plan[i] = (struct vt_drm_layer_plan_t){
-        .role = VT_DRM_LAYER_COMPOSITED,
-        .is_background = i == 0 && output->background.node &&
-                         layer->use == output->background.node->use,
-        .surface = layer->surface,
-        .src = layer->src,
-        .dst = layer->dst,
-        .zpos = i,
-        .liftoff_layer = test->liftoff_layer,
-        .has_fb = test->has_fb,
-        .scanout_blocked = test->scanout_blocked,
-        .fb_layout = test->fb.layout,
-        .fb_id = test->fb.id,
-        .acquire_fence_fd =
-            test->has_fb ? vt_buffer_use_acquire_fence(layer->use) : -1,
-    };
-
     if (!test->liftoff_layer) {
       layers[i].accepted = false;
       all_accepted = false;
@@ -4600,18 +4655,17 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
     if (!planned)
       goto fail_plan;
 
-    memset(planned, 0, sizeof(*planned));
-
-    plan[i].role =
-        layer_needs_composition ? VT_DRM_LAYER_COMPOSITED : VT_DRM_LAYER_DIRECT;
-
-    planned->role = plan[i].role;
-    planned->is_background = plan[i].is_background;
-    planned->surface = plan[i].surface;
-    planned->src = plan[i].src;
-    planned->dst = plan[i].dst;
-    planned->zpos = plan[i].zpos;
-    planned->liftoff_layer = plan[i].liftoff_layer;
+    *planned = (struct vt_drm_layer_state_t){
+        .role = layer_needs_composition ? VT_DRM_LAYER_COMPOSITED
+                                        : VT_DRM_LAYER_DIRECT,
+        .is_background = i == 0 && output->background.node &&
+                         layer->use == output->background.node->use,
+        .surface = layer->surface,
+        .src = layer->src,
+        .dst = layer->dst,
+        .zpos = i,
+        .liftoff_layer = test->liftoff_layer,
+    };
 
     if (test->has_fb) {
       planned->fb = test->fb;
@@ -4642,6 +4696,10 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
       layers[i].accepted = false;
     }
   }
+
+  if (!drm->no_layer_plan_cache &&
+      !_drm_save_layer_plan(drm_output, &drm_output->frame_layers))
+    goto fail_plan;
 
   if (all_accepted)
     drm_output->needs_compositing = false;
@@ -4721,6 +4779,7 @@ bool backend_test_output_layers_drm(struct vt_backend_t            *backend,
   drm_output->layer_plan_req = NULL;
   drm_output->layer_plan_valid = false;
   drm_output->layer_plan_retry = false;
+  drm_output->layer_plan_reused = false;
   if (drm_output->frame_layers.size)
     _drm_layers_finish(drm_output, &drm_output->frame_layers, -1);
 
@@ -4729,8 +4788,7 @@ bool backend_test_output_layers_drm(struct vt_backend_t            *backend,
   drm_output->layer_plan_valid =
       ok && !drm_output->drm_backend->no_layer_plan_cache &&
       !drm_output->layer_plan_retry && !drm_output->force_composition &&
-      drm_output->layer_plan.size ==
-          layer_count * sizeof(struct vt_drm_layer_plan_t);
+      drm_output->frame_layers.size != 0;
   drm_output->tested_layer_plan_generation = output->layer_plan_generation;
   return ok;
 }

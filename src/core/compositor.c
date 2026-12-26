@@ -90,6 +90,11 @@
 #include <wayland-server.h>
 
 #include "config.h"
+#if VT_REALTIME
+#include <linux/capability.h>
+#include <sys/auxv.h>
+#include <sys/syscall.h>
+#endif
 #include "core_types.h"
 #include "scene.h"
 #include "surface.h"
@@ -1239,6 +1244,18 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
       !c->n_virtual_outputs)
     c->n_virtual_outputs = 1;
 
+#if VT_REALTIME
+  /* Never load a user-selected module with the installed server's privileges. */
+  if (c->_cmd_line_backend_path && getauxval(AT_SECURE)) {
+    struct __user_cap_header_struct header = {.version = _LINUX_CAPABILITY_VERSION_3};
+    struct __user_cap_data_struct caps[_LINUX_CAPABILITY_U32S_3] = {0};
+    if (syscall(SYS_capset, &header, caps) < 0) {
+      VT_ERROR(c->log, "Could not drop capabilities before loading custom backend: %s",
+               strerror(errno));
+      return false;
+    }
+  }
+#endif
   _vt_comp_load_backend(c, flag_vals.backend_str, c->_cmd_line_backend_path);
 
   if (!c->backend->impl.init) {

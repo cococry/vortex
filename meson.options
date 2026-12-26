@@ -3,6 +3,11 @@ option('profiling',
   value: false,
   description: 'Build with Tracy CPU profiling support')
 
+option('realtime',
+  type: 'boolean',
+  value: true,
+  description: 'Request SCHED_RR on Linux and grant CAP_SYS_NICE on system installs')
+
 option('backends',
   type: 'combo',
   value: 'all',

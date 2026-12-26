@@ -90,6 +90,13 @@ static bool _atomic_add_cached_planes(struct vt_drm_backend_state_t *drm,
                                    layer->fb.id) < 0)
         return false;
 
+      if (layer->position_changed &&
+          (drmModeAtomicAddProperty(req, plane_id, plane->props[VT_DRM_PLANE_CRTC_X],
+                                    layer->dst.x) < 0 ||
+           drmModeAtomicAddProperty(req, plane_id, plane->props[VT_DRM_PLANE_CRTC_Y],
+                                    layer->dst.y) < 0))
+        return false;
+
       if (plane->props[VT_DRM_PLANE_IN_FENCE_FD] &&
           drmModeAtomicAddProperty(
               req, plane_id, plane->props[VT_DRM_PLANE_IN_FENCE_FD],
@@ -271,6 +278,9 @@ static bool _atomic_prepare_liftoff(struct vt_drm_backend_state_t *drm,
     return false;
   }
 
+  if (output->layer_plan_reused && !drm_refresh_liftoff_layers(commit))
+    return false;
+
   bool have_composition = false;
 
   struct vt_drm_layer_state_t *layer;
@@ -354,6 +364,9 @@ _atomic_validate_liftoff_allocation(struct vt_drm_backend_state_t *drm,
       break;
 
     case VT_DRM_LAYER_COMPOSITED:
+      /* Cached requests have no plane properties for GPU-only layers. */
+      if (commit->used_plane_plan && !layer->has_fb)
+        continue;
       liftoff_layer = layer->liftoff_layer;
 
       if (!liftoff_layer)

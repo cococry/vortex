@@ -37,6 +37,7 @@ project(
 
 sink_backends = get_option('backends')
 renderers = get_option('renderers')
+realtime = host_machine.system() == 'linux' and get_option('realtime')
 
 build_drm = sink_backends in ['drm', 'all']
 build_wayland = sink_backends in ['wayland', 'all']
@@ -506,6 +507,7 @@ conf_data.set10('VT_HAS_VULKAN', build_vulkan)
 conf_data.set10('VT_HAS_LIBINPUT', build_drm)
 conf_data.set10('VT_HAS_WAYLAND_INPUT', build_wayland)
 conf_data.set10('VT_HAS_X11_INPUT', build_x11)
+conf_data.set10('VT_REALTIME', realtime)
 
 configure_file(
   input: 'gen/config.h.in',
@@ -661,6 +663,15 @@ vortex_exe = executable(
   install: true,
 )
 
+if realtime
+  meson.add_install_script(
+    find_program('sh'),
+    files('scripts/install-realtime.sh'),
+    join_paths(get_option('prefix'), get_option('bindir'), 'vortex-server'),
+    install_tag: 'runtime',
+  )
+endif
+
 # ============================================================
 # Dynamic sink backends
 # ============================================================
@@ -686,6 +697,7 @@ summary(
     'GPU renderers': renderers,
     'OpenGL': build_opengl,
     'Vulkan': build_vulkan,
+    'Real-time scheduling': realtime,
     'CPU profiling (Tracy)': get_option('profiling') or get_option('profiling_comparison'),
     'Comparison scopes only': get_option('profiling_comparison'),
   },

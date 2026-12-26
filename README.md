@@ -38,6 +38,19 @@ meson compile -C build
 meson install -C build
 ```
 
+On Linux, Vortex requests the minimum `SCHED_RR` priority for the server’s main thread after initializing the backend and renderer. If the request fails, the server logs a warning and continues with its existing scheduler.
+
+For a system install, use a system prefix and install `setcap` (`libcap2-bin` on Debian). The privileged install grants `cap_sys_nice=ep` to `vortex-server` only. Run Vortex as your regular user.
+
+```bash
+meson setup build-system --prefix=/usr/local --buildtype=release
+meson compile -C build-system
+sudo ninja -C build-system install
+getcap /usr/local/bin/vortex-server
+```
+
+User installs and `DESTDIR` staging skip the capability grant. Packages can apply it when installing the server. With `--backend-path`, the server drops file capabilities before loading the custom module.
+
 ### Build Options
 
 Vortex supports configuring which sink backends and rendering backends are built through Meson options.
@@ -47,6 +60,7 @@ Vortex supports configuring which sink backends and rendering backends are built
 | `backends` | `drm`, `wayland`, `x11`, `all` | `all` | Specify which sink backends to build |
 | `renderers` | `opengl`, `vulkan`, `all` | `all` | Specify which rendering backends to build |
 | `profiling` | `true`, `false` | `false` | Build and link the Tracy client for CPU profiling |
+| `realtime` | `true`, `false` | `true` | Request real-time scheduling and enable the Linux install hook |
 
 Simple test of vortex:
 ```bash
@@ -127,52 +141,3 @@ Vortex handles the following environment variables:
 | `VT_DRM_NO_LAYER_PLAN_CACHE` | Disable layer-plan caching, reevaluating Liftoff each frame (Worse performance, but more realiable). |
 
 ---
-
-### Profiling
-
-vortex has a complete profiling suite that allows you to profile vortex as well as compare its performance with other compositors. 
-
-For profiling and comparing the performance of a custom workload:
-```console
-./scripts/profile-compare.sh --compositor [path-to-other-binary] --seconds 10 --repeats 1 -- ./workload.sh
-```
-
-Use the same workload with `--renderer opengl` (default) and `--renderer vulkan` to compare renderers.
-
-Each run samples [Linux DRM engine counters](https://docs.kernel.org/gpu/drm-usage-stats.html)
-from the compositor's `/proc/PID/fdinfo` before and after the workload. Separate workload processes are excluded.
-
-This gives GPU profiling figures that the script reports:
-- **GPU (ms/s)** sums engine time per second of workload in profiled and release builds.
-- **GPU/stage (us)** divides total profiled GPU time by the number of coarse frame stages.
-
-Example workload.sh: 
-```bash
-exec weston-simple-dmabuf-egl
-sleep 1
-exec weston-simple-damage
-sleep 3
-exec weston-simple-egl
-```
-
-`--repeat` specifies how many repeated runs of the workload should be executed, while `--seconds` specifies the number of seconds that each run lasts.  
-You can also omit the workload and it will by default use a workload that runs `weston-simple-dmabuf-egl` on both compositors. 
-
-If you want to profile individual functions of vortex, use the prebuilt tracy UI with a profiled build of vortex.
-
-Build vortex with profiling enabled:
-```console
-meson setup build -Dbackends=all -Drenderers=all -Dbuildtype=release -Dprofiling=true
-```
-
-Run the precompiled Tracy binary:
-```console
-./prebuilt/tracy-profiler
-```
-
-Then run vortex (order matters):
-```console
-XCURSOR_THEME=Adwaita ./build/vortex
-```
-
-Then, in tracy, select vortex for monitoring. 

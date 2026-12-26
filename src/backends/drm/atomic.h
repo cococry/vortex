@@ -31,10 +31,11 @@ struct vt_drm_liftoff_test_layer_t {
 
   struct vt_drm_framebuffer_t fb;
   bool                        has_fb;
-  bool                        scanout_blocked;
 
   struct vt_buffer_use_t *use;
 };
+
+bool drm_refresh_liftoff_layers(struct vt_drm_kms_commit_t *commit);
 
 drmModeAtomicReq *
 drm_atomic_create_test_req(struct vt_drm_backend_state_t *drm,

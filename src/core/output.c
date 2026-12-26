@@ -317,13 +317,9 @@ void vt_output_set_background(struct vt_output_t     *output,
   struct vt_buffer_use_t *next =
       vt_buffer_use_ref(use ? use : output->background.use_fallback);
   struct vt_buffer_use_t *old = output->background.node->use;
-  bool layout_changed = !vt_buffer_scanout_layout_equal(old->buf, next->buf);
-  if (layout_changed ||
-      (old->release && vt_buffer_release_needs_fence(old->release)) !=
-          (next->release && vt_buffer_release_needs_fence(next->release)))
-    vt_output_invalidate_layer_plan(output);
-
-  if (layout_changed)
+  /* The backend checks the live buffer layout and fence requirements when
+   * matching plane candidates. A composited background needs no plane test. */
+  if (!vt_buffer_scanout_layout_equal(old->buf, next->buf))
     output->scene_cache_valid = false;
 
   output->background.node->use = next;

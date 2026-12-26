@@ -109,21 +109,18 @@ enum vt_drm_layer_role_t {
 /* allocation decisions; frame resources belong to vt_drm_layer_state_t. */
 struct vt_drm_layer_plan_t {
   struct vt_box_t          src, dst;
-  uint64_t                 zpos;
-  struct vt_surface_t     *surface;
   struct liftoff_layer    *liftoff_layer;
   enum vt_drm_layer_role_t role;
   bool                     is_background;
-  bool                     has_fb;
-  bool                     scanout_blocked;
+  bool                     composition_above, composition_below;
   struct vt_drm_fb_layout_t fb_layout;
-  uint32_t                 fb_id;
-  int                      acquire_fence_fd;
 };
 
 struct vt_drm_layer_state_t {
   struct vt_drm_framebuffer_t       fb;
   bool                              has_fb;
+  bool                              position_changed;
+  size_t                            plan_index;
   struct vt_output_render_buffer_t *pool_buffer;
 
   struct vt_box_t src;
@@ -279,8 +276,7 @@ struct vt_drm_output_state_t {
   struct wl_array current_layers;
   struct wl_array pending_layers;
   struct wl_array frame_layers;
-  /* retained vt_drm_layer_plan_t entries; surface/liftoff pointers are
-   * borrowed. */
+  /* Framebuffer candidates in back-to-front order. Liftoff pointers are borrowed. */
   struct wl_array layer_plan;
   /* Renderer/plane intersection shared by feedback and layer testing. */
   struct wl_array                   scanout_formats;
@@ -289,6 +285,7 @@ struct vt_drm_output_state_t {
   bool                              scanout_formats_valid;
   uint64_t                          tested_layer_plan_generation;
   bool                              layer_plan_valid, layer_plan_retry;
+  bool                              layer_plan_reused;
   bool                              force_composition;
   struct vt_drm_layer_plan_output_t layer_plan_output;
   drmModeAtomicReq                 *layer_plan_req;

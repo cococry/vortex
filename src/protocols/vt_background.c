@@ -63,7 +63,6 @@ static void background_resource_destroy(struct wl_resource *resource) {
   struct vt_background_t *bg = wl_resource_get_user_data(resource);
 
   if (bg->output && bg->output->background.owner == bg) {
-    vt_output_invalidate_layer_plan(bg->output);
     bg->output->background.owner = NULL;
     bg->output->scene_cache_valid = false;
     vt_output_set_background(bg->output, NULL);
@@ -130,7 +129,6 @@ static void get_background(struct wl_client *client, struct wl_resource *shell,
   wl_resource_add_destroy_listener(surf->res, &bg->surface_destroy);
   output->background.owner = bg;
   output->scene_cache_valid = false;
-  vt_output_invalidate_layer_plan(output);
 
   wl_resource_set_implementation(res, &background_impl, bg,
                                  background_resource_destroy);
