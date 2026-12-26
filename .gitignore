@@ -13,3 +13,4 @@ subprojects/vortex-client/
 workload.sh
 drm-quickstart.sh
 subprojects/vortex-protocols/
+subprojects/vortex-profiling

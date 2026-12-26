@@ -67,7 +67,10 @@ Vortex supports configuring which sink backends and rendering backends are built
 | `backends` | `drm`, `wayland`, `x11`, `all` | `all` | Specify which sink backends to build |
 | `renderers` | `opengl`, `vulkan`, `all` | `all` | Specify which rendering backends to build |
 | `profiling` | `true`, `false` | `false` | Build and link the Tracy client for CPU profiling |
+| `profiling_comparison` | `true`, `false` | `false` | Build the comparison runner for an uninstrumented real-time release |
 | `realtime` | `true`, `false` | `true` | Request real-time scheduling and enable the Linux install hook |
+
+For a comparison, configure a release build with `-Dprofiling_comparison=true`, compile it and run `./build/profile-compare.sh --help`. The runner uses that build and takes external binaries and arguments from the command line.
 
 Simple test of vortex:
 ```bash

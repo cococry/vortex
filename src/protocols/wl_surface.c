@@ -209,7 +209,6 @@ void _wl_surface_attach(struct wl_client *client, struct wl_resource *resource,
 void _wl_surface_commit(struct wl_client   *client,
                         struct wl_resource *resource) {
   VT_PROFILE_SCOPE();
-  VT_PROFILE_COMPARE("compare.client_commit");
   (void)client;
   struct vt_surface_t *surf = wl_resource_get_user_data(resource);
   if (!surf) {

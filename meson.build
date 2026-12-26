@@ -53,18 +53,10 @@ build_vulkan = renderers in ['vulkan', 'all']
 # Profiling must be configured before Runara so its optional hook can use
 # the same client and compile definitions as Vortex.
 profiling_deps = []
-if get_option('profiling_comparison')
-  add_project_arguments('-DVT_PROFILE_COMPARISON', '-D_POSIX_C_SOURCE=200809L', language: 'c')
-endif
 dep_profiling_headers = declare_dependency()
-if get_option('profiling') or get_option('profiling_comparison')
+if get_option('profiling')
   # We build tracy only if profiling is specifically enabled
-  tracy_options = ['tracy_enable=true', 'cpp_std=c++17']
-  if get_option('profiling_comparison')
-    tracy_options += ['default_library=shared', 'optimization=2']
-  else
-    tracy_options += ['default_library=static']
-  endif
+  tracy_options = ['tracy_enable=true', 'cpp_std=c++17', 'default_library=static']
   tracy_sp = subproject('tracy', default_options: tracy_options)
   tracy_dep = tracy_sp.get_variable('tracy_dep')
   profiling_deps += tracy_dep
@@ -76,7 +68,7 @@ if get_option('profiling') or get_option('profiling_comparison')
   )
 endif
 
-if get_option('profiling') and not get_option('profiling_comparison')
+if get_option('profiling')
   runara_profiler = declare_dependency(
     dependencies: dep_profiling_headers,
     compile_args: [
@@ -87,7 +79,6 @@ if get_option('profiling') and not get_option('profiling_comparison')
     ],
   )
 else
-  # Coarse comparison/release builds must never inherit detailed Runara probes.
   runara_profiler = declare_dependency()
 endif
 meson.override_dependency('runara-profiling', runara_profiler)
@@ -687,6 +678,18 @@ executable(
   install: true,
 )
 
+if get_option('profiling_comparison')
+  if get_option('buildtype') != 'release' or get_option('profiling') or not realtime
+    error('Comparison requires --buildtype=release -Drealtime=true -Dprofiling=false')
+  endif
+  comparison = subproject('vortex-profiling', version: '>=1.0.0')
+  configure_file(
+    input: comparison.get_variable('entrypoint'),
+    output: 'profile-compare.sh',
+    configuration: comparison.get_variable('runner_config'),
+  )
+endif
+
 # ============================================================
 # Build summary
 # ============================================================
@@ -698,8 +701,8 @@ summary(
     'OpenGL': build_opengl,
     'Vulkan': build_vulkan,
     'Real-time scheduling': realtime,
-    'CPU profiling (Tracy)': get_option('profiling') or get_option('profiling_comparison'),
-    'Comparison scopes only': get_option('profiling_comparison'),
+    'CPU profiling (Tracy)': get_option('profiling'),
+    'Comparison runner': get_option('profiling_comparison'),
   },
   section: 'Vortex',
   bool_yn: true,

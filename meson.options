@@ -22,4 +22,4 @@ option(
   description: 'Rendering backends to build'
 )
 
-option('profiling_comparison', type: 'boolean', value: false, description: 'Only shared comparison-stage CPU scopes; implies profiling')
+option('profiling_comparison', type: 'boolean', value: false, description: 'Build the external compositor comparison runner for release Vortex')
