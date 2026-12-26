@@ -112,7 +112,7 @@ vortex [option:s] (value:s)
 | `-expt,  --exclude-protocol [val(s)]` | Specify the optional protocols (space seperated) you wish to not support during runtime |
 
 > [!NOTE]
-> When no renderer is specified, OpenGL (3.3) is used by default.  
+> When no renderer is specified, vortex first tries Vulkan (1.0) and then falls back to OpenGL (3.3). 
 
 ## Sink Backend Configuration
 
