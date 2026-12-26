@@ -67,7 +67,7 @@ vortex supports configuring which sink backends and rendering backends are built
 | `backends` | `drm`, `wayland`, `x11`, `all` | `all` | Specify which sink backends to build |
 | `renderers` | `opengl`, `vulkan`, `all` | `all` | Specify which rendering backends to build |
 | `profiling` | `true`, `false` | `false` | Build and link the Tracy client for CPU profiling |
-| `profiling_comparison` | `true`, `false` | `false` | Build the comparison runner for an uninstrumented real-time release |
+| `profiling_comparison` | `true`, `false` | `false` | Build the comparison runner for an uninstrumented release |
 | `realtime` | `true`, `false` | `true` | Request real-time scheduling and enable the Linux install hook |
 
 For a comparison, configure a release build with `-Dprofiling_comparison=true`, compile it and run `./build/profile-compare.sh --help`. The runner uses that build and takes external binaries and arguments from the command line.
@@ -182,7 +182,7 @@ In Tracy, connect to `127.0.0.1:8086` and perform the action you want to measure
 
 ### Comparing against other compositors 
 
-From the repository root, build a release build with real-time scheduling and the comparison runner enabled.
+From the repository root, build a release with the comparison runner enabled.
 
 ```sh
 meson setup build-compare --buildtype=release \
@@ -190,7 +190,9 @@ meson setup build-compare --buildtype=release \
 meson compile -C build-compare
 ```
 
-For a DRM comparison, run the following as your regular user from an active TTY. It may prompt for `sudo` to grant `CAP_SYS_NICE` to a temporary copy of `vortex-server` and checks that the server runs with `SCHED_RR`.
+The runner checks that Vortex uses the scheduler selected at build time. With `-Drealtime=true`, it verifies `SCHED_RR` and may prompt for `sudo` to grant `CAP_SYS_NICE` to a temporary copy of `vortex-server`. Set `-Drealtime=false` to run with `SCHED_OTHER` and skip the capability grant.
+
+For a DRM comparison, run the following as your regular user from an active TTY.
 
 > [!NOTE]
 > This comparison command needs globally installed binaries of `Hyprland`, `sway`, `river`, `alacritty`, `weston-simple-dmabuf`, and `weston-simple-egl`. If you do not want to install any one of the binaries, adjust the comparison command and workload script. 
