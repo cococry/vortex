@@ -219,8 +219,14 @@ while True:
     print(time.time_ns(), end=chr(13))
     time.sleep(0.016)
 " &
-    for i in 1 2 3; do weston-simple-egl & done
-    for i in 1 2; do weston-simple-dmabuf-egl & done
+    for i in 1 2; do
+      sleep 0.15
+      weston-simple-dmabuf-egl --explicit-sync=0 &
+    done
+    for i in 1 2 3; do
+      sleep 0.15
+      weston-simple-shm &
+    done
     wait -n
     exit 1
   '
