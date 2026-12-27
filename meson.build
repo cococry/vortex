@@ -108,7 +108,7 @@ runara_dep = runara_sp.get_variable('runara_dep')
 
 vortex_client_sp = subproject(
   'vortex-client',
-  version: '>=0.8.0',
+  version: '>=0.8.1',
   default_options: ['default_library=shared', 'modules=render'],
 )
 vortex_client_dep = vortex_client_sp.get_variable('vortex_client_dep')
