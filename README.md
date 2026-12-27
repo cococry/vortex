@@ -8,7 +8,7 @@
 
 In the vortex architecture, `vortex-server` acts as the compositing server, implementing the upstream Wayland protocols required by regular Wayland clients. Being a compositing server, however, it also handles native presentation and composition by default. Anything outside of this scope is not part of the server in the vortex architecture.
 
-Thus, window management and related aspects are delegated to clients of the [vortex protocols](https://github.com/cooccry/vortex-protocols), with the compositor shell itself simply being another client of these protocols.
+Thus, window management and related aspects are delegated to clients of the [vortex protocols](https://github.com/cococry/vortex-protocols), with the compositor shell itself simply being another client of these protocols.
 
 This architecture makes use of the existing IPC mechanisms of the Wayland protocol while allowing window managers and compositing shells for vortex to be written in **any programming language** with bindings to libwayland-client.
 
