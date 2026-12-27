@@ -85,9 +85,9 @@ _scene_get_occlusion(struct vt_output_t *output, const struct vt_surface_t *surf
 static bool _scene_load_output_layers(struct vt_scene_t *scene,
                                       struct vt_output_t *output);
 static void _scene_render_layers(struct vt_scene_t  *scene,
-                                 struct vt_output_t *output);
+                                 struct vt_output_t *output, bool prepare);
 static void _composite_pass(struct vt_scene_t  *scene,
-                            struct vt_output_t *output);
+                            struct vt_output_t *output, bool draw_cursor);
 static void _scene_node_get_size(struct vt_scene_node_t *node, int32_t *o_w,
                                  int32_t *o_h);
 
@@ -686,7 +686,7 @@ static bool _scene_clear_is_fallback(struct vt_scene_t  *scene,
 }
 
 static void _scene_render_layers(struct vt_scene_t  *scene,
-                                 struct vt_output_t *output) {
+                                 struct vt_output_t *output, bool prepare) {
   VT_PROFILE_SCOPE();
   assert(scene);
   assert(scene->renderer);
@@ -697,6 +697,8 @@ static void _scene_render_layers(struct vt_scene_t  *scene,
     struct vt_output_layer_state_t *layer = &scene->layers[i];
 
     if (layer->accepted) {
+      if (prepare)
+        continue;
       VT_TRACE(
           renderer->comp->log,
           "Surface=%p accepted as direct-scanout layer; Will not be rendered.",
@@ -708,6 +710,14 @@ static void _scene_render_layers(struct vt_scene_t  *scene,
     if (i == 0 && _scene_clear_is_fallback(scene, output))
       continue;
 
+    if (prepare) {
+      struct vt_surface_t *surface =
+          layer->type == VT_OUTPUT_LAYER_SURFACE ? layer->surface : NULL;
+      layer->prepare_failed =
+          !renderer->impl.prepare_layer(renderer, surface, layer->use);
+      continue;
+    }
+
     if (!vt_output_damage_intersects(output, &layer->dst)) {
       if (layer->surface &&
           (!wl_list_empty(&layer->surface->frame_callbacks) ||
@@ -715,6 +725,9 @@ static void _scene_render_layers(struct vt_scene_t  *scene,
         vt_output_track_presented_surface(output, layer->surface);
       continue;
     }
+
+    if (layer->prepare_failed)
+      continue;
 
     if (layer->type == VT_OUTPUT_LAYER_SURFACE && layer->surface)
       renderer->impl.draw_surface(renderer, output, layer->surface, &layer->src,
@@ -728,8 +741,8 @@ static void _scene_render_layers(struct vt_scene_t  *scene,
   }
 }
 
-static void _scene_render_cursor(struct vt_scene_t  *scene,
-                                 struct vt_output_t *output) {
+static bool _scene_render_cursor(struct vt_scene_t  *scene,
+                                 struct vt_output_t *output, bool prepare) {
   VT_PROFILE_SCOPE();
   assert(scene && scene->renderer && output);
 
@@ -757,6 +770,9 @@ static void _scene_render_cursor(struct vt_scene_t  *scene,
                              .height = cursor->applied.height};
       struct vt_box_t box = vt_output_to_pixels(output, (struct vt_box_t){
           cursor_x - output->x, cursor_y - output->y, src.width, src.height});
+      if (prepare)
+        return r->impl.prepare_layer(r, cursor, cursor->current_buf_use);
+
       if (vt_output_damage_intersects(output, &box)) {
         if (output->scale_120 == 120)
           r->impl.draw_surface_simple(r, output, cursor, box.x, box.y);
@@ -768,10 +784,11 @@ static void _scene_render_cursor(struct vt_scene_t  *scene,
       }
     }
   }
+  return true;
 }
 
 static void _composite_pass(struct vt_scene_t  *scene,
-                            struct vt_output_t *output) {
+                            struct vt_output_t *output, bool draw_cursor) {
   VT_PROFILE_SCOPE();
   assert(scene && scene->renderer && output);
 
@@ -785,10 +802,11 @@ static void _composite_pass(struct vt_scene_t  *scene,
         _scene_clear_is_fallback(scene, output) ? 0x181818ff : 0x00000000);
   r->impl.clear_color_buffer(r, output);
 
-  _scene_render_layers(scene, output);
+  _scene_render_layers(scene, output, false);
 
   if (output->cursor_mode != VT_CURSOR_MODE_HARDWARE) {
-    _scene_render_cursor(scene, output);
+    if (draw_cursor)
+      _scene_render_cursor(scene, output, false);
   } else {
     struct vt_surface_t *cursor = vt_seat_get_cursor_image(r->comp->seat).surf;
     if (cursor && cursor->mapped &&
@@ -1384,11 +1402,20 @@ bool vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output) {
     }
 
     const struct rn_damage_t damage = {.rects = regions, .count = count};
+    /* OpenGL imports require an idle renderer. The repair region is only
+     * known after begin_frame, when Runara has checked the buffer age. */
+    bool draw_cursor = true;
+    if (r->impl.prepare_layer) {
+      _scene_render_layers(scene, output, true);
+      if (output->cursor_mode != VT_CURSOR_MODE_HARDWARE)
+        draw_cursor = _scene_render_cursor(scene, output, true);
+    }
+
     /* the backend still handles a prepared frame if rendering fails */
     if (!r->impl.begin_frame(r, output, &damage))
       return true;
 
-    _composite_pass(scene, output);
+    _composite_pass(scene, output, draw_cursor);
 
     if (!r->impl.end_frame(r, output))
       return true;

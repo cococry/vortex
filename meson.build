@@ -87,7 +87,7 @@ runara_backends = renderers
 
 runara_sp = subproject(
   'runara',
-  version: '>=5.4.0',
+  version: '>=5.7.0',
   default_options: [
     'backends=' + runara_backends,
     'examples=false',

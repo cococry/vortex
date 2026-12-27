@@ -70,6 +70,9 @@ struct vt_renderer_interface_t {
                              struct vt_output_t   *output);
   void (*set_clear_color)(struct vt_renderer_t *r, struct vt_output_t *output,
                           uint32_t col);
+  /* Optional import before begin_frame for layers requiring composition. */
+  bool (*prepare_layer)(struct vt_renderer_t *r, struct vt_surface_t *surface,
+                        struct vt_buffer_use_t *use);
   bool (*begin_frame)(struct vt_renderer_t *r, struct vt_output_t *output,
                       const struct rn_damage_t *damage);
   void (*draw_buffer)(struct vt_renderer_t *r, struct vt_output_t *output,

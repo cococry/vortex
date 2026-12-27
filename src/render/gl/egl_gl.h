@@ -31,20 +31,6 @@
 #include <EGL/eglext.h>
 #include <GL/glcorearb.h>
 
-struct vt_egl_texture_t {
-  uint32_t width, height;
-  GLuint   id;
-};
-
-struct vt_egl_buffer_t {
-  struct vt_egl_texture_t tex;
-  struct rn_image_t       rn_img;
-  bool                    rn_img_registered;
-  uint32_t                shm_format;
-  EGLImageKHR             egl_img;
-  struct vt_renderer_t   *renderer;
-};
-
 bool renderer_init_egl(struct vt_backend_t *backend, struct vt_renderer_t *r,
                        void *native_handle);
 
@@ -68,9 +54,8 @@ bool renderer_resize_renderable_output_egl(struct vt_renderer_t *r,
 bool renderer_destroy_renderable_output_egl(struct vt_renderer_t *r,
                                             struct vt_output_t   *output);
 
-bool renderer_import_buffer_egl(struct vt_renderer_t    *r,
-                                struct vt_buffer_t      *buf,
-                                const pixman_region32_t *damage);
+bool renderer_prepare_layer_egl(struct vt_renderer_t *r, struct vt_surface_t *surface,
+                                struct vt_buffer_use_t *use);
 
 bool renderer_drop_context_egl(struct vt_renderer_t *r);
 

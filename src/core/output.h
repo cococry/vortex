@@ -184,7 +184,7 @@ struct vt_output_layer_state_t {
   struct vt_box_t src;
   struct vt_box_t dst;
 
-  bool accepted;
+  bool accepted, prepare_failed;
 };
 
 struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,

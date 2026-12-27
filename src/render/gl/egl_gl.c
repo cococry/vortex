@@ -65,11 +65,16 @@ struct egl_rendered_buffer_use_t {
   struct vt_buffer_use_t *use;
 };
 
+struct egl_buffer_t {
+  struct rn_image_t image;
+  bool              valid, shm;
+};
+
 struct egl_surface_texture_t {
   struct vt_surface_addon_t addon;
   struct wl_list            link;
-  struct vt_egl_buffer_t    buffer;
-  bool                      valid;
+  struct vt_renderer_t     *renderer;
+  struct egl_buffer_t       buffer;
 };
 
 // Minimal GBM interop
@@ -81,18 +86,6 @@ struct egl_surface_texture_t {
   __vt_gbm_fourcc_code('X', 'R', '2',                                          \
                        '4') /* [31:0] x:R:G:B 8:8:8:8 little endian */
 
-// DMABUFs
-typedef void(APIENTRYP vt_gl_egl_image_target_texture_2d_proc)(GLenum target,
-                                                               void  *image);
-typedef void(APIENTRYP vt_gl_egl_image_target_tex_storage_proc)(
-    GLenum target, void *image, const GLint *attribs);
-static vt_gl_egl_image_target_texture_2d_proc glEGLImageTargetTexture2DOES_ptr =
-    NULL;
-static vt_gl_egl_image_target_tex_storage_proc
-    glEGLImageTargetTexStorageEXT_ptr = NULL;
-
-static PFNEGLCREATEIMAGEKHRPROC          eglCreateImageKHR_ptr = NULL;
-static PFNEGLDESTROYIMAGEKHRPROC         eglDestroyImageKHR_ptr = NULL;
 static PFNEGLQUERYDMABUFFORMATSEXTPROC   eglQueryDmaBufFormatsEXT_ptr = NULL;
 static PFNEGLQUERYDMABUFMODIFIERSEXTPROC eglQueryDmaBufModifiersEXT_ptr = NULL;
 
@@ -136,12 +129,6 @@ struct egl_output_state_t {
 };
 
 static const char *_egl_err_str(EGLint error);
-static bool        _egl_gl_import_buffer_shm(struct vt_renderer_t    *r,
-                                             struct vt_shm_attr_t    *a,
-                                             struct vt_buffer_t      *buf,
-                                             struct vt_egl_buffer_t  *egl_buf,
-                                             const pixman_region32_t *damage);
-
 static bool _egl_pick_config_from_format(struct vt_compositor_t     *c,
                                          struct egl_backend_state_t *egl,
                                          uint32_t                    format);
@@ -155,9 +142,6 @@ static bool _egl_create_renderer(struct vt_renderer_t      *renderer,
                                  enum vt_backend_platform_t platform,
                                  void *native_handle, bool log_error);
 
-static void _egl_buffer_attachment_destroy(struct vt_buffer_t *buf,
-                                           const void *owner, void *data);
-
 static bool _egl_track_rendered_buffer_use(struct vt_output_t     *output,
                                            struct vt_buffer_use_t *use);
 
@@ -166,9 +150,6 @@ static bool _egl_gl_has_extension(const char *name);
 static bool _egl_has_extension(const char *exts, const char *name);
 
 static inline rn_color_t                     _hex_to_rn_color(uint32_t col);
-struct vt_buffer_attachment_implementation_t egl_buffer_attachment_impl = {
-    .destroy = _egl_buffer_attachment_destroy};
-
 const char *_egl_err_str(EGLint error) {
   VT_PROFILE_SCOPE();
   switch (error) {
@@ -207,369 +188,105 @@ const char *_egl_err_str(EGLint error) {
   }
 }
 
-bool _egl_gl_import_buffer_shm(struct vt_renderer_t *r, struct vt_shm_attr_t *a,
-                               struct vt_buffer_t      *buf,
-                               struct vt_egl_buffer_t  *egl_buf,
-                               const pixman_region32_t *damage) {
+static bool _egl_upload_shm(struct vt_renderer_t *r, struct egl_buffer_t *buffer,
+                            const struct vt_shm_attr_t *shm,
+                            const pixman_region32_t *damage) {
   VT_PROFILE_SCOPE();
-  if (!buf || !a || !r || !egl_buf || !a->data)
+  if (shm->width <= 0 || shm->height <= 0 || shm->stride <= 0 ||
+      (shm->format != WL_SHM_FORMAT_ARGB8888 &&
+       shm->format != WL_SHM_FORMAT_XRGB8888))
     return false;
 
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
+  const struct rn_gl_shm_desc_t desc = {
+      .width = shm->width, .height = shm->height, .stride = shm->stride,
+      .data = shm->data, .size = shm->size,
+      .opaque = shm->format == WL_SHM_FORMAT_XRGB8888,
+  };
+  struct rn_image_t *image = &buffer->image;
+  bool reuse = image->width == desc.width && image->height == desc.height &&
+               image->opaque == desc.opaque;
 
-  if (!egl)
-    return false;
-
-  int      width = a->width;
-  int      height = a->height;
-  int      stride = a->stride;
-  uint32_t fmt = a->format;
-
-  GLenum format = GL_BGRA;
-  GLenum type = GL_UNSIGNED_INT_8_8_8_8_REV;
-  GLenum internal_format = GL_RGBA8;
-
-  switch (fmt) {
-  case WL_SHM_FORMAT_ARGB8888:
-  case WL_SHM_FORMAT_XRGB8888:
-    break;
-  default:
-    VT_WARN(r->comp->log, "Unsupported wl_shm format %u", fmt);
-    return false;
-  }
-
-  if (width <= 0 || height <= 0 || stride <= 0 ||
-      (uint64_t)stride < (uint64_t)width * 4 || (stride % 4) != 0)
-    return false;
-
-  bool need_buf_regen = egl_buf->tex.id == 0 ||
-                        egl_buf->tex.width != (uint32_t)width ||
-                        egl_buf->tex.height != (uint32_t)height;
-  bool format_changed = egl_buf->shm_format != fmt;
-
-  /* a format change can make the old texture's alpha bytes invalid */
-  int x = 0, y = 0, upload_width = width, upload_height = height;
-  if (!need_buf_regen && !format_changed && egl_buf->rn_img_registered &&
-      damage) {
+  /* Damage is relative to the preceding contents of this surface. */
+  struct rn_box_u32_t region;
+  size_t count = 0;
+  if (reuse && buffer->valid && damage) {
     if (!pixman_region32_not_empty(damage))
       return true;
 
     const pixman_box32_t *box = pixman_region32_extents(damage);
-    x = VT_MAX(0, box->x1);
-    y = VT_MAX(0, box->y1);
-    int right = VT_MIN(width, box->x2);
-    int bottom = VT_MIN(height, box->y2);
-    if (right <= x || bottom <= y)
+    int x1 = VT_MAX(0, box->x1), y1 = VT_MAX(0, box->y1);
+    int x2 = VT_MIN(shm->width, box->x2), y2 = VT_MIN(shm->height, box->y2);
+    if (x2 <= x1 || y2 <= y1)
       return true;
-
-    upload_width = right - x;
-    upload_height = bottom - y;
+    region = (struct rn_box_u32_t){x1, y1, x2 - x1, y2 - y1};
+    count = 1;
   }
 
-  if (egl_buf->tex.id == 0) {
-    VT_TRACE(r->comp->log,
-             "Regenerating OpenGL texture for SHM-backend EGL buffer %p. Old "
-             "dimensions: "
-             "[%ix%i], new dimensions: [%ix%i]",
-             (void *)egl_buf, egl_buf->tex.width, egl_buf->tex.height, width,
-             height);
-    glGenTextures(1, &egl_buf->tex.id);
-    if (!egl_buf->tex.id)
-      return false;
-  }
-
-  /* this context belongs to the renderer and Runara binds its draw textures */
-  glBindTexture(GL_TEXTURE_2D, egl_buf->tex.id);
-
-  /* rows are four-byte aligned, which works with GL's default alignment of
-   * 4 and Runara's alignment of 1. leave the unpack row length at zero. */
-  int row_length = stride / 4;
-  bool set_row_length = upload_height > 1 && row_length != upload_width;
-  if (set_row_length)
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, row_length);
-
-  if (need_buf_regen) {
-    glTexImage2D(GL_TEXTURE_2D, 0, internal_format, width, height, 0, format,
-                 type, a->data);
-
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  } else {
-    const uint8_t *pixels =
-        (const uint8_t *)a->data + (size_t)y * stride + (size_t)x * 4;
-    glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, upload_width, upload_height,
-                    format, type, pixels);
-  }
-
-  if (need_buf_regen || format_changed)
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A,
-                    fmt == WL_SHM_FORMAT_XRGB8888 ? GL_ONE : GL_ALPHA);
-
-  if (set_row_length)
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-
-  GLenum upload_error;
-  {
-    VT_PROFILE_SCOPE_NAMED("EGL: SHM upload error check");
-    upload_error = glGetError();
-  }
-
-  if (upload_error != GL_NO_ERROR) {
-    VT_ERROR(r->comp->log, "SHM texture upload failed: GL 0x%x", upload_error);
+  struct rn_image_t next = reuse ? *image : (struct rn_image_t){0};
+  rn_result_t result = rn_gl_image_upload_shm(r->runara, &desc, count ? &region : NULL,
+                                              count, &next);
+  if (result != RN_OK) {
+    VT_ERROR(r->comp->log, "SHM upload failed: %s", rn_result_to_str(result));
+    buffer->valid = false;
     return false;
   }
 
-  egl_buf->tex.width = (uint32_t)width;
-  egl_buf->tex.height = (uint32_t)height;
-
-  if (!egl_buf->rn_img_registered) {
-    rn_result_t result =
-        rn_image_from_gl_texture(r->runara, egl_buf->tex.id, egl_buf->tex.width,
-                                 egl_buf->tex.height, &egl_buf->rn_img);
-
-    if (result != RN_OK) {
-      VT_ERROR(r->comp->log,
-               "Failed to create Runara image from GL texture (ID: %i): %s",
-               egl_buf->tex.id, rn_result_to_str(result));
-      return false;
-    }
-
-    egl_buf->rn_img_registered = true;
-  }
-  egl_buf->rn_img.width = (uint32_t)width;
-  egl_buf->rn_img.height = (uint32_t)height;
-  egl_buf->shm_format = fmt;
-  egl_buf->rn_img.opaque = fmt == WL_SHM_FORMAT_XRGB8888;
-
+  if (!reuse && image->width)
+    rn_texture_release(r->runara, image);
+  *image = next;
+  buffer->valid = true;
+  buffer->shm = true;
   return true;
 }
 
-#define _VT_DRM_FORMAT_MOD_INVALID 0x00FFFFFFFFFFFFFF
-#define _VT_DRM_FORMAT_MOD_LINEAR  0x0000000000000000
-
-bool _egl_gl_import_buffer_dmabuf(struct vt_renderer_t    *r,
-                                  struct vt_dmabuf_attr_t *a,
-                                  struct vt_buffer_t      *buf,
-                                  struct vt_egl_buffer_t  *egl_buf) {
+static bool _egl_import_dmabuf(struct vt_renderer_t *r, struct egl_buffer_t *buffer,
+                               const struct vt_dmabuf_attr_t *attr) {
   VT_PROFILE_SCOPE();
-  (void)buf;
-  if (!r || !r->user_data || !a || !egl_buf)
-    return false;
-
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
-
-  if (!a->num_planes || a->num_planes > VT_DMABUF_PLANES_CAP || a->width <= 0 ||
-      a->height <= 0) {
-    VT_ERROR(r->comp->log, "Invalid dmabuf attributes for import.");
-    return false;
-  }
-  if (!egl->has_dmabuf_support || !egl->has_gl_image_import_support ||
-      !eglCreateImageKHR_ptr || !eglDestroyImageKHR_ptr) {
-    VT_WARN(r->comp->log, "Desktop GL EGLImage dma-buf import unavailable.");
-    return false;
-  }
-
-  if (a->mod != _VT_DRM_FORMAT_MOD_INVALID &&
-      a->mod != _VT_DRM_FORMAT_MOD_LINEAR &&
-      !egl->has_dmabuf_modifiers_support) {
-    VT_ERROR(r->comp->log, "No support for DMABUF modifiers, skipping import.");
-    return false;
-  }
-
-  /* Reuse the EGLImage and Runara registration for a buffer of the same
-   * dimensions */
-  if (egl_buf->egl_img != EGL_NO_IMAGE_KHR && egl_buf->tex.id != 0 &&
-      egl_buf->rn_img_registered && egl_buf->tex.width == (uint32_t)a->width &&
-      egl_buf->tex.height == (uint32_t)a->height)
+  if (buffer->valid)
     return true;
 
-  bool                    found_format = false;
-  bool                    found_modifier = false;
-  bool                    is_external_only = false;
-  struct vt_drm_format_t *fmt;
-  wl_array_for_each(fmt, &egl->formats) {
-    if (fmt->format != a->format)
-      continue;
-    found_format = true;
-    struct vt_drm_format_modifier_t *mod = vt_drm_format_get_mod(fmt, a->mod);
-    if (!mod)
-      continue;
-    found_modifier = true;
-    is_external_only = mod->_egl_ext_only;
-    break;
-  }
-
-  /* External only modifiers require GLES external texture sampling.
-   * Runara samples GL_TEXTURE_2D instead, so we reject those */
-  if (is_external_only) {
-    VT_WARN(r->comp->log, "DMA-BUF modifier requires GLES external textures; "
-                          "rejecting for desktop OpenGL 3.3.");
+  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
+  if (!egl->has_dmabuf_support || !egl->has_gl_image_import_support ||
+      attr->num_planes <= 0 || attr->num_planes > RN_GL_DMABUF_MAX_PLANES ||
+      attr->width <= 0 || attr->height <= 0)
     return false;
+
+  /* EGL format queries exclude external-only textures and unsupported layouts. */
+  if (egl->formats.size && attr->mod != DRM_FORMAT_MOD_INVALID) {
+    struct vt_drm_format_t key = {.format = attr->format};
+    struct vt_drm_format_t *fmt = vt_drm_format_array_get_format(&egl->formats, &key);
+    if (!fmt || !vt_drm_format_get_mod(fmt, attr->mod))
+      return false;
   }
 
-  /* If the queried capabilities are available, do not accept unadvertised
-   * format/mod combinations. */
-  if (egl->formats.size && a->mod != _VT_DRM_FORMAT_MOD_INVALID &&
-      (!found_format || !found_modifier)) {
-    VT_WARN(r->comp->log, "DMA-BUF format/modifier not advertised for import.");
-    return false;
-  }
+  struct rn_gl_dmabuf_desc_t desc = {
+      .width = attr->width, .height = attr->height, .format = attr->format,
+      .modifier = attr->mod, .plane_count = attr->num_planes,
+      /* Each use waits separately, including reuse of a cached import. */
+      .acquire_fence_fd = -1,
+      .premultiplied = true,
+  };
+  for (int i = 0; i < attr->num_planes; i++)
+    desc.planes[i] = (struct rn_gl_dmabuf_plane_t){
+        attr->fds[i], attr->offsets[i], attr->strides[i]};
 
-  /* Prepare a complete replacement before releasing previously imported
-   * texture and its Runara registration. */
-
-  // https://gitlab.freedesktop.org/wlroots/wlroots/-/blob/master/render/egl.c#L750
-  unsigned int atti = 0;
-  EGLint       attribs[50];
-  attribs[atti++] = EGL_WIDTH;
-  attribs[atti++] = a->width;
-  attribs[atti++] = EGL_HEIGHT;
-  attribs[atti++] = a->height;
-  attribs[atti++] = EGL_LINUX_DRM_FOURCC_EXT;
-  attribs[atti++] = a->format;
-
-  struct {
-    EGLint fd;
-    EGLint offset;
-    EGLint pitch;
-    EGLint mod_lo;
-    EGLint mod_hi;
-  } attr_names[VT_DMABUF_PLANES_CAP] = {
-      {EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE0_OFFSET_EXT,
-       EGL_DMA_BUF_PLANE0_PITCH_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,
-       EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT},
-      {EGL_DMA_BUF_PLANE1_FD_EXT, EGL_DMA_BUF_PLANE1_OFFSET_EXT,
-       EGL_DMA_BUF_PLANE1_PITCH_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT,
-       EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT},
-      {EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE2_OFFSET_EXT,
-       EGL_DMA_BUF_PLANE2_PITCH_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT,
-       EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT},
-      {EGL_DMA_BUF_PLANE3_FD_EXT, EGL_DMA_BUF_PLANE3_OFFSET_EXT,
-       EGL_DMA_BUF_PLANE3_PITCH_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT,
-       EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT}};
-
-  for (int i = 0; i < a->num_planes; i++) {
-    attribs[atti++] = attr_names[i].fd;
-    attribs[atti++] = a->fds[i];
-    attribs[atti++] = attr_names[i].offset;
-    attribs[atti++] = a->offsets[i];
-    attribs[atti++] = attr_names[i].pitch;
-    attribs[atti++] = a->strides[i];
-    if (egl->has_dmabuf_modifiers_support &&
-        a->mod != _VT_DRM_FORMAT_MOD_INVALID) {
-      attribs[atti++] = attr_names[i].mod_lo;
-      attribs[atti++] = a->mod & 0xFFFFFFFF;
-      attribs[atti++] = attr_names[i].mod_hi;
-      attribs[atti++] = a->mod >> 32;
-    }
-  }
-  attribs[atti++] = EGL_IMAGE_PRESERVED_KHR;
-  attribs[atti++] = EGL_TRUE;
-
-  attribs[atti++] = EGL_NONE;
-  assert(atti <= sizeof(attribs) / sizeof(attribs[0]));
-
-  EGLImageKHR new_image = eglCreateImageKHR_ptr(
-      egl->egl_dsp, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attribs);
-  if (new_image == EGL_NO_IMAGE_KHR) {
-    EGLint err = eglGetError();
-    VT_ERROR(r->comp->log,
-             "Failed to import dmabuf into EGLImage: error=0x%x "
-             "(format=0x%x, mod=0x%016" PRIx64 ")",
-             err, a->format, a->mod);
-    return false;
-  }
-
-  GLenum target = GL_TEXTURE_2D;
-  GLuint new_texture = 0;
-  GLint  old_texture = 0;
-  glGetIntegerv(GL_TEXTURE_BINDING_2D, &old_texture);
-
-  VT_TRACE(r->comp->log,
-           "Regenerating OpenGL texture for DMABUF-backend EGL buffer %p. Old "
-           "dimensions: "
-           "[%i,%i], new dimensions: [%i, %i]",
-           (void *)egl_buf, egl_buf->tex.width, egl_buf->tex.height,
-           (uint32_t)a->width, (uint32_t)a->height);
-
-  glGenTextures(1, &new_texture);
-  if (!new_texture) {
-    eglDestroyImageKHR_ptr(egl->egl_dsp, new_image);
-    return false;
-  }
-
-  glBindTexture(target, new_texture);
-  /* Prefer immutable EGLImage backed storage where supported, with the
-   * legacy OES path as fallback. */
-  if (glEGLImageTargetTexStorageEXT_ptr)
-    glEGLImageTargetTexStorageEXT_ptr(target, (void *)new_image, NULL);
-  else if (glEGLImageTargetTexture2DOES_ptr)
-    glEGLImageTargetTexture2DOES_ptr(target, (void *)new_image);
-  else {
-    glBindTexture(target, (GLuint)old_texture);
-    glDeleteTextures(1, &new_texture);
-    eglDestroyImageKHR_ptr(egl->egl_dsp, new_image);
-    return false;
-  }
-
-  bool opaque_format = a->format == DRM_FORMAT_XRGB8888 ||
-                       a->format == DRM_FORMAT_XBGR8888 || a->format == DRM_FORMAT_RGB565;
-  GLenum image_error = glGetError();
-  if (image_error == GL_NO_ERROR) {
-    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    image_error = glGetError();
-
-    if (opaque_format) {
-      glTexParameteri(target, GL_TEXTURE_SWIZZLE_A, GL_ONE);
-    }
-  }
-  glBindTexture(target, (GLuint)old_texture);
-  if (image_error != GL_NO_ERROR) {
-    VT_ERROR(r->comp->log, "Desktop GL EGLImage texture import failed: 0x%x",
-             image_error);
-    glDeleteTextures(1, &new_texture);
-    eglDestroyImageKHR_ptr(egl->egl_dsp, new_image);
-    return false;
-  }
-
-  struct rn_image_t new_rn_image = {0};
-  rn_result_t       result =
-      rn_image_from_gl_texture(r->runara, new_texture, (uint32_t)a->width,
-                               (uint32_t)a->height, &new_rn_image);
+  rn_result_t result = rn_gl_image_from_dmabuf(r->runara, &desc, &buffer->image);
   if (result != RN_OK) {
-    VT_ERROR(r->comp->log,
-             "Failed to create Runara image from GL texture (ID: %u): %s",
-             new_texture, rn_result_to_str(result));
-    glDeleteTextures(1, &new_texture);
-    eglDestroyImageKHR_ptr(egl->egl_dsp, new_image);
+    VT_ERROR(r->comp->log, "DMA-BUF import failed: %s", rn_result_to_str(result));
     return false;
   }
 
-  /* we commit only after the EGLImage, the texture and Runara handle all exist.
-   */
-  if (egl_buf->rn_img_registered)
-    rn_texture_release(r->runara, &egl_buf->rn_img);
-  if (egl_buf->tex.id)
-    glDeleteTextures(1, &egl_buf->tex.id);
-  if (egl_buf->egl_img != EGL_NO_IMAGE_KHR)
-    eglDestroyImageKHR_ptr(egl->egl_dsp, egl_buf->egl_img);
-
-  egl_buf->egl_img = new_image;
-  egl_buf->tex.id = new_texture;
-  egl_buf->tex.width = (uint32_t)a->width;
-  egl_buf->tex.height = (uint32_t)a->height;
-  egl_buf->rn_img = new_rn_image;
-  egl_buf->rn_img.opaque = opaque_format;
-  egl_buf->rn_img_registered = true;
-
-  VT_TRACE(r->comp->log,
-           "Imported dmabuf %ux%u fmt=0x%x mod=0x%016" PRIx64 " (%s)", a->width,
-           a->height, a->format, a->mod, is_external_only ? "external" : "2D");
+  /* X formats have no usable alpha channel, even with a translucent surface. */
+  if (attr->format == DRM_FORMAT_XRGB8888 || attr->format == DRM_FORMAT_XBGR8888 ||
+      attr->format == DRM_FORMAT_RGB565) {
+    GLint previous;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+    glBindTexture(GL_TEXTURE_2D, rn_gl_image_texture(r->runara, &buffer->image));
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
+    glBindTexture(GL_TEXTURE_2D, previous);
+    buffer->image.opaque = true;
+  }
+  buffer->valid = true;
   return true;
 }
 
@@ -880,64 +597,43 @@ bool _egl_create_renderer(struct vt_renderer_t      *renderer,
   return true;
 }
 
-static void _egl_buffer_attachment_destroy(struct vt_buffer_t *buf,
-                                           const void *owner, void *data) {
-  VT_PROFILE_SCOPE();
-  (void)owner;
+static void _egl_buffer_destroy(struct vt_buffer_t *buf, const void *owner,
+                                void *data) {
   (void)buf;
-
-  if (!data) {
-    VT_PARAM_CHECK_FAIL_HEADLESS();
-    return;
-  }
-
-  struct vt_egl_buffer_t *egl_buf = data;
-
-  struct vt_renderer_t *r = egl_buf->renderer;
-  if (!r) {
-
-    VT_PARAM_CHECK_FAIL_HEADLESS();
-    return;
-  }
-
-  if (egl_buf->rn_img_registered) {
-    rn_texture_release(r->runara, &egl_buf->rn_img);
-    egl_buf->rn_img_registered = false;
-  }
-
-  if (egl_buf->tex.id) {
-    glDeleteTextures(1, &egl_buf->tex.id);
-    egl_buf->tex.id = 0;
-  }
-
-  VT_TRACE(r->comp->log, "Deleted OpenGL texture for buffer %p", (void *)buf);
-
-  if (egl_buf->egl_img != EGL_NO_IMAGE_KHR) {
-    struct egl_backend_state_t *egl =
-        BACKEND_DATA(r, struct egl_backend_state_t);
-    eglDestroyImageKHR_ptr(egl->egl_dsp, (EGLImageKHR)egl_buf->egl_img);
-    egl_buf->egl_img = EGL_NO_IMAGE_KHR;
-  }
-
-  egl_buf->tex.id = 0;
-  egl_buf->tex.width = 0;
-  egl_buf->tex.height = 0;
-
-  VT_TRACE(r->comp->log, "Destroyed EGL Image handle for buffer %p",
-           (void *)buf);
+  const struct vt_renderer_t *r = owner;
+  struct egl_buffer_t *buffer = data;
+  if (buffer->image.width)
+    rn_texture_release(r->runara, &buffer->image);
+  free(buffer);
 }
+
+static void _egl_buffer_end_use(struct vt_buffer_t *buf, const void *owner,
+                                void *data) {
+  (void)buf;
+  (void)owner;
+  struct egl_buffer_t *buffer = data;
+  if (buffer->shm)
+    buffer->valid = false;
+}
+
+static const struct vt_buffer_attachment_implementation_t egl_buffer_impl = {
+    .destroy = _egl_buffer_destroy,
+    .end_use = _egl_buffer_end_use,
+};
 
 static void _egl_surface_texture_destroy(struct vt_surface_addon_t *addon) {
   VT_PROFILE_SCOPE();
   struct egl_surface_texture_t *texture =
       wl_container_of(addon, texture, addon);
-  _egl_buffer_attachment_destroy(NULL, NULL, &texture->buffer);
+  if (texture->buffer.image.width)
+    rn_texture_release(texture->renderer->runara, &texture->buffer.image);
   wl_list_remove(&texture->link);
   free(texture);
 }
 
 static struct egl_surface_texture_t *
-_egl_surface_texture(struct vt_renderer_t *r, struct vt_surface_t *surface) {
+_egl_surface_texture(struct vt_renderer_t *r, struct vt_surface_t *surface,
+                     bool create) {
   VT_PROFILE_SCOPE();
   struct vt_surface_addon_t *addon;
   wl_list_for_each(addon, &surface->addons, link) {
@@ -945,15 +641,18 @@ _egl_surface_texture(struct vt_renderer_t *r, struct vt_surface_t *surface) {
       continue;
     struct egl_surface_texture_t *texture =
         wl_container_of(addon, texture, addon);
-    if (texture->buffer.renderer == r)
+    if (texture->renderer == r)
       return texture;
   }
+  if (!create)
+    return NULL;
+
   struct egl_surface_texture_t *texture = calloc(1, sizeof(*texture));
   if (!texture)
     return NULL;
   texture->addon.impl.name = "egl-surface-texture";
   texture->addon.impl.destroy = _egl_surface_texture_destroy;
-  texture->buffer.renderer = r;
+  texture->renderer = r;
   wl_list_insert(&surface->addons, &texture->addon.link);
   struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
   wl_list_insert(&egl->surface_textures, &texture->link);
@@ -1079,24 +778,6 @@ bool renderer_init_egl(struct vt_backend_t *backend, struct vt_renderer_t *r,
   egl->has_gl_image_import_support = false;
   if (!egl->has_dmabuf_support)
     VT_WARN(backend->comp->log, "EGL_EXT_image_dma_buf_import unavailable.");
-
-  if (_egl_has_extension(exts, "EGL_KHR_image_base") ||
-      _egl_has_extension(exts, "EGL_KHR_image")) {
-    eglCreateImageKHR_ptr =
-        (PFNEGLCREATEIMAGEKHRPROC)eglGetProcAddress("eglCreateImageKHR");
-    eglDestroyImageKHR_ptr =
-        (PFNEGLDESTROYIMAGEKHRPROC)eglGetProcAddress("eglDestroyImageKHR");
-    if (!eglCreateImageKHR_ptr || !eglDestroyImageKHR_ptr) {
-      VT_ERROR(
-          backend->comp->log,
-          "Failed to load DMABUF procs, DMABUF imports will not be supported.");
-      egl->has_dmabuf_support = false;
-    }
-  } else {
-    VT_ERROR(backend->comp->log, "EGL_KHR_image_base extension not supported, "
-                                 "DMABUF imports will not be supported.");
-    egl->has_dmabuf_support = false;
-  }
 
   if (egl->has_explicit_sync_support &&
       _egl_has_extension(exts, "EGL_KHR_fence_sync") &&
@@ -1443,22 +1124,10 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
     goto fail_context;
   }
 
-  // Check for EGLimage -> GL texture import funcs
   if (egl->has_dmabuf_support && !egl->has_gl_image_import_support) {
-    bool has_storage = _egl_gl_has_extension("GL_EXT_EGL_image_storage");
-    bool has_oes = _egl_gl_has_extension("GL_OES_EGL_image");
-    if (has_storage) {
-      glEGLImageTargetTexStorageEXT_ptr =
-          (vt_gl_egl_image_target_tex_storage_proc)eglGetProcAddress(
-              "glEGLImageTargetTexStorageEXT");
-    }
-    if (has_oes) {
-      glEGLImageTargetTexture2DOES_ptr =
-          (vt_gl_egl_image_target_texture_2d_proc)eglGetProcAddress(
-              "glEGLImageTargetTexture2DOES");
-    }
     egl->has_gl_image_import_support =
-        glEGLImageTargetTexStorageEXT_ptr || glEGLImageTargetTexture2DOES_ptr;
+        _egl_gl_has_extension("GL_EXT_EGL_image_storage") ||
+        _egl_gl_has_extension("GL_OES_EGL_image");
     if (!egl->has_gl_image_import_support)
       VT_WARN(r->comp->log, "No supported desktop GL EGLImage texture import "
                             "extension. DMABUF textures cannot be imported.");
@@ -1575,89 +1244,59 @@ bool renderer_destroy_renderable_output_egl(struct vt_renderer_t *r,
   return true;
 }
 
-static struct vt_egl_buffer_t *
-_egl_get_or_create_egl_buffer(struct vt_renderer_t *r,
-                              struct vt_buffer_t   *buf) {
-  VT_PROFILE_SCOPE();
-  if (!r || !buf || !r->comp)
-    return NULL;
-
+static struct egl_buffer_t *_egl_buffer(struct vt_renderer_t *r,
+                                        struct vt_buffer_t *buf, bool create) {
   struct vt_buffer_attachment_t *attachment =
-      vt_buffer_find_attachment(buf, r, &egl_buffer_attachment_impl);
-
+      vt_buffer_find_attachment(buf, r, &egl_buffer_impl);
   if (attachment)
     return attachment->data;
-
-  struct vt_egl_buffer_t *egl = calloc(1, sizeof(*egl));
-
-  if (!egl) {
-    VT_ERROR(r->comp->log, "Out of memory.");
+  if (!create)
     return NULL;
-  }
 
-  egl->renderer = r;
+  struct egl_buffer_t *buffer = calloc(1, sizeof(*buffer));
+  if (!buffer)
+    return NULL;
 
-  attachment =
-      vt_buffer_add_attachment(buf, r, egl, &egl_buffer_attachment_impl);
-
+  attachment = vt_buffer_add_attachment(buf, r, buffer, &egl_buffer_impl);
   if (!attachment) {
-    free(egl);
+    free(buffer);
     return NULL;
   }
-
   wl_list_insert(&r->buffer_attachments, &attachment->link_owner);
-
-  return egl;
+  return buffer;
 }
 
-static bool _egl_import_buffer_by_deduced_type(struct vt_renderer_t    *r,
-                                               struct vt_buffer_t      *buf,
-                                               struct vt_egl_buffer_t  *egl_buf,
-                                               const pixman_region32_t *damage,
-                                               bool has_dmabuf_support) {
+bool renderer_prepare_layer_egl(struct vt_renderer_t *r, struct vt_surface_t *surface,
+                                struct vt_buffer_use_t *use) {
   VT_PROFILE_SCOPE();
-  struct vt_dmabuf_attr_t dmabuf_attr = {0};
-
-  bool have_dmabuf = vt_buffer_get_dmabuf(buf, &dmabuf_attr);
-
-  if (have_dmabuf && has_dmabuf_support) {
-    // import dmabuf
-    VT_TRACE(r->comp->log, "Importing buffer as DMABUF.");
-    return _egl_gl_import_buffer_dmabuf(r, &dmabuf_attr, buf, egl_buf);
-  }
-
-  struct vt_shm_attr_t shm_attr = {0};
-
-  bool have_shm = vt_buffer_get_shm(buf, &shm_attr);
-
-  if (have_shm) {
-    // import shm
-    VT_TRACE(r->comp->log, "Importing buffer as SHM.");
-    return _egl_gl_import_buffer_shm(r, &shm_attr, buf, egl_buf, damage);
-  }
-
-  VT_WARN(r->comp->log, "Unknown buffer import type for buffer %p",
-          (void *)buf);
-  return false;
-}
-
-bool renderer_import_buffer_egl(struct vt_renderer_t    *r,
-                                struct vt_buffer_t      *buf,
-                                const pixman_region32_t *damage) {
-  VT_PROFILE_SCOPE();
-  if (!buf)
+  if (!use || !_egl_buffer_use_is_ready(r, use))
     return false;
 
-  struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
+  struct vt_shm_attr_t shm;
+  bool is_shm = vt_buffer_get_shm(use->buf, &shm);
+  struct egl_surface_texture_t *texture =
+      surface ? _egl_surface_texture(r, surface, is_shm) : NULL;
+  if (is_shm && surface) {
+    if (!texture || !_egl_upload_shm(r, &texture->buffer, &shm, &surface->applied.damage))
+      return false;
+  } else {
+    struct egl_buffer_t *buffer = _egl_buffer(r, use->buf, true);
+    if (!buffer)
+      return false;
 
-  VT_TRACE(r->comp->log, "Importing buffer to handle %p", (void *)buf);
+    if (is_shm)
+      return buffer->valid || _egl_upload_shm(r, buffer, &shm, NULL);
 
-  struct vt_egl_buffer_t *egl_buf = _egl_get_or_create_egl_buffer(r, buf);
-  if (!egl_buf)
-    return false;
-
-  return _egl_import_buffer_by_deduced_type(r, buf, egl_buf, damage,
-                                            egl->has_dmabuf_support);
+    /* A later SHM frame cannot reuse pixels from before this DMA-BUF. */
+    if (texture)
+      texture->buffer.valid = false;
+    struct vt_dmabuf_attr_t dma;
+    if (!vt_buffer_get_dmabuf(use->buf, &dma) || !_egl_import_dmabuf(r, buffer, &dma))
+      return false;
+  }
+  if (surface)
+    pixman_region32_clear(&surface->applied.damage);
+  return true;
 }
 
 bool renderer_supports_explicit_sync_egl(struct vt_renderer_t *r) {
@@ -1804,14 +1443,14 @@ bool renderer_begin_frame_egl(struct vt_renderer_t     *r,
 }
 
 static bool _egl_draw_texture(struct vt_renderer_t *r,
-                              struct vt_egl_buffer_t *egl_buf, const float uv[4],
+                              struct egl_buffer_t *buffer, const float uv[4],
                               bool swap_uv_axes, float alpha, bool opaque,
                               struct vt_box_t *dst_box) {
   VT_PROFILE_SCOPE();
-  if (egl_buf->tex.id == 0)
+  if (!buffer || !buffer->valid)
     return false;
 
-  struct rn_image_t image = egl_buf->rn_img;
+  struct rn_image_t image = buffer->image;
   memcpy(image.uv, uv, sizeof(image.uv));
   image.swap_uv_axes = swap_uv_axes;
   image.opaque = image.opaque || opaque;
@@ -1826,36 +1465,16 @@ static bool _egl_draw_texture(struct vt_renderer_t *r,
   return true;
 }
 
-static bool _egl_draw_buffer(struct vt_renderer_t *r, struct vt_buffer_t *buf,
-                             const float uv[4], bool swap_uv_axes, float alpha, bool opaque,
-                             struct vt_box_t *dst_box) {
-  VT_PROFILE_SCOPE();
-  struct vt_buffer_attachment_t *attachment =
-      vt_buffer_find_attachment(buf, r, &egl_buffer_attachment_impl);
-  return attachment &&
-         _egl_draw_texture(r, attachment->data, uv, swap_uv_axes, alpha, opaque, dst_box);
-}
-
 void renderer_draw_buffer_egl(struct vt_renderer_t   *r,
                               struct vt_output_t     *output,
                               struct vt_buffer_use_t *use,
                               struct vt_box_t        *src_box,
                               struct vt_box_t        *dst_box) {
   VT_PROFILE_SCOPE();
-  if (!use || !_egl_buffer_use_is_ready(r, use))
+  if (!use)
     return;
 
-  struct vt_egl_buffer_t *buffer = _egl_get_or_create_egl_buffer(r, use->buf);
-  if (!buffer)
-    return;
-
-  if (!buffer->rn_img_registered &&
-      !renderer_import_buffer_egl(r, use->buf, NULL)) {
-    VT_ERROR(r->comp->log, "Failed to import buffer layer %p.",
-             (void *)use->buf);
-    return;
-  }
-
+  struct egl_buffer_t *buffer = _egl_buffer(r, use->buf, false);
   float uv[4] = {(float)src_box->x / use->buf->width,
                  (float)src_box->y / use->buf->height,
                  (float)(src_box->x + src_box->width) / use->buf->width,
@@ -1903,52 +1522,18 @@ void renderer_draw_surface_egl(struct vt_renderer_t *r,
   if (!surface->applied.width || !surface->applied.height)
     return;
 
-  /* Install the client's acquire wait before touching its GPU storage. */
-  if (!_egl_buffer_use_is_ready(r, use))
-    return;
-
   float uv[4];
   bool swap_uv_axes = vt_surface_texture_uv(surface, src_box, uv);
   float alpha = vt_surface_alpha(surface);
   pixman_box32_t bounds = {0, 0, surface->applied.width, surface->applied.height};
   bool opaque = pixman_region32_contains_rectangle(
                     &surface->applied.opaque_region, &bounds) == PIXMAN_REGION_IN;
-  struct vt_shm_attr_t shm = {0};
-  if (vt_buffer_get_shm(buf, &shm)) {
-    /* shm buffers get a per-surface texture that retains the shm buffer, beause
-     * client damage describes differences from the previous surface buffer.
-     * thus, we need to retain the previous surface buffer to get correct
-     * damage-only importing. */
-    struct egl_surface_texture_t *texture = _egl_surface_texture(r, surface);
-    if (!texture || !_egl_gl_import_buffer_shm(
-                        r, &shm, buf, &texture->buffer,
-                        texture->valid ? &surface->applied.damage : NULL))
-      return;
-    texture->valid = true;
-    pixman_region32_clear(&surface->applied.damage);
-    if (!_egl_draw_texture(r, &texture->buffer, uv, swap_uv_axes, alpha, opaque, dst_box))
-      return;
-  } else {
-    /* a later SHM commit must not reuse pixels from before this dmabuf, so we
-     * invalidate the expired per-surface SHM-backed texture. */
-    struct vt_surface_addon_t *addon;
-    wl_list_for_each(addon, &surface->addons, link) {
-      if (addon->impl.destroy == _egl_surface_texture_destroy) {
-        struct egl_surface_texture_t *texture =
-            wl_container_of(addon, texture, addon);
-        texture->valid = false;
-      }
-    }
-
-    if (!renderer_import_buffer_egl(r, buf, &surface->applied.damage)) {
-      VT_ERROR(r->comp->log, "Failed to import buffer %p for surface %p.",
-               (void *)buf, (void *)surface);
-      return;
-    }
-    pixman_region32_clear(&surface->applied.damage);
-    if (!_egl_draw_buffer(r, buf, uv, swap_uv_axes, alpha, opaque, dst_box))
-      return;
-  }
+  struct egl_surface_texture_t *texture = _egl_surface_texture(r, surface, false);
+  struct egl_buffer_t *buffer = texture && texture->buffer.valid
+                                    ? &texture->buffer
+                                    : _egl_buffer(r, buf, false);
+  if (!_egl_draw_texture(r, buffer, uv, swap_uv_axes, alpha, opaque, dst_box))
+    return;
 
   if (!vt_output_track_presented_surface(output, surface)) {
     VT_ERROR(r->comp->log, "Failed to track presented surface %p on output %p.",
@@ -2075,6 +1660,13 @@ bool renderer_destroy_egl(struct vt_renderer_t *r) {
   struct egl_surface_texture_t *texture, *tmp;
   wl_list_for_each_safe(texture, tmp, &egl->surface_textures, link)
       vt_surface_addon_destroy(&texture->addon);
+  struct vt_buffer_attachment_t *attachment, *next;
+  wl_list_for_each_safe(attachment, next, &r->buffer_attachments, link_owner) {
+    wl_list_remove(&attachment->link_owner);
+    wl_list_remove(&attachment->link_buf);
+    _egl_buffer_destroy(attachment->buf, r, attachment->data);
+    free(attachment);
+  }
   if (r->runara) {
     rn_state_fini(r->runara);
     r->runara = NULL;
