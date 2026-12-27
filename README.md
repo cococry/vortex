@@ -16,7 +16,9 @@ While no client other than the shell can control window management or compositio
 
 With the vortex protocols being subscription-based, they can be integrated into existing application event loops with ease. This enables the development of shell-adjacent applications that use the vortex protocols to obtain information such as window lists, window properties, read-only buffers and more.
 
-Furthermore, the vortex shell protocol lets shells disable built-in composition and take full control of rendering. It allows them to describe an off-screen buffer to the server by means of a handle, which the server will then present. A reasonable shell would render its scene into a DMA-BUF-backed buffer that can be directly scanned out by `vortex-server`. This, paired with built-in bidirectional damage region communication between the shell and the server, allows custom compositing shells to leverage partial rendering, skipped presentations and direct scanout. Combined, this enables them to retain the performance benefits of native composition.
+Furthermore, the vortex shell protocol lets shells disable built-in composition and take full control of rendering. It allows them to describe an off-screen buffer to the server by means of a handle, which the server will then present. A reasonable shell would render its scene into a DMA-BUF-backed buffer that can be directly scanned out by `vortex-server`. 
+
+This, paired with built-in bidirectional damage region communication between the shell and the server, allows custom compositing shells to leverage partial rendering, skipped presentations and direct scanout. Combined, this enables them to retain the performance benefits of native composition.
 
 If no compositing shell overrides the built-in composition, vortex uses [runara](https://github.com/cococry/runara), a high-performance 2D rendering engine, to render through OpenGL or Vulkan, depending on availability. If the scene configuration allows for it, vortex will directly scan out **individual surfaces** through its [hybrid direct scanout system](https://vortexcomp.org/#features).
 
