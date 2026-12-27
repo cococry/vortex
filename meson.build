@@ -110,6 +110,16 @@ vortex_client_sp = subproject(
   default_options: ['default_library=shared'],
 )
 vortex_client_dep = vortex_client_sp.get_variable('vortex_client_dep')
+vortex_client_lib = vortex_client_sp.get_variable('vortex_client_lib')
+
+if host_machine.system() == 'linux' and not meson.is_cross_build() and vortex_client_lib.full_path().endswith('.so')
+  meson.add_install_script(
+    'sh',
+    files('scripts/update-ldcache.sh'),
+    install_tag: 'runtime',
+    skip_if_destdir: true,
+  )
+endif
 
 # ============================================================
 # Core dependencies
