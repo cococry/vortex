@@ -152,16 +152,16 @@ struct vt_compositor_t {
 
   struct {
     struct wl_list resources;
-    uint64_t next_id;
-    char generation[VT_RANDOM_TOKEN_SIZE];
+    uint64_t       next_id;
+    char           generation[VT_RANDOM_TOKEN_SIZE];
   } foreign_toplevel_list;
-  struct wl_list surface_outputs_tracked, surface_outputs_dirty;
+  struct wl_list          surface_outputs_tracked, surface_outputs_dirty;
   struct wl_event_source *surface_outputs_update;
 
   struct {
     struct wl_resource *resource;
-    uint64_t epoch;
-    bool active, confirmed;
+    uint64_t            epoch;
+    bool                active, confirmed;
   } session_lock;
 
   bool running, suspended;
@@ -172,7 +172,7 @@ struct vt_compositor_t {
 
   struct wl_list outputs;
   struct wl_list output_scale_configs;
-  uint32_t default_output_scale;
+  uint32_t       default_output_scale;
 
   struct vt_session_t       *session;
   struct vt_seat_t          *seat;

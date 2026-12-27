@@ -24,10 +24,10 @@
 #include "core/util.h"
 #include "src/core/profiling.h"
 #include "src/protocols/fifo.h"
-#include "src/protocols/session_lock.h"
 #include "src/protocols/presentation.h"
-#include "src/protocols/wl_output.h"
+#include "src/protocols/session_lock.h"
 #include "src/protocols/vt_shell.h"
+#include "src/protocols/wl_output.h"
 #include "src/protocols/xdg_shell.h"
 
 #include "core/compositor.h"
@@ -37,13 +37,13 @@
 #include "src/render/renderer.h"
 #include <drm/drm_fourcc.h>
 #include <math.h>
-#include <string.h>
 #include <runara/runara.h>
+#include <string.h>
 
 struct vt_output_scale_config_t {
-  const char *name;
-  size_t name_len;
-  uint32_t scale_120;
+  const char    *name;
+  size_t         name_len;
+  uint32_t       scale_120;
   struct wl_list link;
 };
 
@@ -61,9 +61,10 @@ _allocate_background_buffer(struct vt_output_t *output) {
   /* keep a scanout-ready background where the backend can allocate one */
   if (!backend->impl.get_ideal_format_for_output ||
       backend->impl.get_ideal_format_for_output(backend, output, &format,
-                                                 &modifier)) {
+                                                &modifier)) {
     struct vt_buffer_t *buf = backend->impl.allocate_buffer(
         backend, output->width, output->height, format, modifier);
+
     if (buf) {
       if (backend->impl.clear_buffer(backend, buf, 0x181818))
         return buf;
@@ -81,6 +82,7 @@ struct vt_output_t *vt_output_init(struct vt_backend_t               *backend,
   assert(backend && backend->comp && impl);
 
   struct vt_output_t *output = VT_ALLOC(backend->comp, sizeof(*output));
+
   if (!output)
     return NULL;
 
@@ -131,6 +133,7 @@ void vt_output_fini(struct vt_output_t *output) {
   free(output->physical.serial_number);
 
   struct vt_output_mode_t *mode, *tmp_mode;
+
   wl_list_for_each_safe(mode, tmp_mode, &output->physical.modes, link) {
     wl_list_remove(&mode->link);
     free(mode);
@@ -160,6 +163,7 @@ bool _init_output_bg(struct vt_output_t *output) {
 
   fallback_use = vt_buffer_use_create_take(output->backend->comp, output,
                                            &fallback_buf, NULL, NULL);
+
   if (!fallback_use)
     goto fail;
 
@@ -180,6 +184,7 @@ fail:
   VT_ERROR(output->backend->comp->log,
            "Failed to initialize output background for output %s (%ix%i)",
            output->physical.name, output->width, output->height);
+
   if (fallback_use)
     vt_buffer_use_unref(&fallback_use);
 
@@ -189,22 +194,26 @@ fail:
   return false;
 }
 
-bool vt_output_configure_scale(struct vt_compositor_t *comp, const char *value) {
+bool vt_output_configure_scale(struct vt_compositor_t *comp,
+                               const char             *value) {
   const char *separator = strchr(value, '=');
   const char *number = separator ? separator + 1 : value;
-  char *end;
-  double scale = strtod(number, &end);
+  char       *end;
+  double      scale = strtod(number, &end);
+
   if (end == number || *end || !isfinite(scale) || scale < 0.5 || scale > 8.0 ||
       separator == value)
     return false;
 
   uint32_t scale_120 = lround(scale * 120.0);
+
   if (!separator) {
     comp->default_output_scale = scale_120;
     return true;
   }
 
   struct vt_output_scale_config_t *config = VT_ALLOC(comp, sizeof(*config));
+
   if (!config)
     return false;
 
@@ -215,13 +224,17 @@ bool vt_output_configure_scale(struct vt_compositor_t *comp, const char *value) 
   return true;
 }
 
-void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width, uint32_t height) {
+void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width,
+                              uint32_t height) {
   struct vt_compositor_t *comp = output->backend->comp;
+
   if (!output->scale_120) {
     output->scale_120 = comp->default_output_scale;
     struct vt_output_scale_config_t *config;
+
     wl_list_for_each(config, &comp->output_scale_configs, link) {
-      if (output->physical.name && strlen(output->physical.name) == config->name_len &&
+      if (output->physical.name &&
+          strlen(output->physical.name) == config->name_len &&
           !strncmp(output->physical.name, config->name, config->name_len)) {
         output->scale_120 = config->scale_120;
         break;
@@ -233,26 +246,31 @@ void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width, uint32
   output->width = width;
   output->height = height;
   output->current_scale = (scale + 119) / 120;
-  output->logical_width = VT_MAX(1, ((uint64_t)width * 120 + scale / 2) / scale);
-  output->logical_height = VT_MAX(1, ((uint64_t)height * 120 + scale / 2) / scale);
+  output->logical_width =
+      VT_MAX(1, ((uint64_t)width * 120 + scale / 2) / scale);
+  output->logical_height =
+      VT_MAX(1, ((uint64_t)height * 120 + scale / 2) / scale);
   output->pixels_per_logical_x = (double)width / output->logical_width;
   output->pixels_per_logical_y = (double)height / output->logical_height;
   output->scene_cache_valid = false;
 }
 
-struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output, struct vt_box_t box) {
+struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output,
+                                    struct vt_box_t           box) {
   if (output->scale_120 == 120)
     return box;
 
   int32_t x1 = lround(box.x * output->pixels_per_logical_x);
   int32_t y1 = lround(box.y * output->pixels_per_logical_y);
-  int32_t x2 = lround(((double)box.x + box.width) * output->pixels_per_logical_x);
-  int32_t y2 = lround(((double)box.y + box.height) * output->pixels_per_logical_y);
+  int32_t x2 =
+      lround(((double)box.x + box.width) * output->pixels_per_logical_x);
+  int32_t y2 =
+      lround(((double)box.y + box.height) * output->pixels_per_logical_y);
   return (struct vt_box_t){x1, y1, x2 - x1, y2 - y1};
 }
 
 struct vt_box_t vt_output_damage_to_pixels(const struct vt_output_t *output,
-                                          struct vt_box_t box) {
+                                           struct vt_box_t           box) {
   if (output->scale_120 == 120)
     return box;
 
@@ -260,7 +278,8 @@ struct vt_box_t vt_output_damage_to_pixels(const struct vt_output_t *output,
   int32_t x1 = floor(box.x * output->pixels_per_logical_x);
   int32_t y1 = floor(box.y * output->pixels_per_logical_y);
   int32_t x2 = ceil(((double)box.x + box.width) * output->pixels_per_logical_x);
-  int32_t y2 = ceil(((double)box.y + box.height) * output->pixels_per_logical_y);
+  int32_t y2 =
+      ceil(((double)box.y + box.height) * output->pixels_per_logical_y);
   return (struct vt_box_t){x1, y1, x2 - x1, y2 - y1};
 }
 
@@ -279,6 +298,7 @@ bool vt_output_init_geom(struct vt_output_t *output, uint32_t width,
   output->x = 0;
   output->y = 0;
   struct vt_output_t *other;
+
   wl_list_for_each(other, &output->backend->comp->outputs, link_global) {
     if (other != output)
       output->x = VT_MAX(output->x, other->x + other->logical_width);
@@ -299,6 +319,7 @@ bool vt_output_track_presented_surface(struct vt_output_t  *output,
     return true;
 
   struct vt_presented_surface_t *entry = calloc(1, sizeof(*entry));
+
   if (!entry)
     return false;
 
@@ -319,12 +340,14 @@ void vt_output_set_background(struct vt_output_t     *output,
   struct vt_buffer_use_t *old = output->background.node->use;
   /* The backend checks the live buffer layout and fence requirements when
    * matching plane candidates. A composited background needs no plane test. */
+
   if (!vt_buffer_scanout_layout_equal(old->buf, next->buf))
     output->scene_cache_valid = false;
 
   output->background.node->use = next;
   vt_scene_node_mark_geometry_dirty(output->background.node);
   vt_buffer_use_unref(&old);
+
   if (output->shell_surface)
     vt_proto_vt_shell_damage_whole(output);
   else
@@ -333,22 +356,26 @@ void vt_output_set_background(struct vt_output_t     *output,
 
 bool vt_output_resize_background(struct vt_output_t *output) {
   struct vt_buffer_use_t *old = output->background.use_fallback;
+
   if (!old || (old->buf->width == 1 && old->buf->height == 1) ||
       (old->buf->width == output->width && old->buf->height == output->height))
     return true;
 
   struct vt_backend_t *backend = output->backend;
   struct vt_buffer_t  *buf = _allocate_background_buffer(output);
+
   if (!buf)
     return false;
   struct vt_buffer_use_t *use =
       vt_buffer_use_create_take(backend->comp, output, &buf, NULL, NULL);
+
   if (!use) {
     vt_buffer_unref(&buf);
     return false;
   }
   output->background.use_fallback = use;
   output->scene_cache_valid = false;
+
   if (output->background.node->use == old)
     vt_output_set_background(output, NULL);
   vt_buffer_use_unref(&old);
@@ -367,6 +394,7 @@ void vt_output_damage_whole(struct vt_output_t *output) {
 bool vt_output_damage_intersects(const struct vt_output_t *output,
                                  const struct vt_box_t    *box) {
   VT_PROFILE_SCOPE();
+
   if (box->width <= 0 || box->height <= 0)
     return false;
 

@@ -36,22 +36,22 @@ struct vt_idle_inhibitor_t {
   struct wl_list       link;
 };
 
-static void _idle_inhibit_destroy(struct wl_client *client,
-                                   struct wl_resource *res);
+static void _idle_inhibit_destroy(struct wl_client   *client,
+                                  struct wl_resource *res);
 
 static void _idle_inhibit_detach(struct vt_idle_inhibitor_t *inhibitor);
 
 static void _idle_inhibit_unbind(struct wl_resource *res);
 
 static void _idle_inhibit_surface_destroy(struct wl_listener *listener,
-                                          void *data);
+                                          void               *data);
 
-static void _idle_inhibit_create(struct wl_client *client,
-                                  struct wl_resource *res, uint32_t id,
-                                  struct wl_resource *surface);
+static void _idle_inhibit_create(struct wl_client   *client,
+                                 struct wl_resource *res, uint32_t id,
+                                 struct wl_resource *surface);
 
 static void _idle_inhibit_bind(struct wl_client *client, void *data,
-                                uint32_t version, uint32_t id);
+                               uint32_t version, uint32_t id);
 
 static struct wl_list _idle_inhibitors;
 
@@ -64,8 +64,8 @@ static const struct zwp_idle_inhibit_manager_v1_interface manager_impl = {
     .create_inhibitor = _idle_inhibit_create,
 };
 
-static void _idle_inhibit_destroy(struct wl_client *client,
-                                   struct wl_resource *res) {
+static void _idle_inhibit_destroy(struct wl_client   *client,
+                                  struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
@@ -83,6 +83,7 @@ static void _idle_inhibit_detach(struct vt_idle_inhibitor_t *inhibitor) {
 
 static void _idle_inhibit_unbind(struct wl_resource *res) {
   struct vt_idle_inhibitor_t *inhibitor = wl_resource_get_user_data(res);
+
   if (!inhibitor)
     return;
 
@@ -91,31 +92,34 @@ static void _idle_inhibit_unbind(struct wl_resource *res) {
 }
 
 static void _idle_inhibit_surface_destroy(struct wl_listener *listener,
-                                          void *data) {
+                                          void               *data) {
   (void)data;
   struct vt_idle_inhibitor_t *inhibitor =
       wl_container_of(listener, inhibitor, surface_destroy);
   _idle_inhibit_detach(inhibitor);
 }
 
-static void _idle_inhibit_create(struct wl_client *client,
-                                  struct wl_resource *res, uint32_t id,
-                                  struct wl_resource *surface) {
-  struct wl_resource *resource = wl_resource_create(
-      client, &zwp_idle_inhibitor_v1_interface, wl_resource_get_version(res),
-      id);
+static void _idle_inhibit_create(struct wl_client   *client,
+                                 struct wl_resource *res, uint32_t id,
+                                 struct wl_resource *surface) {
+  struct wl_resource *resource =
+      wl_resource_create(client, &zwp_idle_inhibitor_v1_interface,
+                         wl_resource_get_version(res), id);
+
   if (!resource) {
     wl_resource_post_no_memory(res);
     return;
   }
 
   struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+
   if (!surf) {
     wl_resource_set_implementation(resource, &inhibitor_impl, NULL, NULL);
     return;
   }
 
   struct vt_idle_inhibitor_t *inhibitor = calloc(1, sizeof(*inhibitor));
+
   if (!inhibitor) {
     wl_resource_post_no_memory(res);
     return;
@@ -130,10 +134,11 @@ static void _idle_inhibit_create(struct wl_client *client,
 }
 
 static void _idle_inhibit_bind(struct wl_client *client, void *data,
-                                uint32_t version, uint32_t id) {
+                               uint32_t version, uint32_t id) {
   (void)data;
   struct wl_resource *res = wl_resource_create(
       client, &zwp_idle_inhibit_manager_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -150,8 +155,10 @@ bool vt_proto_idle_inhibit_init(struct vt_compositor_t *comp) {
 
 bool vt_proto_idle_inhibit_active(struct vt_compositor_t *comp) {
   struct vt_idle_inhibitor_t *inhibitor;
+
   wl_list_for_each(inhibitor, &_idle_inhibitors, link) {
-    if (inhibitor->surf->comp == comp && vt_scene_surface_visible(inhibitor->surf))
+    if (inhibitor->surf->comp == comp &&
+        vt_scene_surface_visible(inhibitor->surf))
       return true;
   }
 

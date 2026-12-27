@@ -64,10 +64,12 @@ bool input_backend_init_x11(struct vt_input_backend_t *backend,
   }
 
   int32_t device = xkb_x11_get_core_keyboard_device_id(connection);
+
   if (device < 0)
     return false;
 
   struct x11_input *input = VT_ALLOC(backend->comp, sizeof(*input));
+
   if (!input)
     return false;
 
@@ -86,13 +88,16 @@ bool input_backend_init_x11(struct vt_input_backend_t *backend,
   XkbSelectEvents(input->display, XkbUseCoreKbd, events, events);
 
   backend->kb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+
   if (!backend->kb_context)
     return false;
   backend->keymap = xkb_x11_keymap_new_from_device(
       backend->kb_context, connection, device, XKB_KEYMAP_COMPILE_NO_FLAGS);
+
   if (backend->keymap)
     backend->kb_state =
         xkb_x11_state_new_from_device(backend->keymap, connection, device);
+
   if (!backend->kb_state) {
     input_backend_terminate_x11(backend);
     return false;
@@ -114,11 +119,13 @@ bool input_backend_init_x11(struct vt_input_backend_t *backend,
 void input_backend_sync_x11(struct vt_input_backend_t *backend) {
   VT_PROFILE_SCOPE();
   struct x11_input *input = backend->user_data;
+
   if (!input || !backend->keymap)
     return;
 
   struct xkb_state *state = xkb_x11_state_new_from_device(
       backend->keymap, XGetXCBConnection(input->display), input->device);
+
   if (state) {
     xkb_state_unref(backend->kb_state);
     backend->kb_state = state;

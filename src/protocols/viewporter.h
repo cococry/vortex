@@ -31,7 +31,7 @@ struct vt_surface_t;
 
 struct vt_viewport_t {
   wl_fixed_t x, y, width, height;
-  int32_t dst_width, dst_height;
+  int32_t    dst_width, dst_height;
 };
 
 bool vt_proto_viewporter_init(struct vt_compositor_t *comp);
@@ -39,6 +39,6 @@ bool vt_proto_viewporter_init(struct vt_compositor_t *comp);
 void vt_proto_viewporter_surface_destroy(struct vt_surface_t *surf);
 
 bool vt_proto_viewporter_compute_size(struct vt_surface_t *surf,
-                                      uint32_t buffer_width,
-                                      uint32_t buffer_height,
-                                      int32_t *width, int32_t *height);
+                                      uint32_t             buffer_width,
+                                      uint32_t buffer_height, int32_t *width,
+                                      int32_t *height);

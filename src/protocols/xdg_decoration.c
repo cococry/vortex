@@ -29,18 +29,18 @@
 
 #include <wayland-server.h>
 
-static void _decoration_destroy(struct wl_client *client,
+static void _decoration_destroy(struct wl_client   *client,
                                 struct wl_resource *res);
 
 static void _decoration_unbind(struct wl_resource *res);
 
 static void _decoration_request_mode(struct vt_xdg_toplevel_t *top,
-                                     uint32_t mode);
+                                     uint32_t                  mode);
 
-static void _decoration_set_mode(struct wl_client *client,
+static void _decoration_set_mode(struct wl_client   *client,
                                  struct wl_resource *res, uint32_t mode);
 
-static void _decoration_unset_mode(struct wl_client *client,
+static void _decoration_unset_mode(struct wl_client   *client,
                                    struct wl_resource *res);
 
 static bool _decoration_has_buffer(struct vt_surface_t *surf);
@@ -57,12 +57,13 @@ static const struct zxdg_toplevel_decoration_v1_interface decoration_impl = {
     .unset_mode = _decoration_unset_mode,
 };
 
-static const struct zxdg_decoration_manager_v1_interface decoration_manager_impl = {
-    .destroy = _decoration_destroy,
-    .get_toplevel_decoration = _decoration_get,
+static const struct zxdg_decoration_manager_v1_interface
+    decoration_manager_impl = {
+        .destroy = _decoration_destroy,
+        .get_toplevel_decoration = _decoration_get,
 };
 
-static void _decoration_destroy(struct wl_client *client,
+static void _decoration_destroy(struct wl_client   *client,
                                 struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
@@ -70,6 +71,7 @@ static void _decoration_destroy(struct wl_client *client,
 
 static void _decoration_unbind(struct wl_resource *res) {
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(res);
+
   if (!top)
     return;
 
@@ -77,7 +79,7 @@ static void _decoration_unbind(struct wl_resource *res) {
 }
 
 static void _decoration_request_mode(struct vt_xdg_toplevel_t *top,
-                                     uint32_t mode) {
+                                     uint32_t                  mode) {
   if (!top || top->decoration.preference == mode)
     return;
 
@@ -86,9 +88,10 @@ static void _decoration_request_mode(struct vt_xdg_toplevel_t *top,
   vt_proto_xdg_toplevel_configure(top);
 }
 
-static void _decoration_set_mode(struct wl_client *client,
+static void _decoration_set_mode(struct wl_client   *client,
                                  struct wl_resource *res, uint32_t mode) {
   (void)client;
+
   if (mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE &&
       mode != ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE) {
     wl_resource_post_error(res, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_INVALID_MODE,
@@ -99,7 +102,7 @@ static void _decoration_set_mode(struct wl_client *client,
   _decoration_request_mode(wl_resource_get_user_data(res), mode);
 }
 
-static void _decoration_unset_mode(struct wl_client *client,
+static void _decoration_unset_mode(struct wl_client   *client,
                                    struct wl_resource *res) {
   (void)client;
   _decoration_request_mode(wl_resource_get_user_data(res), 0);
@@ -110,6 +113,7 @@ static bool _decoration_has_buffer(struct vt_surface_t *surf) {
     return true;
 
   struct vt_content_update_t *cu;
+
   wl_list_for_each(cu, &surf->content_updates, queue_link) {
     if (cu->state.buf || cu->buffer_use)
       return true;
@@ -121,6 +125,7 @@ static bool _decoration_has_buffer(struct vt_surface_t *surf) {
 static void _decoration_get(struct wl_client *client, struct wl_resource *res,
                             uint32_t id, struct wl_resource *toplevel) {
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(toplevel);
+
   if (!top || !top->xdg_surf || !top->xdg_surf->surf) {
     wl_resource_post_error(res, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ORPHANED,
                            "decoration requires a live xdg_toplevel");
@@ -128,22 +133,24 @@ static void _decoration_get(struct wl_client *client, struct wl_resource *res,
   }
 
   if (top->decoration.res) {
-    wl_resource_post_error(res,
-                           ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY_CONSTRUCTED,
-                           "xdg_toplevel already has a decoration object");
+    wl_resource_post_error(
+        res, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_ALREADY_CONSTRUCTED,
+        "xdg_toplevel already has a decoration object");
     return;
   }
 
   int version = wl_resource_get_version(res);
+
   if (version == 1 && _decoration_has_buffer(top->xdg_surf->surf)) {
-    wl_resource_post_error(res,
-                           ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER,
-                           "xdg_toplevel already has a buffer");
+    wl_resource_post_error(
+        res, ZXDG_TOPLEVEL_DECORATION_V1_ERROR_UNCONFIGURED_BUFFER,
+        "xdg_toplevel already has a buffer");
     return;
   }
 
   struct wl_resource *decoration = wl_resource_create(
       client, &zxdg_toplevel_decoration_v1_interface, version, id);
+
   if (!decoration) {
     wl_client_post_no_memory(client);
     return;
@@ -164,6 +171,7 @@ static void _decoration_bind(struct wl_client *client, void *data,
   (void)data;
   struct wl_resource *res = wl_resource_create(
       client, &zxdg_decoration_manager_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -182,8 +190,9 @@ bool vt_proto_xdg_decoration_validate_attach(struct vt_surface_t *surf) {
   if (!vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_TOPLEVEL))
     return true;
 
-  struct vt_xdg_surface_t *xdg = surf->role.data;
+  struct vt_xdg_surface_t  *xdg = surf->role.data;
   struct vt_xdg_toplevel_t *top = xdg ? xdg->toplevel : NULL;
+
   if (!top || !top->decoration.res || top->decoration.configured ||
       wl_resource_get_version(top->decoration.res) >= 2)
     return true;

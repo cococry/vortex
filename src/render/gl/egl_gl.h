@@ -54,7 +54,8 @@ bool renderer_resize_renderable_output_egl(struct vt_renderer_t *r,
 bool renderer_destroy_renderable_output_egl(struct vt_renderer_t *r,
                                             struct vt_output_t   *output);
 
-bool renderer_prepare_layer_egl(struct vt_renderer_t *r, struct vt_surface_t *surface,
+bool renderer_prepare_layer_egl(struct vt_renderer_t   *r,
+                                struct vt_surface_t    *surface,
                                 struct vt_buffer_use_t *use);
 
 bool renderer_drop_context_egl(struct vt_renderer_t *r);

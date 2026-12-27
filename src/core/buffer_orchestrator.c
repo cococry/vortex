@@ -31,6 +31,7 @@
 struct vt_buffer_t *
 vt_buffer_get_or_create_from_wayland_resource(struct wl_resource *res) {
   VT_PROFILE_SCOPE();
+
   if (!res)
     return NULL;
 

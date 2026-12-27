@@ -78,12 +78,14 @@ static bool _drm_get_props(int drm_fd, uint32_t id, uint32_t type,
   memset(out, 0, names_len * sizeof(*out));
 
   drmModeObjectProperties *props = drmModeObjectGetProperties(drm_fd, id, type);
+
   if (props == NULL) {
     return false;
   }
 
   for (uint32_t i = 0; i < props->count_props; ++i) {
     drmModePropertyRes *prop = drmModeGetProperty(drm_fd, props->props[i]);
+
     if (prop == NULL) {
       continue;
     }

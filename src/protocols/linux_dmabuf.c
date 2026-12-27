@@ -327,6 +327,7 @@ void _proto_linux_dmabuf_v1_destroy(struct vt_proto_linux_dmabuf_v1_t *dmabuf) {
   /* 2. Destroy all associated DMA-BUF surfaces */
   struct vt_linux_dmabuf_v1_surface_state_t *surface;
   struct vt_linux_dmabuf_v1_surface_state_t *surface_tmp;
+
   wl_list_for_each_safe(surface, surface_tmp, &dmabuf->dmabuf_surface_states,
                         link) {
     vt_surface_addon_destroy(&surface->addon);
@@ -335,6 +336,7 @@ void _proto_linux_dmabuf_v1_destroy(struct vt_proto_linux_dmabuf_v1_t *dmabuf) {
   /* Destroy per-output feedbacks */
   struct vt_linux_dmabuf_v1_output_feedback_t *output_feedback;
   struct vt_linux_dmabuf_v1_output_feedback_t *output_feedback_tmp;
+
   wl_list_for_each_safe(output_feedback, output_feedback_tmp,
                         &dmabuf->output_feedbacks, link) {
     _linux_dmabuf_output_feedback_destroy(output_feedback);
@@ -358,6 +360,7 @@ void _proto_linux_dmabuf_v1_handle_dsp_destroy(struct wl_listener *listener,
   /* 1. Retrieve protocol handle from listener */
   struct vt_proto_linux_dmabuf_v1_t *dmabuf =
       wl_container_of(listener, dmabuf, dsp_destroy);
+
   if (!dmabuf) {
     VT_PARAM_CHECK_FAIL(_proto->comp);
     return;
@@ -388,6 +391,7 @@ void _linux_dmabuf_v1_create_params(struct wl_client   *client,
 
   /* 1. Allocate internal params handle */
   struct vt_linux_dmabuf_v1_params_t *params = calloc(1, sizeof(*params));
+
   if (!params) {
     wl_resource_post_no_memory(resource);
     return;
@@ -455,6 +459,7 @@ void _linux_dmabuf_v1_get_surface_feedback(struct wl_client   *client,
   /* 1. Retrieve internal surface handle */
   struct vt_surface_t *surf =
       surface ? wl_resource_get_user_data(surface) : NULL;
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto->comp);
     return;
@@ -463,6 +468,7 @@ void _linux_dmabuf_v1_get_surface_feedback(struct wl_client   *client,
   /* 2. Retrieve internal DMA-BUF surface handle */
   struct vt_linux_dmabuf_v1_surface_state_t *dmabuf_surf =
       _linux_dmabuf_surface_from_surf(surf);
+
   if (!dmabuf_surf) {
     VT_WL_OUT_OF_MEMORY(_proto->comp, client);
     return;
@@ -526,6 +532,7 @@ void _linux_dmabuf_v1_params_add(struct wl_client   *client,
   /* 1. Retrieve internal params handle */
   struct vt_linux_dmabuf_v1_params_t *params =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!params) {
     wl_resource_post_error(resource,
                            ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED,
@@ -555,6 +562,7 @@ void _linux_dmabuf_v1_params_add(struct wl_client   *client,
 
   /* 4. Validate and enforce consistent modifiers across planes */
   uint64_t mod = ((uint64_t)modifier_hi << 32) | modifier_lo;
+
   if (params->has_mod && mod != params->attr.mod) {
     wl_resource_post_error(
         resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT,
@@ -588,6 +596,7 @@ void _linux_dmabuf_params_create(struct wl_resource *resource, uint32_t buf_id,
   /* 1. Retrieve internal params handle */
   struct vt_linux_dmabuf_v1_params_t *params =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!params) {
     wl_resource_post_error(resource,
                            ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_ALREADY_USED,
@@ -622,16 +631,19 @@ void _linux_dmabuf_params_create(struct wl_resource *resource, uint32_t buf_id,
   /* 5. Verify no gaps in plane indices */
   bool has_gap = false;
   int  highest_plane = -1;
+
   for (int i = 0; i < VT_DMABUF_PLANES_CAP; i++) {
     if (params->attr.fds[i] >= 0)
       highest_plane = i;
   }
+
   for (int i = 0; i < highest_plane; i++) {
     if (params->attr.fds[i] < 0) {
       has_gap = true;
       break;
     }
   }
+
   if (has_gap) {
     wl_resource_post_error(resource,
                            ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INCOMPLETE,
@@ -698,6 +710,7 @@ void _linux_dmabuf_params_create(struct wl_resource *resource, uint32_t buf_id,
     }
 
     off_t size = lseek(params->attr.fds[i], 0, SEEK_END);
+
     if (size == -1)
       continue;
 
@@ -717,6 +730,7 @@ void _linux_dmabuf_params_create(struct wl_resource *resource, uint32_t buf_id,
 
   /* 10. Validate backend importability */
   struct vt_backend_t *backend = _proto->comp->backend;
+
   if (!backend->impl.is_dmabuf_importable) {
     wl_resource_post_error(
         resource, ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_WL_BUFFER,
@@ -745,6 +759,7 @@ void _linux_dmabuf_params_create(struct wl_resource *resource, uint32_t buf_id,
 
   /* 11. Allocate DMABUF internal handle */
   struct vt_linux_dmabuf_v1_buffer_t *buf = calloc(1, sizeof(*buf));
+
   if (!buf) {
     wl_resource_post_no_memory(resource);
     _linux_dmabuf_close_params(params);
@@ -759,6 +774,7 @@ void _linux_dmabuf_params_create(struct wl_resource *resource, uint32_t buf_id,
   /* 12. Create Wayland buffer resource */
   struct wl_client *client = wl_resource_get_client(resource);
   buf->res = wl_resource_create(client, &wl_buffer_interface, 1, buf_id);
+
   if (!buf->res) {
     free(buf);
     _linux_dmabuf_close_params(params);
@@ -833,10 +849,12 @@ _linux_dmabuf_v1_params_handle_res_destroy(struct wl_resource *resource) {
 
 void _linux_dmabuf_v1_buffer_handle_res_destroy(struct wl_resource *resource) {
   VT_PROFILE_SCOPE();
+
   if (!resource)
     return;
   struct vt_linux_dmabuf_v1_buffer_t *buf =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!buf) {
     VT_PARAM_CHECK_FAIL(_proto->comp);
     return;
@@ -879,11 +897,14 @@ static bool _accumulate_tranche_formats(struct vt_compositor_t *comp,
     return false;
 
   struct vt_dmabuf_tranche_t *tranche;
+
   wl_array_for_each(tranche, tranches) {
     struct vt_drm_format_t *fmt;
+
     wl_array_for_each(fmt, &tranche->formats) {
       struct vt_drm_format_t *dst = NULL;
       struct vt_drm_format_t *it;
+
       wl_array_for_each(it, all_formats) {
         if (it->format == fmt->format) {
           dst = it;
@@ -907,9 +928,11 @@ static bool _accumulate_tranche_formats(struct vt_compositor_t *comp,
       }
 
       struct vt_drm_format_modifier_t *mod;
+
       wl_array_for_each(mod, &fmt->mods) {
         struct vt_drm_format_modifier_t *dst_mod =
             vt_drm_format_get_mod(dst, mod->mod);
+
         if (dst_mod) {
           if (mod->_egl_ext_only)
             dst_mod->_egl_ext_only = true;
@@ -917,6 +940,7 @@ static bool _accumulate_tranche_formats(struct vt_compositor_t *comp,
         }
 
         dst_mod = vt_drm_format_add_mod(dst, mod->mod);
+
         if (!dst_mod) {
           VT_ERROR(comp->log,
                    "Failed to add modifier 0x%016" PRIx64
@@ -945,6 +969,7 @@ bool _linux_dmabuf_set_default_feedback(
 
   /* 2. Pack provided feedback into transport form */
   struct vt_linux_dmabuf_v1_packed_feedback_t *packed = NULL;
+
   if (!_linux_dmabuf_pack_feedback(feedback, &packed)) {
     VT_ERROR(feedback->comp->log, "Failed to pack default DMABUF feedback.");
     return false;
@@ -963,6 +988,7 @@ bool _linux_dmabuf_set_default_feedback(
 
     if (native_render_node) {
       fd_main_dev = open(native_render_node, O_RDWR | O_CLOEXEC);
+
       if (fd_main_dev < 0) {
         VT_ERROR(feedback->comp->log, "Failed to open render node '%s': %s",
                  feedback->dev_main->path, strerror(errno));
@@ -998,8 +1024,10 @@ bool _linux_dmabuf_set_default_feedback(
   if (!_accumulate_tranche_formats(feedback->comp, &proto->default_formats,
                                    &feedback->tranches)) {
     VT_ERROR(feedback->comp->log, "Failed to accumulate default formats.");
+
     if (native_main_dev)
       s->impl.finish_native_handle(s, native_main_dev);
+
     if (fd_main_dev != -1)
       close(fd_main_dev);
     _linux_dmabuf_free_feedback(packed);
@@ -1032,9 +1060,11 @@ static ssize_t find_absolute_format_index(const struct wl_array *all_formats,
   size_t outer_idx = 0;
 
   struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, all_formats) {
     struct vt_drm_format_modifier_t *mod;
     size_t                           inner_idx = 0;
+
     wl_array_for_each(mod, &fmt->mods) {
       if (fmt->format == format && mod->mod == modifier) {
         return (ssize_t)(outer_idx + inner_idx);
@@ -1067,6 +1097,7 @@ bool _linux_dmabuf_pack_feedback(
 
   struct wl_array all_formats;
   wl_array_init(&all_formats);
+
   if (!_accumulate_tranche_formats(feedback->comp, &all_formats,
                                    &feedback->tranches)) {
     goto fail_all_formats;
@@ -1076,6 +1107,7 @@ bool _linux_dmabuf_pack_feedback(
 
   size_t                  n_entries = 0;
   struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, &all_formats) {
     n_entries += vt_drm_format_mod_count(fmt);
   }
@@ -1093,6 +1125,7 @@ bool _linux_dmabuf_pack_feedback(
   // readonly FD as the feedback table FD so that clients can only read (not
   // write to) the feedback data.
   int rw_fd, ro_fd;
+
   if (!(vt_util_allocate_shm_rwro_pair(feedback->comp, entries_size, &rw_fd,
                                        &ro_fd))) {
     VT_ERROR(feedback->comp->log, "Failed to allocate SHM pair for packed "
@@ -1105,6 +1138,7 @@ bool _linux_dmabuf_pack_feedback(
   // map the entries
   struct vt_linux_dmabuf_v1_packed_feedback_entry_t *entries =
       mmap(NULL, entries_size, PROT_READ | PROT_WRITE, MAP_SHARED, rw_fd, 0);
+
   if (entries == MAP_FAILED) {
     VT_ERROR(
         feedback->comp->log,
@@ -1117,10 +1151,12 @@ bool _linux_dmabuf_pack_feedback(
 
   // Fill the table
   size_t entry_idx = 0;
+
   wl_array_for_each(fmt, &all_formats) {
     if (!fmt)
       continue;
     struct vt_drm_format_modifier_t *mod;
+
     wl_array_for_each(mod, &fmt->mods) {
       entries[entry_idx++] =
           (struct vt_linux_dmabuf_v1_packed_feedback_entry_t){
@@ -1167,6 +1203,7 @@ bool _linux_dmabuf_pack_feedback(
       1, sizeof(*packed) +
              n_tranches *
                  sizeof(struct vt_linux_dmabuf_v1_packed_feedback_tranche_t));
+
   if (!packed) {
     VT_ERROR(feedback->comp->log, "Out of memory.");
     goto fail_ro_fd;
@@ -1189,6 +1226,7 @@ bool _linux_dmabuf_pack_feedback(
 
   size_t                      n = 0;
   struct vt_dmabuf_tranche_t *tranches = feedback->tranches.data;
+
   for (uint32_t i = 0; i < packed->n_tranches; i++) {
     VT_TRACE(feedback->comp->log, "Building packed feedback tranche %i...", i);
 
@@ -1208,11 +1246,14 @@ bool _linux_dmabuf_pack_feedback(
     n = 0;
     uint16_t               *indices = tranche_packed->indices.data;
     struct vt_drm_format_t *fmt = NULL;
+
     wl_array_for_each(fmt, &tranche->formats) {
       struct vt_drm_format_modifier_t *mod;
+
       wl_array_for_each(mod, &fmt->mods) {
         ssize_t index =
             find_absolute_format_index(&all_formats, fmt->format, mod->mod);
+
         if (index < 0) {
           VT_ERROR(feedback->comp->log,
                    "Format 0x%" PRIX32 " modifier 0x%" PRIX64
@@ -1242,6 +1283,7 @@ fail_packed:
 fail_ro_fd:
   if (ro_fd >= 0)
     close(ro_fd);
+
   if (rw_fd >= 0)
     close(rw_fd);
 fail_all_formats:
@@ -1256,6 +1298,7 @@ void _linux_dmabuf_free_feedback(
     struct vt_linux_dmabuf_v1_packed_feedback_t *packed) {
   VT_PROFILE_SCOPE();
   /* 1. Validate params */
+
   if (!packed) {
     return;
   }
@@ -1277,10 +1320,12 @@ static struct vt_linux_dmabuf_v1_output_feedback_t *
 _linux_dmabuf_output_feedback_get_or_create(struct vt_output_t *output,
                                             bool                create) {
   VT_PROFILE_SCOPE();
+
   if (!_proto || !output)
     return NULL;
 
   struct vt_linux_dmabuf_v1_output_feedback_t *cache;
+
   wl_list_for_each(cache, &_proto->output_feedbacks, link) {
     if (cache->output == output)
       return cache;
@@ -1331,11 +1376,13 @@ static bool _linux_dmabuf_output_feedback_build(
   cache->built = true;
 
   struct vt_backend_t *backend = surface->comp->backend;
+
   if (!backend || !backend->impl.build_surface_feedback)
     return true;
 
   struct vt_dmabuf_feedback_t *feedback =
       vt_dmabuf_feedback_create(surface->comp, NULL);
+
   if (!feedback)
     return false;
 
@@ -1346,6 +1393,7 @@ static bool _linux_dmabuf_output_feedback_build(
   }
 
   struct vt_linux_dmabuf_v1_packed_feedback_t *packed = NULL;
+
   if (!_linux_dmabuf_pack_feedback(feedback, &packed)) {
     vt_dmabuf_feedback_fini(feedback);
     return false;
@@ -1361,6 +1409,7 @@ static struct vt_linux_dmabuf_v1_packed_feedback_t *
 _linux_dmabuf_surface_packed_feedback(
     struct vt_linux_dmabuf_v1_surface_state_t *state) {
   VT_PROFILE_SCOPE();
+
   if (!_proto || !state)
     return NULL;
 
@@ -1382,6 +1431,7 @@ _linux_dmabuf_surface_packed_feedback(
 void _linux_dmabuf_close_params(struct vt_linux_dmabuf_v1_params_t *params) {
   VT_PROFILE_SCOPE();
   /* 1. Validate params */
+
   if (!params) {
     VT_PARAM_CHECK_FAIL(_proto->comp);
     return;
@@ -1406,6 +1456,7 @@ struct vt_linux_dmabuf_v1_surface_state_t *
 _linux_dmabuf_surface_from_surf(struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
   /* 1. Validate params */
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto->comp);
     return NULL;
@@ -1444,6 +1495,7 @@ void _linux_dmabuf_send_feedback(
     struct vt_linux_dmabuf_v1_packed_feedback_t *feedback) {
   VT_PROFILE_SCOPE();
   /* 1. Validate params */
+
   if (!res || !feedback)
     return;
 
@@ -1457,6 +1509,7 @@ void _linux_dmabuf_send_feedback(
   wl_array_init(&device);
 
   dev_t *dev = wl_array_add(&device, sizeof(*dev));
+
   if (!dev) {
     wl_resource_post_no_memory(res);
     return;
@@ -1529,6 +1582,7 @@ static void _send_mods(struct wl_resource     *resource,
   }
 
   struct vt_drm_format_modifier_t *it;
+
   wl_array_for_each(it, &fmt->mods) {
     uint64_t mod = it->mod;
     zwp_linux_dmabuf_v1_send_modifier(resource, fmt->format, mod >> 32,
@@ -1538,6 +1592,7 @@ static void _send_mods(struct wl_resource     *resource,
 
 void _linux_dmabuf_legacy_send_default_formats(struct wl_resource *res) {
   struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, &_proto->default_formats) {
     _send_mods(res, fmt);
     VT_TRACE(_proto->comp->log, "DMABUF: sending legacy format 0x%08x",
@@ -1548,6 +1603,7 @@ void _linux_dmabuf_legacy_send_default_formats(struct wl_resource *res) {
 static bool _dmabuf_buffer_get_dmabuf(struct vt_buffer_t      *buf,
                                       struct vt_dmabuf_attr_t *o_attr) {
   VT_PROFILE_SCOPE();
+
   if (!buf || !buf->comp) {
     VT_PARAM_CHECK_FAIL(_proto->comp);
     return false;
@@ -1565,6 +1621,7 @@ static bool _dmabuf_buffer_get_dmabuf(struct vt_buffer_t      *buf,
   }
 
   struct vt_linux_dmabuf_v1_buffer_t *dmabuf = attachment->data;
+
   if (!dmabuf) {
     VT_PARAM_CHECK_FAIL(_proto->comp);
     return false;
@@ -1580,12 +1637,14 @@ static void _dmabuf_buffer_attachment_destroy(struct vt_buffer_t *buf,
   VT_PROFILE_SCOPE();
   (void)buf;
   (void)owner;
+
   if (!data) {
     VT_PARAM_CHECK_FAIL(_proto->comp);
     return;
   }
 
   struct vt_linux_dmabuf_v1_buffer_t *dmabuf = data;
+
   for (size_t i = 0; i < VT_DMABUF_PLANES_CAP; i++) {
     if (dmabuf->attr.fds[i] >= 0)
       close(dmabuf->attr.fds[i]);
@@ -1650,9 +1709,11 @@ bool vt_proto_linux_dmabuf_v1_init(
 struct vt_linux_dmabuf_v1_buffer_t *
 vt_proto_linux_dmabuf_v1_from_buffer_res(struct wl_resource *res) {
   VT_PROFILE_SCOPE();
+
   if (!_proto)
     return NULL;
   /* 1. Validate wl_buffer instance */
+
   if (!res ||
       !wl_resource_instance_of(res, &wl_buffer_interface,
                                &_dmabuf_wl_buffer_impl) ||
@@ -1682,6 +1743,7 @@ bool vt_proto_linux_dmabuf_v1_update_surface_feedback(
    * clients never requested surface feedback. */
   struct vt_linux_dmabuf_v1_surface_state_t *dmabuf_surf =
       surf->proto_state.linux_dmabuf_v1;
+
   if (!dmabuf_surf)
     return true;
 
@@ -1717,6 +1779,7 @@ bool vt_proto_linux_dmabuf_v1_update_surface_feedback(
       }
 
       generation = cache->generation;
+
       if (cache->feedback)
         packed_feedback = cache->feedback;
     }
@@ -1741,11 +1804,13 @@ bool vt_proto_linux_dmabuf_v1_update_surface_feedback(
 void vt_proto_linux_dmabuf_v1_invalidate_output_feedback(
     struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
+
   if (!_proto || !output)
     return;
 
   struct vt_linux_dmabuf_v1_output_feedback_t *cache =
       _linux_dmabuf_output_feedback_get_or_create(output, false);
+
   if (!cache)
     return;
 
@@ -1756,6 +1821,7 @@ void vt_proto_linux_dmabuf_v1_invalidate_output_feedback(
 
   cache->built = false;
   cache->generation++;
+
   if (cache->generation == 0)
     cache->generation = 1;
 }
@@ -1763,15 +1829,18 @@ void vt_proto_linux_dmabuf_v1_invalidate_output_feedback(
 void vt_proto_linux_dmabuf_v1_forget_output_feedback(
     struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
+
   if (!_proto || !output)
     return;
 
   struct vt_linux_dmabuf_v1_output_feedback_t *cache =
       _linux_dmabuf_output_feedback_get_or_create(output, false);
+
   if (cache)
     _linux_dmabuf_output_feedback_destroy(cache);
 
   struct vt_linux_dmabuf_v1_surface_state_t *state;
+
   wl_list_for_each(state, &_proto->dmabuf_surface_states, link) {
     if (state->feedback_output != output || !state->surf)
       continue;

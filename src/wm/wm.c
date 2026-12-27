@@ -85,6 +85,7 @@ static struct vt_surface_t *_wm_popup_parent(struct vt_surface_t *surf) {
     return NULL;
 
   struct vt_xdg_surface_t *xdg = surf->role.data;
+
   if (!xdg || !xdg->popup || !xdg->popup->parent_xdg_surf)
     return NULL;
 
@@ -133,6 +134,7 @@ static void _wm_set_keyboard_focus(struct vt_window_manager_t *wm,
                                    struct vt_window_t         *win,
                                    struct vt_surface_t        *surf) {
   bool changed = win != wm->focused_window;
+
   if (changed) {
     struct vt_xdg_toplevel_t *old =
         _wm_toplevel_at_surface(_wm_window_surface(wm->focused_window));
@@ -141,6 +143,7 @@ static void _wm_set_keyboard_focus(struct vt_window_manager_t *wm,
 
     if (old)
       vt_proto_xdg_toplevel_set_state_activated(old, false);
+
     if (next)
       vt_proto_xdg_toplevel_set_state_activated(next, true);
   }
@@ -148,6 +151,7 @@ static void _wm_set_keyboard_focus(struct vt_window_manager_t *wm,
   wm->focused_window = win;
   wm->keyboard_focus = surf;
   vt_seat_set_keyboard_focus(wm->comp->seat, surf);
+
   if (changed) {
     vt_proto_vt_shell_focus(wm);
     vt_proto_vt_window_list_focus(wm);
@@ -164,12 +168,14 @@ static void _wm_send_resize(struct vt_window_manager_t *wm, bool resizing) {
   struct vt_window_interaction_t *grab = &wm->interaction;
   struct vt_xdg_toplevel_t       *top =
       _wm_toplevel_at_surface(_wm_mapped_window_surface(wm, grab->window));
+
   if (!top)
     return;
 
   struct vt_window_resize_t resize = grab->resize;
   resize.revision++;
   resize.resizing = resizing;
+
   if (!vt_proto_xdg_toplevel_configure_resize(top, &resize))
     return;
 
@@ -181,22 +187,26 @@ static void _wm_send_resize(struct vt_window_manager_t *wm, bool resizing) {
 
 static void _wm_schedule_resize(struct vt_window_manager_t *wm) {
   struct vt_window_interaction_t *grab = &wm->interaction;
+
   if (grab->resize_scheduled || (grab->resize.width == grab->sent_width &&
                                  grab->resize.height == grab->sent_height))
     return;
 
   /* let the client catch up if it already has two sizes to work through */
   uint32_t pending = grab->resize.revision - grab->applied_resize_revision;
+
   if (pending >= (wm->resize_timer ? 2u : 1u))
     return;
 
   if (wm->resize_timer && grab->sent_width) {
     uint32_t now = vt_util_get_time_msec();
     uint32_t elapsed = now - grab->last_resize_msec;
+
     if (elapsed < grab->resize_interval_msec) {
       grab->resize_scheduled =
           wl_event_source_timer_update(
               wm->resize_timer, grab->resize_interval_msec - elapsed) == 0;
+
       if (grab->resize_scheduled || pending)
         return;
     }
@@ -208,6 +218,7 @@ static void _wm_schedule_resize(struct vt_window_manager_t *wm) {
 static int _wm_resize_timer(void *data) {
   struct vt_window_manager_t *wm = data;
   wm->interaction.resize_scheduled = false;
+
   if (wm->interaction.window && wm->interaction.resize.edges)
     _wm_schedule_resize(wm);
 
@@ -223,15 +234,18 @@ static void _wm_update_interaction(struct vt_window_manager_t *wm) {
   struct vt_xdg_toplevel_t *top =
       _wm_toplevel_at_surface(_wm_window_surface(grab->window));
   struct vt_window_resize_t *resize = &grab->resize;
+
   if (!resize->edges) {
     const struct vt_xdg_window_geom_t *geom = &top->xdg_surf->geom;
-    vt_window_manager_position_window(grab->window, grab->start.x + dx - geom->x,
-                        grab->start.y + dy - geom->y);
+    vt_window_manager_position_window(grab->window,
+                                      grab->start.x + dx - geom->x,
+                                      grab->start.y + dy - geom->y);
     return;
   }
 
   int64_t width = grab->start.width;
   int64_t height = grab->start.height;
+
   if (resize->edges & (VT_WINDOW_RESIZE_LEFT | VT_WINDOW_RESIZE_RIGHT)) {
     width += resize->edges & VT_WINDOW_RESIZE_LEFT ? -dx : dx;
     width = _wm_resize_dimension(width, top->min_width, top->max_width);
@@ -270,6 +284,7 @@ static bool _wm_start_interaction(struct vt_window_manager_t *wm,
       .width = geom->w ? (int32_t)geom->w : bounds->width,
       .height = geom->h ? (int32_t)geom->h : bounds->height,
   };
+
   if (start.width <= 0 || start.height <= 0)
     return false;
 
@@ -285,6 +300,7 @@ static bool _wm_start_interaction(struct vt_window_manager_t *wm,
   };
 
   vt_seat_set_pointer_focus(seat, NULL, 0, 0);
+
   if (edges) {
     const struct vt_output_t *output =
         vt_scene_node_primary_output(wm->comp, win->node);
@@ -296,8 +312,10 @@ static bool _wm_start_interaction(struct vt_window_manager_t *wm,
         .edges = edges,
         .width = start.width,
         .height = start.height,
-        .anchor_x = (int64_t)start.x + (edges & VT_WINDOW_RESIZE_LEFT ? start.width : 0),
-        .anchor_y = (int64_t)start.y + (edges & VT_WINDOW_RESIZE_TOP ? start.height : 0),
+        .anchor_x = (int64_t)start.x +
+                    (edges & VT_WINDOW_RESIZE_LEFT ? start.width : 0),
+        .anchor_y = (int64_t)start.y +
+                    (edges & VT_WINDOW_RESIZE_TOP ? start.height : 0),
     };
   }
 
@@ -326,6 +344,7 @@ static void _wm_handle_pointer_position(struct wl_listener *listener,
       wl_container_of(listener, wm, pointer_position);
   const struct vt_seat_pointer_position_event_t *event = data;
   struct vt_seat_t                              *seat = wm->comp->seat;
+
   if (wm->interaction.window) {
     if (!seat->pointer_inside)
       _wm_finish_interaction(wm);
@@ -343,11 +362,13 @@ static void _wm_handle_pointer_button(struct wl_listener *listener,
   struct vt_window_manager_t *wm =
       wl_container_of(listener, wm, pointer_button);
   struct vt_seat_pointer_button_event_t *event = data;
+
   if (wm->shell && vt_proto_vt_shell_binding(wm, event))
     event->handled = true;
 
   if (wm->interaction.window) {
     event->handled = true;
+
     if (!event->pressed && event->button == wm->interaction.button)
       _wm_finish_interaction(wm);
 
@@ -356,6 +377,7 @@ static void _wm_handle_pointer_button(struct wl_listener *listener,
 
   if (wm->shell && !event->handled && !wm->comp->session_lock.active) {
     struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(event->surface);
+
     if (top && top->window && top->window->shell) {
       event->serial = wl_display_next_serial(wm->comp->wl.dsp);
       vt_proto_vt_shell_button(top->window, event->serial, event->button,
@@ -378,6 +400,7 @@ static void _wm_raise_transient_branch(struct vt_xdg_toplevel_t *top,
   vt_scene_node_raise_to_top(top->window->node);
 
   struct vt_xdg_toplevel_t *child;
+
   wl_list_for_each_reverse(child, &top->childs, link) {
     if (child != skip_child)
       _wm_raise_transient_branch(child, NULL);
@@ -431,6 +454,7 @@ bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
     return false;
 
   struct vt_surface_t *surf = _wm_mapped_window_surface(wm, win);
+
   if (win && !surf)
     return false;
 
@@ -439,12 +463,13 @@ bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
 }
 
 bool vt_window_manager_close_window(struct vt_window_manager_t *wm,
-                                    struct vt_window_t *win) {
+                                    struct vt_window_t         *win) {
   if (!wm || !wm->comp || wm->comp->session_lock.active)
     return false;
 
   struct vt_xdg_toplevel_t *top =
       _wm_toplevel_at_surface(_wm_mapped_window_surface(wm, win));
+
   if (!top || top->window != win || !top->xdg_toplevel_res)
     return false;
 
@@ -459,8 +484,10 @@ void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
 
   if (vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_TOPLEVEL)) {
     struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(surf);
+
     if (top && top->window) {
       struct vt_seat_t *seat = wm->comp->seat;
+
       if (seat && _wm_toplevel_at_surface(seat->implicit_grab.origin) == top)
         seat->implicit_grab.origin = NULL;
 
@@ -472,8 +499,10 @@ void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
   }
 
   struct vt_surface_t *focus = wm->keyboard_focus;
+
   while (focus && focus != surf)
     focus = _wm_popup_parent(focus);
+
   if (!focus)
     return;
 
@@ -484,19 +513,24 @@ void vt_window_manager_focus_grabbed_popup(struct vt_window_manager_t *wm,
                                            struct vt_surface_t        *surf) {
   struct vt_xdg_toplevel_t *top =
       _wm_toplevel_at_surface(_wm_popup_parent(surf));
+
   if (top && surf->res && _wm_mapped_window_surface(wm, top->window))
     _wm_set_keyboard_focus(wm, top->window, surf);
 }
 
-struct vt_window_t *vt_window_manager_pointer_window(struct vt_window_manager_t *wm) {
+struct vt_window_t *
+vt_window_manager_pointer_window(struct vt_window_manager_t *wm) {
   struct vt_seat_t *seat = wm->comp->seat;
+
   if (!seat->pointer_inside)
     return NULL;
 
   /* a grab can keep pointer focus on a different window */
   struct vt_surface_t *surf = seat->ptr_focus.surf;
+
   if (seat->implicit_grab.origin || seat->drag.origin || wm->interaction.window)
-    surf = vt_scene_surface_at(wm->comp->scene, seat->pointer_x, seat->pointer_y);
+    surf =
+        vt_scene_surface_at(wm->comp->scene, seat->pointer_x, seat->pointer_y);
 
   struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(surf);
   return top ? top->window : NULL;
@@ -508,12 +542,14 @@ void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm) {
 
   struct vt_seat_t    *seat = wm->comp->seat;
   struct vt_surface_t *surf = NULL;
+
   if (seat->pointer_inside)
     surf =
         vt_scene_surface_at(wm->comp->scene, seat->pointer_x, seat->pointer_y);
 
   const struct vt_box_t *bounds =
       surf ? vt_scene_node_get_global_bounds(surf->scene_node) : NULL;
+
   if (bounds) {
     vt_seat_set_pointer_focus(seat, surf, seat->pointer_x - bounds->x,
                               seat->pointer_y - bounds->y);
@@ -522,7 +558,8 @@ void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm) {
   }
 
   if (wm->shell) {
-    struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(seat->ptr_focus.surf);
+    struct vt_xdg_toplevel_t *top =
+        _wm_toplevel_at_surface(seat->ptr_focus.surf);
     vt_proto_vt_shell_pointer(wm, top ? top->window : NULL);
     vt_proto_vt_shell_motion(wm, vt_util_get_time_msec(), false);
   }
@@ -534,6 +571,7 @@ vt_window_manager_create_window(struct vt_window_manager_t *wm,
   assert(wm);
 
   struct vt_window_t *win = calloc(1, sizeof(*win));
+
   if (!win)
     return NULL;
 
@@ -553,6 +591,7 @@ void vt_window_manager_destroy_window(struct vt_window_t *win) {
 
   vt_proto_vt_window_list_close(win);
   wl_list_remove(&win->link);
+
   if (win->wm->focused_window == win)
     vt_window_manager_focus_window(win->wm, NULL);
   free(win);
@@ -561,6 +600,7 @@ void vt_window_manager_destroy_window(struct vt_window_t *win) {
 void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
                                     struct vt_window_t         *win) {
   assert(wm && win);
+
   if (win->wm != wm || !win->node)
     return;
 
@@ -575,7 +615,8 @@ void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
 }
 
 struct vt_box_t vt_window_manager_get_geometry(struct vt_xdg_toplevel_t *top) {
-  const struct vt_box_t *bounds = vt_scene_node_get_global_bounds(top->window->node);
+  const struct vt_box_t *bounds =
+      vt_scene_node_get_global_bounds(top->window->node);
   const struct vt_xdg_window_geom_t *geom = &top->xdg_surf->geom;
   return (struct vt_box_t){
       .x = VT_MIN(INT32_MAX, (int64_t)bounds->x + geom->x),
@@ -585,9 +626,11 @@ struct vt_box_t vt_window_manager_get_geometry(struct vt_xdg_toplevel_t *top) {
   };
 }
 
-void vt_window_manager_position_window(struct vt_window_t *win, int64_t x, int64_t y) {
+void vt_window_manager_position_window(struct vt_window_t *win, int64_t x,
+                                       int64_t y) {
   const struct vt_box_t *parent =
       vt_scene_node_get_global_bounds(win->node->parent);
+
   if (parent) {
     x -= parent->x;
     y -= parent->y;
@@ -600,11 +643,13 @@ void vt_window_manager_position_window(struct vt_window_t *win, int64_t x, int64
 void vt_window_manager_set_size(struct vt_xdg_toplevel_t *top, int32_t width,
                                 int32_t height) {
   struct vt_window_t *win = top->window;
+
   if (win->wm->interaction.window == win)
     return;
 
   width = _wm_resize_dimension(width, top->min_width, top->max_width);
   height = _wm_resize_dimension(height, top->min_height, top->max_height);
+
   if (top->have_restore_geom) {
     top->restore_geom.w = width;
     top->restore_geom.h = height;
@@ -613,10 +658,11 @@ void vt_window_manager_set_size(struct vt_xdg_toplevel_t *top, int32_t width,
   }
 
   /* keep just the latest target until the client commits its current size */
-  if (top->resize.generation && top->resize.generation == win->geometry_generation &&
+  if (top->resize.generation &&
+      top->resize.generation == win->geometry_generation &&
       !top->resize.edges) {
-    win->queued_width = width == top->resize.width && height == top->resize.height
-                            ? 0 : width;
+    win->queued_width =
+        width == top->resize.width && height == top->resize.height ? 0 : width;
     win->queued_height = height;
     return;
   }
@@ -631,21 +677,23 @@ void vt_window_manager_set_size(struct vt_xdg_toplevel_t *top, int32_t width,
 }
 
 void vt_window_manager_begin_interaction(struct vt_window_manager_t *wm,
-                                          struct vt_xdg_toplevel_t *top,
-                                          struct vt_seat_t *seat, uint32_t serial,
-                                          uint32_t edges) {
+                                         struct vt_xdg_toplevel_t   *top,
+                                         struct vt_seat_t           *seat,
+                                         uint32_t serial, uint32_t edges) {
   if (!top || !top->window || !seat || seat != wm->comp->seat ||
       !seat->pointer_inside || wm->interaction.window || seat->drag.origin ||
       wm->comp->session_lock.active)
     return;
 
   uint32_t button;
+
   if (seat->implicit_grab.origin) {
     if (seat->implicit_grab.serial != serial ||
         _wm_toplevel_at_surface(seat->implicit_grab.origin) != top)
       return;
 
     struct wl_resource *origin = seat->implicit_grab.origin->res;
+
     if (!origin || wl_resource_get_client(origin) !=
                        wl_resource_get_client(top->xdg_toplevel_res))
       return;
@@ -670,7 +718,9 @@ bool vt_window_manager_apply_resize(struct vt_window_t              *win,
 
   /* a size-only configure must not undo a move made while it was in flight */
   if (!resize->edges) {
-    struct vt_xdg_toplevel_t *top = _wm_toplevel_at_surface(_wm_window_surface(win));
+    struct vt_xdg_toplevel_t *top =
+        _wm_toplevel_at_surface(_wm_window_surface(win));
+
     if (top && win->queued_width) {
       int32_t width = win->queued_width;
       win->queued_width = 0;
@@ -683,6 +733,7 @@ bool vt_window_manager_apply_resize(struct vt_window_t              *win,
 
   int64_t x = resize->anchor_x - geometry->x;
   int64_t y = resize->anchor_y - geometry->y;
+
   if (resize->edges & VT_WINDOW_RESIZE_LEFT)
     x -= geometry->width;
 
@@ -709,6 +760,7 @@ void vt_window_manager_cancel_window_interaction(struct vt_window_t *win) {
     return;
 
   win->queued_width = 0;
+
   if (win->wm->interaction.window == win)
     _wm_finish_interaction(win->wm);
 

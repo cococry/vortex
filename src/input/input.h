@@ -72,6 +72,7 @@ struct vt_kb_modifiers_t {
 static inline uint32_t vt_input_modifiers(const struct vt_kb_modifiers_t *mods,
                                           uint32_t mask) {
   uint32_t result = 0;
+
   if (mask & mods->shift)
     result |= VT_INPUT_MOD_SHIFT;
 

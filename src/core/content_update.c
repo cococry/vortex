@@ -33,8 +33,8 @@
 #include "src/protocols/presentation.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/surface_release.h"
-#include "src/protocols/wl_subcompositor.h"
 #include "src/protocols/vt_surface.h"
+#include "src/protocols/wl_subcompositor.h"
 #include "src/render/renderer.h"
 #include <wayland-util.h>
 
@@ -70,8 +70,9 @@ static void _content_update_collect_applied_dag(struct vt_content_update_t *cu,
 static void
 _content_update_retire_applied_dag(struct vt_content_update_t *root);
 
-static void _content_update_collect_dependant_surfaces(
-    struct vt_content_update_t *cu, struct wl_array *surfs);
+static void
+_content_update_collect_dependant_surfaces(struct vt_content_update_t *cu,
+                                           struct wl_array            *surfs);
 
 static void _content_update_flush_surface(struct vt_surface_t *surf);
 
@@ -80,6 +81,7 @@ static void _content_update_resume(struct vt_content_update_t *cu);
 static void _content_update_dependency_destroy(
     struct vt_content_update_dependency_t *edge) {
   VT_PROFILE_SCOPE();
+
   if (!edge)
     return;
 
@@ -116,13 +118,15 @@ static bool _content_update_prepare_buffer(struct vt_content_update_t *cu) {
 
 static bool _content_update_is_ready(const struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
+
   if (!cu)
     return false;
 
   if (!wl_list_empty(&cu->constraints))
     return false;
 
-  if (cu->state.fifo_wait_barrier && cu->type != VT_CU_SYNC && cu->surf->fifo.fallback)
+  if (cu->state.fifo_wait_barrier && cu->type != VT_CU_SYNC &&
+      cu->surf->fifo.fallback)
     return false;
 
   const struct vt_content_update_dependency_t *edge;
@@ -137,6 +141,7 @@ static bool _content_update_is_ready(const struct vt_content_update_t *cu) {
 
 static bool _content_update_is_candidate(const struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
+
   if (!cu)
     return false;
 
@@ -153,6 +158,7 @@ static bool _content_update_is_candidate(const struct vt_content_update_t *cu) {
 static bool
 _content_update_prepare_dag_recursive(struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
+
   if (!cu || !cu->surf)
     return false;
 
@@ -160,6 +166,7 @@ _content_update_prepare_dag_recursive(struct vt_content_update_t *cu) {
     return true;
 
   struct vt_content_update_dependency_t *edge;
+
   wl_list_for_each(edge, &cu->dependencies, dependency_link) {
     if (!_content_update_prepare_dag_recursive(edge->dependency))
       return false;
@@ -223,6 +230,7 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
 
   /* keep this commit separate from the renderer's accumulated damage */
   struct vt_buffer_t *buf = vt_surface_get_buffer(surf);
+
   if (buf) {
     /* clip surface-damage to buffer size and convert surface coordinates to
      * buffer coordinates by applying scale and reversing the transform.*/
@@ -232,28 +240,36 @@ _content_update_apply_surface_state(struct vt_content_update_t *cu) {
                                    surf->applied.width, surf->applied.height);
     int             count;
     pixman_box32_t *rects = pixman_region32_rectangles(&clipped, &count);
+
     if (count && vt_surface_has_buffer_mapping(surf)) {
-      int pad = surf->applied.viewport.width || surf->applied.viewport.dst_width;
+      int pad =
+          surf->applied.viewport.width || surf->applied.viewport.dst_width;
+
       for (int i = 0; i < count; i++) {
         struct vt_box_t box = {rects[i].x1, rects[i].y1,
                                rects[i].x2 - rects[i].x1,
                                rects[i].y2 - rects[i].y1};
-        double coords[4];
+        double          coords[4];
         vt_surface_buffer_rect(surf, &box, coords);
         int32_t x1 = VT_MAX(0, floor(VT_MIN(coords[0], coords[2])) - pad);
         int32_t y1 = VT_MAX(0, floor(VT_MIN(coords[1], coords[3])) - pad);
-        int32_t x2 = VT_MIN(buf->width, ceil(VT_MAX(coords[0], coords[2])) + pad);
-        int32_t y2 = VT_MIN(buf->height, ceil(VT_MAX(coords[1], coords[3])) + pad);
-        pixman_region32_union_rect(&pending->damage_buffer, &pending->damage_buffer,
-                                   x1, y1, x2 - x1, y2 - y1);
+        int32_t x2 =
+            VT_MIN(buf->width, ceil(VT_MAX(coords[0], coords[2])) + pad);
+        int32_t y2 =
+            VT_MIN(buf->height, ceil(VT_MAX(coords[1], coords[3])) + pad);
+        pixman_region32_union_rect(&pending->damage_buffer,
+                                   &pending->damage_buffer, x1, y1, x2 - x1,
+                                   y2 - y1);
       }
     } else {
-      pixman_region32_union(&pending->damage_buffer, &pending->damage_buffer, &clipped);
+      pixman_region32_union(&pending->damage_buffer, &pending->damage_buffer,
+                            &clipped);
     }
 
     pixman_region32_fini(&clipped);
-    pixman_region32_intersect_rect(&pending->damage_buffer, &pending->damage_buffer,
-                                   0, 0, buf->width, buf->height);
+    pixman_region32_intersect_rect(&pending->damage_buffer,
+                                   &pending->damage_buffer, 0, 0, buf->width,
+                                   buf->height);
     /* the renderer can still need older pixels, but a shell needs only
      * the damage from this commit to decide whether to wake up */
     pixman_region32_union(&surf->applied.damage, &surf->applied.damage,
@@ -276,14 +292,16 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   struct vt_surface_t *surf = cu->surf;
 
   cu->viewport_changed = memcmp(&surf->applied.viewport, &cu->state.viewport,
-                                 sizeof(surf->applied.viewport)) != 0;
+                                sizeof(surf->applied.viewport)) != 0;
   cu->alpha_changed = surf->applied.alpha_factor != cu->state.alpha_factor;
   bool opaque_changed = cu->state.opaque_region_changed &&
                         !pixman_region32_equal(&surf->applied.opaque_region,
-                                                &cu->state.opaque_region);
-  bool content_type_changed = surf->applied.content_type != cu->state.content_type;
+                                               &cu->state.opaque_region);
+  bool content_type_changed =
+      surf->applied.content_type != cu->state.content_type;
   struct vt_box_t old_bounds = {0};
   bool            was_mapped = vt_surface_effectively_mapped(surf);
+
   if (surf->scene_node)
     old_bounds = *vt_scene_node_get_global_bounds(surf->scene_node);
 
@@ -295,6 +313,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
 
   if (cu->viewport_changed) {
     struct vt_buffer_t *buffer = vt_surface_get_buffer(surf);
+
     if (buffer)
       pixman_region32_union_rect(&surf->applied.damage, &surf->applied.damage,
                                  0, 0, buffer->width, buffer->height);
@@ -318,6 +337,7 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   vt_scene_node_mark_geometry_dirty(surf->scene_node);
 
   vt_surface_set_mapped(surf, surf->current_buf_use != NULL);
+
   if (surf->pointer_constraint)
     vt_proto_pointer_constraints_apply(cu);
 
@@ -329,17 +349,20 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
     struct vt_box_t bounds = *vt_scene_node_get_global_bounds(surf->scene_node);
     bool            mapped = vt_surface_effectively_mapped(surf);
     bool geometry_changed = memcmp(&old_bounds, &bounds, sizeof(bounds)) != 0;
+
     if (geometry_changed)
       vt_proto_surface_outputs_schedule(surf);
 
-    if (geometry_changed || cu->viewport_changed || cu->state.buffer_transform_changed ||
-        cu->state.buffer_scale_changed || cu->alpha_changed || opaque_changed)
+    if (geometry_changed || cu->viewport_changed ||
+        cu->state.buffer_transform_changed || cu->state.buffer_scale_changed ||
+        cu->alpha_changed || opaque_changed)
       vt_scene_invalidate_visibility(surf->comp);
 
     if (was_mapped != mapped || geometry_changed || cu->viewport_changed ||
         cu->state.buffer_transform_changed || cu->state.buffer_scale_changed) {
       if (was_mapped)
         vt_scene_damage_box(surf->comp, &old_bounds);
+
       if (mapped)
         vt_scene_node_damage_whole(surf->comp, surf->scene_node);
     } else if (mapped) {
@@ -355,10 +378,12 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
     }
     /* A callback-only commit still needs presentation pacing, without
      * inventing pixel damage on unrelated outputs. */
+
     if (mapped && !pixman_region32_not_empty(&surf->applied.damage) &&
         (content_type_changed || !wl_list_empty(&surf->frame_callbacks))) {
       struct vt_output_t *output =
           vt_scene_node_primary_output(surf->comp, surf->scene_node);
+
       if (output && !output->shell_surface &&
           !vt_scene_surface_occluded_on_output(surf, output))
         vt_comp_schedule_repaint(surf->comp, output);
@@ -367,15 +392,19 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
 
   if (!wl_list_empty(&surf->comp->wm.streams)) {
     bool pixels = cu->state.buffer_attached || cu->viewport_changed ||
-                  cu->state.buffer_transform_changed || cu->state.buffer_scale_changed ||
-                  cu->alpha_changed || pixman_region32_not_empty(&cu->state.damage_surface) ||
+                  opaque_changed || cu->state.buffer_transform_changed ||
+                  cu->state.buffer_scale_changed || cu->alpha_changed ||
+                  pixman_region32_not_empty(&cu->state.damage_surface) ||
                   pixman_region32_not_empty(&cu->state.damage_buffer);
-    bool refresh = !was_mapped || !wl_list_empty(&surf->subsurface.stacking) ||
-                   !surf->scene_node ||
-                   memcmp(&old_bounds, vt_scene_node_get_global_bounds(surf->scene_node),
-                          sizeof(old_bounds)) != 0;
+    bool refresh =
+        !was_mapped || !wl_list_empty(&surf->subsurface.stacking) ||
+        !surf->scene_node ||
+        memcmp(&old_bounds, vt_scene_node_get_global_bounds(surf->scene_node),
+               sizeof(old_bounds)) != 0;
+
     if (pixels || refresh || !wl_list_empty(&surf->frame_callbacks))
-      vt_proto_vt_surface_update(surf, pixels, refresh, &cu->state.damage_buffer);
+      vt_proto_vt_surface_update(surf, pixels, refresh,
+                                 &cu->state.damage_buffer);
   }
 
   if (cu->state.fifo_set_barrier)
@@ -387,14 +416,18 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
     } else if (!pixman_region32_not_empty(&surf->applied.damage)) {
       if (vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR)) {
         struct vt_seat_t *seat = surf->comp->seat;
-        if (seat && seat->cursor_box_valid && seat->cursor_output_surface == surf)
+
+        if (seat && seat->cursor_box_valid &&
+            seat->cursor_output_surface == surf)
           vt_scene_damage_box(surf->comp, &seat->cursor_box);
       } else {
         struct vt_output_t *output =
             vt_scene_node_primary_output(surf->comp, surf->scene_node);
+
         if (output && !output->shell_surface &&
             !vt_scene_surface_occluded_on_output(surf, output)) {
-          const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
+          const struct vt_box_t *box =
+              vt_scene_node_get_global_bounds(surf->scene_node);
           int32_t x = VT_MAX(box->x, output->x) - output->x;
           int32_t y = VT_MAX(box->y, output->y) - output->y;
           vt_output_damage_logical(output, (struct vt_box_t){x, y, 1, 1});
@@ -420,6 +453,7 @@ _content_update_apply_dag_recursive(struct vt_content_update_t *cu) {
     return true;
 
   struct vt_content_update_dependency_t *edge;
+
   wl_list_for_each(edge, &cu->dependencies, dependency_link) {
     if (!_content_update_apply_dag_recursive(edge->dependency))
       return false;
@@ -439,6 +473,7 @@ _content_update_apply_dag_recursive(struct vt_content_update_t *cu) {
 static void _content_update_collect_applied_dag(struct vt_content_update_t *cu,
                                                 struct wl_list *list) {
   VT_PROFILE_SCOPE();
+
   if (!cu || !cu->applied)
     return;
 
@@ -448,6 +483,7 @@ static void _content_update_collect_applied_dag(struct vt_content_update_t *cu,
   wl_list_insert(list, &cu->retire_link);
 
   struct vt_content_update_dependency_t *edge;
+
   wl_list_for_each(edge, &cu->dependencies, dependency_link) {
     _content_update_collect_applied_dag(edge->dependency, list);
   }
@@ -461,6 +497,7 @@ _content_update_retire_applied_dag(struct vt_content_update_t *root) {
   _content_update_collect_applied_dag(root, &applied);
 
   struct vt_content_update_t *retired, *tmp;
+
   wl_list_for_each_safe(retired, tmp, &applied, retire_link) {
     wl_list_remove(&retired->retire_link);
     wl_list_init(&retired->retire_link);
@@ -474,8 +511,10 @@ _content_update_collect_dependant_surfaces(struct vt_content_update_t *cu,
                                            struct wl_array            *surfs) {
   VT_PROFILE_SCOPE();
   struct vt_content_update_dependency_t *edge;
+
   wl_list_for_each(edge, &cu->dependants, dependant_link) {
     struct vt_surface_t **slot = wl_array_add(surfs, sizeof(*slot));
+
     if (slot)
       *slot = edge->cu->surf;
     _content_update_collect_dependant_surfaces(edge->cu, surfs);
@@ -485,10 +524,12 @@ _content_update_collect_dependant_surfaces(struct vt_content_update_t *cu,
 // applies queue heads in order until one is not ready yet
 static void _content_update_flush_surface(struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
+
   while (!wl_list_empty(&surf->content_updates)) {
     struct vt_content_update_t *head =
         wl_container_of(surf->content_updates.next, head, queue_link);
     uintptr_t before = (uintptr_t)surf->content_updates.next;
+
     if (!vt_content_update_apply_dag(head) ||
         (uintptr_t)surf->content_updates.next == before)
       return;
@@ -500,6 +541,7 @@ static void _content_update_resume(struct vt_content_update_t *cu) {
   struct wl_array surfs;
   wl_array_init(&surfs);
   struct vt_surface_t **slot = wl_array_add(&surfs, sizeof(*slot));
+
   if (slot)
     *slot = cu->surf;
   _content_update_collect_dependant_surfaces(cu, &surfs);
@@ -514,10 +556,12 @@ vt_content_update_create(struct vt_surface_t               *surf,
                          struct vt_surface_state_pending_t *state,
                          enum vt_content_update_type_t      type) {
   VT_PROFILE_SCOPE();
+
   if (!surf || !state || !surf->comp)
     return NULL;
 
   struct vt_content_update_t *update = calloc(1, sizeof(*update));
+
   if (!update) {
     return NULL;
   }
@@ -586,6 +630,7 @@ bool vt_content_update_finish_create(struct vt_content_update_t *cu) {
 
 void vt_content_update_destroy(struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
+
   if (!cu)
     return;
 
@@ -593,6 +638,7 @@ void vt_content_update_destroy(struct vt_content_update_t *cu) {
     vt_proto_pointer_constraints_discard(cu);
 
   struct vt_content_update_dependency_t *it, *tmp;
+
   wl_list_for_each_safe(it, tmp, &cu->dependencies, dependency_link) {
     _content_update_dependency_destroy(it);
   }
@@ -602,6 +648,7 @@ void vt_content_update_destroy(struct vt_content_update_t *cu) {
   }
 
   struct vt_content_update_constraint_t *c, *c_tmp;
+
   wl_list_for_each_safe(c, c_tmp, &cu->constraints, link) {
     wl_list_remove(&c->link);
     wl_list_init(&c->link);
@@ -632,6 +679,7 @@ void vt_content_update_destroy(struct vt_content_update_t *cu) {
 bool vt_content_update_add_dependency(struct vt_content_update_t *cu,
                                       struct vt_content_update_t *dependency) {
   VT_PROFILE_SCOPE();
+
   if (!cu || !dependency || cu == dependency ||
       vt_content_update_reaches(dependency, cu))
     return false;
@@ -653,6 +701,7 @@ bool vt_content_update_add_dependency(struct vt_content_update_t *cu,
 
 bool vt_content_update_apply_dag(struct vt_content_update_t *root) {
   VT_PROFILE_SCOPE();
+
   if (!root || !root->surf || !root->surf->comp)
     return false;
 
@@ -708,9 +757,11 @@ bool vt_content_update_waits(const struct vt_content_update_t *cu) {
   assert(cu && cu->surf);
 
   const struct vt_content_update_t *it;
+
   wl_list_for_each(it, &cu->surf->content_updates, queue_link) {
     if (!_content_update_is_ready(it))
       return true;
+
     if (it == cu)
       break;
   }
@@ -746,6 +797,7 @@ void vt_content_update_resume_surface(struct vt_surface_t *surf) {
 bool vt_content_update_reaches(struct vt_content_update_t *from,
                                struct vt_content_update_t *target) {
   VT_PROFILE_SCOPE();
+
   if (!from || !target)
     return false;
 
@@ -753,6 +805,7 @@ bool vt_content_update_reaches(struct vt_content_update_t *from,
     return true;
 
   struct vt_content_update_dependency_t *it;
+
   wl_list_for_each(it, &from->dependencies, dependency_link) {
     if (vt_content_update_reaches(it->dependency, target))
       return true;

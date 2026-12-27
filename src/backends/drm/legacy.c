@@ -92,6 +92,7 @@ fail:
 static bool _legacy_commit(struct vt_drm_backend_state_t *drm,
                            struct vt_drm_kms_commit_t    *commit) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !commit || !commit->output || !commit->output->crtc)
     return false;
 
@@ -203,6 +204,7 @@ static bool _legacy_commit(struct vt_drm_backend_state_t *drm,
 static bool _legacy_disable(struct vt_drm_backend_state_t *drm,
                             struct vt_drm_output_state_t  *output) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !output || !output->crtc)
     return false;
 

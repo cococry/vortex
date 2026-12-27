@@ -36,8 +36,8 @@
 #include "src/protocols/alpha_modifier.h"
 #include "src/protocols/commit_timing.h"
 #include "src/protocols/content_type.h"
-#include "src/protocols/data_control.h"
 #include "src/protocols/cursor_shape.h"
+#include "src/protocols/data_control.h"
 #include "src/protocols/fifo.h"
 #include "src/protocols/foreign_toplevel_list.h"
 #include "src/protocols/fractional_scale.h"
@@ -59,9 +59,9 @@
 #include "src/protocols/viewporter.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_fixes.h"
+#include "src/protocols/wl_output.h"
 #include "src/protocols/wl_subcompositor.h"
 #include "src/protocols/wl_surface.h"
-#include "src/protocols/wl_output.h"
 #include "src/protocols/xdg_activation.h"
 #include "src/protocols/xdg_decoration.h"
 #include "src/protocols/xdg_dialog.h"
@@ -122,7 +122,8 @@ static void _vt_comp_wl_bind(struct wl_client *client, void *data,
                              uint32_t version, uint32_t id);
 
 #ifdef WL_COMPOSITOR_RELEASE_SINCE_VERSION
-static void _vt_comp_wl_release(struct wl_client *client, struct wl_resource *res);
+static void _vt_comp_wl_release(struct wl_client   *client,
+                                struct wl_resource *res);
 #endif
 
 static void _vt_comp_wl_surface_create(struct wl_client   *client,
@@ -172,7 +173,8 @@ struct vt_cli_flag_vals_t {
 static void *_vt_comp_dl_handle = NULL;
 
 #ifdef WL_COMPOSITOR_RELEASE_SINCE_VERSION
-static void _vt_comp_wl_release(struct wl_client *client, struct wl_resource *res) {
+static void _vt_comp_wl_release(struct wl_client   *client,
+                                struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
@@ -221,6 +223,7 @@ void _vt_comp_commit_handler(void *data) {
 void vt_comp_frame_done(struct vt_compositor_t *c, struct vt_output_t *output,
                         uint32_t t) {
   VT_PROFILE_SCOPE();
+
   if (!c || !output)
     return;
 
@@ -242,15 +245,18 @@ void vt_comp_frame_done(struct vt_compositor_t *c, struct vt_output_t *output,
 
 void vt_comp_frame_done_all(struct vt_compositor_t *c, uint32_t t) {
   VT_PROFILE_SCOPE();
+
   if (!c)
     return;
 
   struct vt_output_t *output;
+
   wl_list_for_each(output, &c->outputs, link_global) {
     vt_proto_vt_shell_frame(output, t);
   }
 
   struct vt_surface_t *surf;
+
   wl_list_for_each(surf, &c->surfaces, link) {
     if (!c->session_lock.active || vt_proto_session_lock_surface_allowed(surf))
       vt_surface_frame_done(surf, t);
@@ -263,6 +269,7 @@ void vt_comp_frame_done_all(struct vt_compositor_t *c, uint32_t t) {
 bool _vt_comp_render_output(struct vt_compositor_t *c,
                             struct vt_output_t     *output) {
   VT_PROFILE_SCOPE();
+
   if (!c || !c->backend || !c->backend->impl.handle_frame || !output)
     return false;
 
@@ -295,6 +302,7 @@ static char **_get_valid_renderers(size_t *count_out) {
   *count_out = 0;
 
   char **renderers = malloc(sizeof(char *) * 2);
+
   if (!renderers)
     return NULL;
 
@@ -312,14 +320,15 @@ static char **_get_valid_renderers(size_t *count_out) {
 static bool _vt_comp_build_backend(char *path, size_t size, const char *name) {
   char    executable[PATH_MAX];
   ssize_t len = readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+
   if (len <= 0 || (size_t)len == sizeof(executable) - 1)
     return false;
 
   executable[len] = '\0';
   *strrchr(executable, '/') = '\0';
   const char *dir = strcmp(name, "wl") == 0 ? "wayland" : name;
-  int n = snprintf(path, size, "%s/src/backends/%s/lib%s-backend.so",
-                   executable, dir, name);
+  int         n = snprintf(path, size, "%s/src/backends/%s/lib%s-backend.so",
+                           executable, dir, name);
   return n > 0 && (size_t)n < size && access(path, R_OK) == 0;
 }
 
@@ -328,16 +337,19 @@ static char **_scan_valid_backends(size_t *count_out) {
     *count_out = 0;
 
   /* the build tree has a separate directory for each backend */
-  char path[PATH_MAX];
+  char        path[PATH_MAX];
   const char *names[] = {"drm", "wl", "x11"};
-  char **built = calloc(3, sizeof(*built));
+  char      **built = calloc(3, sizeof(*built));
+
   if (!built)
     return NULL;
 
   size_t count = 0;
+
   for (size_t i = 0; i < 3; i++) {
     if (_vt_comp_build_backend(path, sizeof(path), names[i])) {
       built[count] = strdup(names[i]);
+
       if (built[count])
         count++;
     }
@@ -351,12 +363,14 @@ static char **_scan_valid_backends(size_t *count_out) {
   }
 
   free(built);
-  int  path_len =
+  int path_len =
       snprintf(path, sizeof(path), "%s/%s", VORTEX_PREFIX, VORTEX_BACKEND_DIR);
+
   if (path_len < 0 || (size_t)path_len >= sizeof(path))
     return NULL;
 
   DIR *dir = opendir(path);
+
   if (!dir) {
     perror("opendir");
     return NULL;
@@ -381,14 +395,17 @@ static char **_scan_valid_backends(size_t *count_out) {
       // Extract <name> part between prefix and suffix
       size_t core_len = len - prefix_len - suffix_len;
       char  *backend = malloc(core_len + 1);
+
       if (!backend)
         continue;
       memcpy(backend, name + prefix_len, core_len);
       backend[core_len] = '\0';
 
       char **new_list = realloc(list, (count + 2) * sizeof(char *));
+
       if (!new_list) {
         free(backend);
+
         for (size_t i = 0; i < count; i++)
           free(list[i]);
         free(list);
@@ -402,6 +419,7 @@ static char **_scan_valid_backends(size_t *count_out) {
   }
 
   closedir(dir);
+
   if (count_out)
     *count_out = count;
   return list;
@@ -417,15 +435,19 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
   const char *selected_backend = NULL;
 
   enum vt_rendering_backend_t selected_renderer = VT_RENDERING_BACKEND_INVALID;
+
   if (argc > 1) {
     for (int i = 1; i < argc; i++) {
       char *flag = argv[i];
+
       if (!flag)
         continue;
+
       if (_flag_cmp(flag, "--logfile", "-lf")) {
         // keep the current stream on failure, log macros never check NULL
         const char *logpath = vt_util_log_get_filepath();
         FILE       *stream = logpath ? fopen(logpath, "a") : NULL;
+
         if (stream) {
           setvbuf(stream, NULL, _IONBF, 0);
           c->log.stream = stream;
@@ -450,12 +472,15 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
         char *end = NULL;
         errno = 0;
         long fd = strtol(argv[++i], &end, 10);
+
         if (errno || end == argv[i] || *end || fd < 3 || fd > INT_MAX) {
-          VT_ERROR(c->log, "Invalid --ready-fd '%s'. Use a descriptor >= 3.", argv[i]);
+          VT_ERROR(c->log, "Invalid --ready-fd '%s'. Use a descriptor >= 3.",
+                   argv[i]);
           return false;
         }
 
         int flags = fcntl((int)fd, F_GETFL);
+
         if (flags < 0 || (flags & O_ACCMODE) == O_RDONLY ||
             fcntl((int)fd, F_SETFD, FD_CLOEXEC) < 0) {
           VT_ERROR(c->log, "--ready-fd %ld must be open for writing.", fd);
@@ -469,28 +494,34 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
           exit(1);
         }
         char *backend_str = argv[++i];
+
         if (strlen(backend_str) > 31)
           exit(1);
         size_t n;
         char **valid_backends = _scan_valid_backends(&n);
         bool   valid = false;
+
         for (size_t j = 0; j < n; j++)
           if (strcmp(backend_str, valid_backends[j]) == 0) {
             valid = true;
             break;
           }
+
         if (!valid) {
           VT_ERROR(c->log, "Invalid compositor backend: '%s'", backend_str);
           fprintf(stderr, " Valid options for backends are: [ ");
+
           for (size_t j = 0; j < n; j++)
             fprintf(stderr, "%s%s ", valid_backends[j], j != n - 1 ? "," : "");
           fprintf(stderr, "]\n");
+
           for (size_t j = 0; j < n; j++) {
             free(valid_backends[j]);
           }
           free(valid_backends);
           exit(1);
         }
+
         for (size_t j = 0; j < n; j++)
           free(valid_backends[j]);
         free(valid_backends);
@@ -501,11 +532,13 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
           exit(1);
         }
         char *render_str = argv[++i];
+
         if (strlen(render_str) > 31)
           exit(1);
 
         size_t n_valid_renderers = 0;
         char **valid_renderers = _get_valid_renderers(&n_valid_renderers);
+
         if (!valid_renderers) {
           VT_ERROR(c->log, "Internal error");
           exit(1);
@@ -518,13 +551,16 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
             break;
           }
         }
+
         if (selected_renderer == VT_RENDERING_BACKEND_INVALID) {
           VT_ERROR(c->log, "Invalid compositor renderer: '%s'", render_str);
           fprintf(stderr, " Valid options for backends are: [ ");
+
           for (size_t j = 0; j < n_valid_renderers; j++)
             fprintf(stderr, "%s%s ", valid_renderers[j],
                     j != n_valid_renderers - 1 ? "," : "");
           fprintf(stderr, "]\n");
+
           for (size_t j = 0; j < n_valid_renderers; j++) {
             free(valid_renderers[j]);
           }
@@ -551,6 +587,7 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
         char *end = NULL;
         errno = 0;
         long n_virtual_outputs = strtol(argv[++i], &end, 10);
+
         if (errno || end == argv[i] || *end != '\0' || n_virtual_outputs <= 0 ||
             n_virtual_outputs > INT_MAX) {
           VT_ERROR(c->log, "Invalid number of virtual outputs: '%s'", argv[i]);
@@ -560,7 +597,8 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
         VT_TRACE(c->log, "Virtual outputs set to %d", c->n_virtual_outputs);
       } else if (!strcmp(flag, "--output-scale")) {
         if (i + 1 >= argc || !vt_output_configure_scale(c, argv[++i])) {
-          VT_ERROR(c->log, "Invalid output scale. Use --output-scale 1.25 or --output-scale NAME=1.25.");
+          VT_ERROR(c->log, "Invalid output scale. Use --output-scale 1.25 or "
+                           "--output-scale NAME=1.25.");
           exit(1);
         }
       } else if (_flag_cmp(flag, "-expt", "--exclude-protocol")) {
@@ -569,9 +607,11 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
           exit(1);
         }
         int first = ++i;
+
         for (; i < argc; i++) {
           if (!argv[i] || argv[i][0] == '-')
             break;
+
           if (strcmp(argv[i], "linux-dmabuf") == 0) {
             c->have_proto_dmabuf = false;
           } else if (strcmp(argv[i], "linux-dmabuf-explicit-sync") == 0) {
@@ -584,6 +624,7 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
             exit(1);
           }
         }
+
         if (i == first) {
           VT_ERROR(c->log, "Missing value for %s", flag);
           exit(1);
@@ -625,7 +666,8 @@ void _vt_comp_log_help(void) {
          "$XDG_STATE_HOME/vortex/logs)");
   printf("%-35s %s\n", "-q, --quiet", "Run in quiet mode (no logging)");
   printf("%-35s %s\n", "--ready-fd FD",
-         "Write the Wayland socket name and a newline to FD (>= 3) when ready, then close it");
+         "Write the Wayland socket name and a newline to FD (>= 3) when ready, "
+         "then close it");
   printf("%-35s %s\n", "-vo, --virtual-outputs [val]",
          "Specify the number of virtual outputs (windows) in nested mode");
   printf("%-35s %s\n", "--output-scale [NAME=]SCALE",
@@ -639,9 +681,11 @@ void _vt_comp_log_help(void) {
     printf(" Valid options for backends are: [ ");
     size_t n = 0;
     char **valid_backends = _scan_valid_backends(&n);
+
     for (size_t i = 0; i < n; i++)
       printf("'%s'%s ", valid_backends[i], i != n - 1 ? "," : "");
     printf("]\n");
+
     for (size_t i = 0; i < n; i++)
       free(valid_backends[i]);
     free(valid_backends);
@@ -653,9 +697,11 @@ void _vt_comp_log_help(void) {
   {
     size_t n = 0;
     char **valid_renderers = _get_valid_renderers(&n);
+
     for (size_t i = 0; i < n; i++)
       printf("'%s'%s ", valid_renderers[i], i != n - 1 ? "," : "");
     printf("]\n");
+
     for (size_t i = 0; i < n; i++)
       free(valid_renderers[i]);
     free(valid_renderers);
@@ -680,8 +726,8 @@ void _vt_comp_log_help(void) {
 }
 
 static bool _vt_comp_notify_ready(struct vt_compositor_t *c, int fd) {
-  const char *name = c->wl.socket_name;
-  size_t len = strlen(name);
+  const char  *name = c->wl.socket_name;
+  size_t       len = strlen(name);
   struct iovec message[] = {
       {.iov_base = (void *)name, .iov_len = len},
       {.iov_base = "\n", .iov_len = 1},
@@ -689,12 +735,14 @@ static bool _vt_comp_notify_ready(struct vt_compositor_t *c, int fd) {
 
   /* the launcher might have exited while we were setting up the backend */
   struct sigaction ignore = {.sa_handler = SIG_IGN}, previous;
+
   if (sigaction(SIGPIPE, &ignore, &previous) < 0) {
     close(fd);
     return false;
   }
 
   ssize_t written;
+
   do {
     written = writev(fd, message, 2);
   } while (written < 0 && errno == EINTR);
@@ -702,6 +750,7 @@ static bool _vt_comp_notify_ready(struct vt_compositor_t *c, int fd) {
   int error = errno;
   sigaction(SIGPIPE, &previous, NULL);
   close(fd);
+
   if (written != (ssize_t)(len + 1)) {
     VT_ERROR(c->log, "Failed to notify launcher on fd %d: %s", fd,
              written < 0 ? strerror(error) : "short write");
@@ -718,6 +767,7 @@ void _vt_comp_wl_bind(struct wl_client *client, void *data, uint32_t version,
 
   struct wl_resource *res =
       wl_resource_create(client, &wl_compositor_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -738,21 +788,24 @@ void _vt_comp_load_backend(struct vt_compositor_t *c, const char *backend_name,
 
   char path[PATH_MAX];
   int  path_len;
+
   if (backend_path) {
     path_len = snprintf(path, sizeof(path), "%s", backend_path);
   } else if (_vt_comp_build_backend(path, sizeof(path), backend_name)) {
     path_len = strlen(path);
   } else {
-    path_len = snprintf(path, sizeof(path),
-                        VORTEX_PREFIX "/" VORTEX_BACKEND_DIR "/lib%s-backend.so",
-                        backend_name);
+    path_len = snprintf(
+        path, sizeof(path),
+        VORTEX_PREFIX "/" VORTEX_BACKEND_DIR "/lib%s-backend.so", backend_name);
   }
+
   if (path_len < 0 || (size_t)path_len >= sizeof(path)) {
     VT_ERROR(c->log, "Backend path is too long.");
     return;
   }
 
   _vt_comp_dl_handle = dlopen(path, RTLD_NOW);
+
   if (!_vt_comp_dl_handle) {
     const char *err = dlerror();
     log_fatal(c->log, "%s (%s)", path, err ? err : "unknown error");
@@ -762,6 +815,7 @@ void _vt_comp_load_backend(struct vt_compositor_t *c, const char *backend_name,
   char sym[64];
   int  sym_len =
       snprintf(sym, sizeof(sym), "backend_implement_%s", backend_name);
+
   if (sym_len < 0 || (size_t)sym_len >= sizeof(sym)) {
     dlclose(_vt_comp_dl_handle);
     _vt_comp_dl_handle = NULL;
@@ -801,6 +855,7 @@ void _vt_comp_wl_surface_create(struct wl_client   *client,
            "Got wl_compositor.surface_create: Started managing surface.");
 
   struct vt_surface_t *surf = calloc(1, sizeof(*surf));
+
   if (!surf) {
     VT_WL_OUT_OF_MEMORY(c, client);
     return;
@@ -825,6 +880,7 @@ void _vt_comp_wl_surface_create(struct wl_client   *client,
   }
 
   struct vt_scene_node_t *node = vt_scene_node_create(c, surf);
+
   if (!node) {
     VT_WL_OUT_OF_MEMORY(c, client);
     return;
@@ -835,6 +891,7 @@ void _vt_comp_wl_surface_create(struct wl_client   *client,
 
 void _vt_comp_wl_region_handle_resource_destroy(struct wl_resource *resource) {
   struct vt_region_t *r = resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!r)
     return;
 
@@ -849,6 +906,7 @@ void _vt_comp_wl_surface_create_region(struct wl_client   *client,
                                        uint32_t            id) {
   struct vt_compositor_t *comp =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!comp) {
     if (resource)
       wl_resource_post_error(
@@ -860,6 +918,7 @@ void _vt_comp_wl_surface_create_region(struct wl_client   *client,
   VT_TRACE(comp->log, "compositor.create_region: creating region...");
 
   struct vt_region_t *region = calloc(1, sizeof(*region));
+
   if (!region) {
     VT_WL_OUT_OF_MEMORY(comp, client);
     return;
@@ -868,8 +927,9 @@ void _vt_comp_wl_surface_create_region(struct wl_client   *client,
   pixman_region32_init(&region->region);
   region->comp = comp;
 
-  struct wl_resource *res = wl_resource_create(
-      client, &wl_region_interface, 1, id);
+  struct wl_resource *res =
+      wl_resource_create(client, &wl_region_interface, 1, id);
+
   if (!res) {
     pixman_region32_fini(&region->region);
     free(region);
@@ -895,8 +955,10 @@ void _vt_comp_wl_region_add(struct wl_client   *client,
                             int32_t width, int32_t height) {
   (void)client;
   struct vt_region_t *r = resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!r)
     return;
+
   if (width <= 0 || height <= 0)
     return;
   pixman_region32_union_rect(&r->region, &r->region, x, y, width, height);
@@ -907,8 +969,10 @@ void _vt_comp_wl_region_subtract(struct wl_client   *client,
                                  int32_t y, int32_t width, int32_t height) {
   (void)client;
   struct vt_region_t *r = resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!r)
     return;
+
   if (width <= 0 || height <= 0)
     return;
   pixman_region32_t rect;
@@ -961,7 +1025,8 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
   }
 
   if (!vt_proto_keyboard_shortcuts_inhibit_init(c)) {
-    VT_ERROR(c->log, "Cannot initialize keyboard shortcuts inhibitor protocol.");
+    VT_ERROR(c->log,
+             "Cannot initialize keyboard shortcuts inhibitor protocol.");
     goto error;
   }
 
@@ -1097,6 +1162,7 @@ bool _vt_comp_wl_init(struct vt_compositor_t *c) {
 
   const char *socket_name = wl_display_add_socket_auto(c->wl.dsp);
   c->wl.socket_name = socket_name;
+
   if (!socket_name) {
     VT_ERROR(
         c->log,
@@ -1148,13 +1214,16 @@ static void _handle_output_changed_backend(struct vt_backend_t *backend,
 
   if (!vt_output_resize_background(output))
     VT_ERROR(backend->comp->log, "Failed to resize output background buffer.");
+
   if (output->background.owner)
     vt_background_v1_send_configure(output->background.owner->resource,
-                                    output->logical_width, output->logical_height);
+                                    output->logical_width,
+                                    output->logical_height);
 
   if (backend->comp->scene->root) {
     uint32_t            root_w = 0, root_h = 0;
     struct vt_output_t *output;
+
     wl_list_for_each(output, &backend->comp->outputs, link_global) {
       root_w += output->logical_width;
       root_h += output->logical_height;
@@ -1186,18 +1255,21 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   c->log.quiet = false;
 
   c->backend = VT_ALLOC(c, sizeof(*c->backend));
+
   if (!c->backend)
     return false;
   memset(c->backend, 0, sizeof(*c->backend));
   c->backend->comp = c;
 
   c->session = VT_ALLOC(c, sizeof(*c->session));
+
   if (!c->session)
     return false;
   memset(c->session, 0, sizeof(*c->session));
   c->session->comp = c;
 
   c->renderer = VT_ALLOC(c, sizeof(*c->renderer));
+
   if (!c->renderer)
     return false;
   memset(c->renderer, 0, sizeof(*c->renderer));
@@ -1206,12 +1278,14 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   wl_list_init(&c->renderer->buffer_attachments);
 
   c->input_backend = VT_ALLOC(c, sizeof(*c->input_backend));
+
   if (!c->input_backend)
     return false;
   memset(c->input_backend, 0, sizeof(*c->input_backend));
   c->input_backend->comp = c;
 
   c->seat = VT_ALLOC(c, sizeof(*c->seat));
+
   if (!c->seat)
     return false;
   memset(c->seat, 0, sizeof(*c->seat));
@@ -1221,6 +1295,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   c->have_proto_dmabuf_explicit_sync = true;
 
   struct vt_cli_flag_vals_t flag_vals = {0};
+
   if (!_vt_comp_handle_cmd_flags(c, argc, argv, &flag_vals)) {
     exit(1);
   }
@@ -1242,12 +1317,16 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
     c->n_virtual_outputs = 1;
 
 #if VT_REALTIME
-  /* Never load a user-selected module with the installed server's privileges. */
+  /* Never load a user-selected module with the installed server's privileges.
+   */
   if (c->_cmd_line_backend_path && getauxval(AT_SECURE)) {
-    struct __user_cap_header_struct header = {.version = _LINUX_CAPABILITY_VERSION_3};
-    struct __user_cap_data_struct caps[_LINUX_CAPABILITY_U32S_3] = {0};
+    struct __user_cap_header_struct header = {.version =
+                                                  _LINUX_CAPABILITY_VERSION_3};
+    struct __user_cap_data_struct   caps[_LINUX_CAPABILITY_U32S_3] = {0};
+
     if (syscall(SYS_capset, &header, caps) < 0) {
-      VT_ERROR(c->log, "Could not drop capabilities before loading custom backend: %s",
+      VT_ERROR(c->log,
+               "Could not drop capabilities before loading custom backend: %s",
                strerror(errno));
       return false;
     }
@@ -1282,6 +1361,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   }
 
   enum vt_input_backend_platform_t input_backend = VT_INPUT_UNKNOWN;
+
   switch (c->backend->platform) {
   case VT_BACKEND_DRM_GBM:
     input_backend = VT_INPUT_LIBINPUT;
@@ -1308,8 +1388,8 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
 
   if (c->backend->platform == VT_BACKEND_DRM_GBM &&
       (!vt_proto_relative_pointer_init(c) ||
-       !vt_proto_pointer_constraints_init(c) || !vt_proto_pointer_warp_init(c) ||
-       !vt_proto_pointer_gestures_init(c))) {
+       !vt_proto_pointer_constraints_init(c) ||
+       !vt_proto_pointer_warp_init(c) || !vt_proto_pointer_gestures_init(c))) {
     VT_ERROR(c->log, "Cannot initialize native pointer protocols.");
     return false;
   }
@@ -1331,6 +1411,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
 
   uint32_t            root_w = 0, root_h = 0;
   struct vt_output_t *output;
+
   wl_list_for_each(output, &c->outputs, link_global) {
     vt_comp_schedule_repaint(c, output);
     root_w += output->logical_width;
@@ -1339,6 +1420,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
 
   struct vt_scene_node_t *root_node =
       vt_scene_node_create_rect(c, 0, 0, root_w, root_h, 0x181818);
+
   if (!root_node) {
     VT_ERROR(c->log, "Failed to create root scene node.");
     return false;
@@ -1347,6 +1429,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   root_node->type = VT_SCENE_NODE_ROOT;
 
   c->scene = vt_scene_create(c->renderer, root_node);
+
   if (!c->scene) {
     VT_ERROR(c->log, "Failed to create scene.");
     return false;
@@ -1357,6 +1440,7 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   if (!c->have_proto_dmabuf) {
     VT_WARN(c->log, "Running vortex without support for linux-dmabuf protocol");
   }
+
   if (!c->have_proto_dmabuf_explicit_sync) {
     VT_WARN(c->log, "Running vortex without support for "
                     "linux-dmabuf-explicit-sync protocol");
@@ -1369,7 +1453,8 @@ bool vt_comp_init(struct vt_compositor_t *c, int argc, char **argv) {
   signal(SIGILL, _sig_handler);
   signal(SIGBUS, _sig_handler);
 
-  if (flag_vals.ready_fd >= 0 && !_vt_comp_notify_ready(c, flag_vals.ready_fd)) {
+  if (flag_vals.ready_fd >= 0 &&
+      !_vt_comp_notify_ready(c, flag_vals.ready_fd)) {
     vt_comp_terminate(c);
     return false;
   }
@@ -1397,6 +1482,7 @@ void vt_comp_run(struct vt_compositor_t *c) {
 
   c->running = true;
   VT_TRACE(c->log, "Entering main event loop...");
+
   while (c->running) {
     vt_util_arena_reset(&c->frame_arena);
 
@@ -1409,6 +1495,7 @@ void vt_comp_run(struct vt_compositor_t *c) {
 
   if (sig_term)
     wl_event_source_remove(sig_term);
+
   if (sig_int)
     wl_event_source_remove(sig_int);
 }
@@ -1433,6 +1520,7 @@ bool vt_comp_terminate(struct vt_compositor_t *c) {
     c->input_backend->impl.terminate(c->input_backend);
 
   bool success = true;
+
   if (c->backend && c->backend->impl.terminate &&
       !c->backend->impl.terminate(c->backend)) {
     VT_ERROR(c->log, "Failed to terminate backend");
@@ -1473,6 +1561,7 @@ bool vt_comp_terminate(struct vt_compositor_t *c) {
 void vt_comp_schedule_repaint(struct vt_compositor_t *c,
                               struct vt_output_t     *output) {
   VT_PROFILE_SCOPE();
+
   if (!c || !output || !c->backend || !c->wl.evloop)
     return;
 
@@ -1494,6 +1583,7 @@ void vt_comp_schedule_repaint(struct vt_compositor_t *c,
 void vt_comp_schedule_cursor_commit(struct vt_compositor_t *c,
                                     struct vt_output_t     *output) {
   VT_PROFILE_SCOPE();
+
   if (!c || !output || !c->backend || !c->wl.evloop)
     return;
 
@@ -1507,8 +1597,9 @@ void vt_comp_schedule_cursor_commit(struct vt_compositor_t *c,
 }
 
 bool vt_comp_repaint_scene(struct vt_compositor_t *c,
-                            struct vt_output_t *output) {
+                           struct vt_output_t     *output) {
   VT_PROFILE_SCOPE();
+
   if (!c || !output || !c->backend || !c->renderer || !c->scene)
     return false;
 

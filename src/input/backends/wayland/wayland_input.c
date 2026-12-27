@@ -20,11 +20,11 @@
  * SOFTWARE.
  */
 
+#include "relative-pointer-unstable-v1-client-protocol.h"
 #include "src/core/output.h"
 #include "src/core/profiling.h"
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
-#include "relative-pointer-unstable-v1-client-protocol.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/relative_pointer.h"
 #include <string.h>
@@ -38,33 +38,35 @@
 #define _SUBSYS_NAME "INPUT/WL"
 
 struct vt_input_backend_wl_t {
-  struct wl_seat         *wl_seat;
-  struct wl_keyboard     *wl_keyboard;
-  struct wl_pointer      *wl_pointer;
-  struct wl_touch        *wl_touch;
-  struct wl_registry     *registry;
+  struct wl_seat                         *wl_seat;
+  struct wl_keyboard                     *wl_keyboard;
+  struct wl_pointer                      *wl_pointer;
+  struct wl_touch                        *wl_touch;
+  struct wl_registry                     *registry;
   struct zwp_relative_pointer_manager_v1 *relative_manager;
   struct zwp_relative_pointer_v1         *relative_pointer;
-  struct xkb_context     *kb_context;
-  struct vt_compositor_t *comp;
+  struct xkb_context                     *kb_context;
+  struct vt_compositor_t                 *comp;
 
   struct vt_pointer_axis_event_t pending_axis;
   bool                           axis_pending;
-  struct vt_output_t *pointer_output;
+  struct vt_output_t            *pointer_output;
 };
 
-static void _wl_relative_motion(void *data,
+static void _wl_relative_motion(void                           *data,
                                 struct zwp_relative_pointer_v1 *relative,
-                                uint32_t time_hi, uint32_t time_lo, wl_fixed_t dx,
-                                wl_fixed_t dy, wl_fixed_t raw_dx,
+                                uint32_t time_hi, uint32_t time_lo,
+                                wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t raw_dx,
                                 wl_fixed_t raw_dy);
 
-static void _wl_relative_registry_global(void *data, struct wl_registry *registry,
+static void _wl_relative_registry_global(void               *data,
+                                         struct wl_registry *registry,
                                          uint32_t name, const char *interface,
                                          uint32_t version);
 
-static void _wl_relative_registry_remove(void *data, struct wl_registry *registry,
-                                         uint32_t name);
+static void _wl_relative_registry_remove(void               *data,
+                                         struct wl_registry *registry,
+                                         uint32_t            name);
 
 static void _wl_keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard,
                                 uint32_t format, int fd, uint32_t size);
@@ -122,32 +124,35 @@ static void _wl_pointer_axis_relative_direction(void              *data,
                                                 uint32_t           axis,
                                                 uint32_t           direction);
 
-static void _wl_relative_motion(void *data,
+static void _wl_relative_motion(void                           *data,
                                 struct zwp_relative_pointer_v1 *relative,
-                                uint32_t time_hi, uint32_t time_lo, wl_fixed_t dx,
-                                wl_fixed_t dy, wl_fixed_t raw_dx,
+                                uint32_t time_hi, uint32_t time_lo,
+                                wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t raw_dx,
                                 wl_fixed_t raw_dy) {
   (void)relative;
   struct vt_input_backend_wl_t *wl = data;
   vt_proto_idle_notify_activity(wl->comp->seat);
   vt_proto_relative_pointer_motion(wl->comp->seat,
-                                    ((uint64_t)time_hi << 32) | time_lo,
-                                    dx, dy, raw_dx, raw_dy);
+                                   ((uint64_t)time_hi << 32) | time_lo, dx, dy,
+                                   raw_dx, raw_dy);
 }
 
-static void _wl_relative_registry_global(void *data, struct wl_registry *registry,
+static void _wl_relative_registry_global(void               *data,
+                                         struct wl_registry *registry,
                                          uint32_t name, const char *interface,
                                          uint32_t version) {
   (void)version;
   struct vt_input_backend_wl_t *wl = data;
+
   if (!wl->relative_manager &&
       !strcmp(interface, zwp_relative_pointer_manager_v1_interface.name))
     wl->relative_manager = wl_registry_bind(
         registry, name, &zwp_relative_pointer_manager_v1_interface, 1);
 }
 
-static void _wl_relative_registry_remove(void *data, struct wl_registry *registry,
-                                         uint32_t name) {
+static void _wl_relative_registry_remove(void               *data,
+                                         struct wl_registry *registry,
+                                         uint32_t            name) {
   (void)data;
   (void)registry;
   (void)name;
@@ -158,20 +163,23 @@ static const struct wl_registry_listener relative_registry_listener = {
     .global_remove = _wl_relative_registry_remove,
 };
 
-static const struct zwp_relative_pointer_v1_listener relative_pointer_listener = {
-    .relative_motion = _wl_relative_motion,
+static const struct zwp_relative_pointer_v1_listener relative_pointer_listener =
+    {
+        .relative_motion = _wl_relative_motion,
 };
 
 void _wl_keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard,
                          uint32_t format, int fd, uint32_t size) {
   (void)wl_keyboard;
   struct vt_input_backend_wl_t *wl = data;
+
   if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
     close(fd);
     return;
   }
 
   char *map_str = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+
   if (map_str == MAP_FAILED) {
     close(fd);
     return;
@@ -187,14 +195,17 @@ void _wl_keyboard_keymap(void *data, struct wl_keyboard *wl_keyboard,
     return;
 
   struct xkb_state *state = xkb_state_new(keymap);
+
   if (!state) {
     xkb_keymap_unref(keymap);
     return;
   }
 
   struct vt_input_backend_t *ibackend = wl->comp->input_backend;
+
   if (ibackend->keymap)
     xkb_keymap_unref(ibackend->keymap);
+
   if (ibackend->kb_state)
     xkb_state_unref(ibackend->kb_state);
 
@@ -258,6 +269,7 @@ void _wl_keyboard_modifiers(void *data, struct wl_keyboard *wl_keyboard,
   (void)serial;
   struct vt_input_backend_wl_t *wl = data;
   struct vt_input_backend_t    *ibackend = wl->comp->input_backend;
+
   if (!ibackend->kb_state)
     return;
   xkb_state_update_mask(ibackend->kb_state, mods_depressed, mods_latched,
@@ -280,9 +292,12 @@ void _wl_pointer_motion(void *data, struct wl_pointer *wl_pointer,
   (void)wl_pointer;
 
   struct vt_output_t *output = wl->pointer_output;
+
   if (output && output->user_data) {
-    double x = output->x + wl_fixed_to_double(surface_x) / output->pixels_per_logical_x;
-    double y = output->y + wl_fixed_to_double(surface_y) / output->pixels_per_logical_y;
+    double x = output->x +
+               wl_fixed_to_double(surface_x) / output->pixels_per_logical_x;
+    double y = output->y +
+               wl_fixed_to_double(surface_y) / output->pixels_per_logical_y;
     vt_seat_handle_pointer_motion(wl->comp->seat, x, y, time);
   }
 }
@@ -306,6 +321,7 @@ void _wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
   struct vt_input_backend_wl_t *wl = data;
   wl->pointer_output = NULL;
   struct vt_output_t *output;
+
   wl_list_for_each(output, &wl->comp->outputs, link_global) {
     if (output->native_window == surface) {
       wl->pointer_output = output;
@@ -320,6 +336,7 @@ void _wl_pointer_enter(void *data, struct wl_pointer *wl_pointer,
 
 static void _wl_pointer_flush_axis(struct vt_input_backend_wl_t *wl) {
   VT_PROFILE_SCOPE();
+
   if (!wl->axis_pending)
     return;
   vt_seat_handle_pointer_axis(wl->comp->seat, &wl->pending_axis);
@@ -344,6 +361,7 @@ void _wl_pointer_axis(void *data, struct wl_pointer *wl_pointer, uint32_t time,
                       uint32_t axis, wl_fixed_t value) {
   VT_PROFILE_SCOPE();
   struct vt_input_backend_wl_t *wl = data;
+
   if (axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL)
     return;
 
@@ -380,6 +398,7 @@ void _wl_pointer_axis_stop(void *data, struct wl_pointer *wl_pointer,
   VT_PROFILE_SCOPE();
   struct vt_input_backend_wl_t *wl = data;
   (void)wl_pointer;
+
   if (axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL)
     return;
   wl->pending_axis.axes[axis].time = time;
@@ -392,6 +411,7 @@ void _wl_pointer_axis_discrete(void *data, struct wl_pointer *wl_pointer,
   VT_PROFILE_SCOPE();
   struct vt_input_backend_wl_t *wl = data;
   (void)wl_pointer;
+
   if (axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL)
     return;
   wl->pending_axis.axes[axis].discrete = discrete;
@@ -404,6 +424,7 @@ void _wl_pointer_axis_value120(void *data, struct wl_pointer *wl_pointer,
   VT_PROFILE_SCOPE();
   struct vt_input_backend_wl_t *wl = data;
   (void)wl_pointer;
+
   if (axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL)
     return;
   wl->pending_axis.axes[axis].value120 = value120;
@@ -417,6 +438,7 @@ void _wl_pointer_axis_relative_direction(void              *data,
   VT_PROFILE_SCOPE();
   struct vt_input_backend_wl_t *wl = data;
   (void)wl_pointer;
+
   if (axis > WL_POINTER_AXIS_HORIZONTAL_SCROLL)
     return;
   wl->pending_axis.axes[axis].direction = direction;
@@ -455,11 +477,13 @@ bool input_backend_init_wl(struct vt_input_backend_t *backend,
   backend->user_data =
       VT_ALLOC(backend->comp, sizeof(struct vt_input_backend_wl_t));
   struct vt_input_backend_wl_t *wl = backend->user_data;
+
   if (!wl)
     return false;
   memset(wl, 0, sizeof(*wl));
   wl->comp = backend->comp;
   wl->kb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+
   if (!wl->kb_context)
     return false;
   wl->comp->input_backend->kb_context = wl->kb_context;
@@ -485,6 +509,7 @@ bool input_backend_init_wl(struct vt_input_backend_t *backend,
   if (wl->relative_manager) {
     wl->relative_pointer = zwp_relative_pointer_manager_v1_get_relative_pointer(
         wl->relative_manager, wl->wl_pointer);
+
     if (!wl->relative_pointer || !vt_proto_relative_pointer_init(backend->comp))
       return false;
 
@@ -500,6 +525,7 @@ bool input_backend_terminate_wl(struct vt_input_backend_t *backend) {
   if (!backend || !backend->user_data)
     return false;
   struct vt_input_backend_wl_t *wl = backend->user_data;
+
   if (wl->relative_pointer)
     zwp_relative_pointer_v1_destroy(wl->relative_pointer);
 
@@ -513,6 +539,7 @@ bool input_backend_terminate_wl(struct vt_input_backend_t *backend) {
     wl_keyboard_destroy(wl->wl_keyboard);
     wl->wl_keyboard = NULL;
   }
+
   if (wl->wl_pointer) {
     wl_pointer_destroy(wl->wl_pointer);
     wl->wl_pointer = NULL;

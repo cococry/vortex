@@ -46,7 +46,7 @@ struct vt_drm_fb_layout_t {
 };
 
 struct vt_drm_framebuffer_t {
-  uint32_t id;
+  uint32_t                  id;
   struct vt_drm_fb_layout_t layout;
 
   struct vt_buffer_t *buf;
@@ -108,11 +108,11 @@ enum vt_drm_layer_role_t {
 
 /* allocation decisions; frame resources belong to vt_drm_layer_state_t. */
 struct vt_drm_layer_plan_t {
-  struct vt_box_t          src, dst;
-  struct liftoff_layer    *liftoff_layer;
-  enum vt_drm_layer_role_t role;
-  bool                     is_background;
-  bool                     composition_above, composition_below;
+  struct vt_box_t           src, dst;
+  struct liftoff_layer     *liftoff_layer;
+  enum vt_drm_layer_role_t  role;
+  bool                      is_background;
+  bool                      composition_above, composition_below;
   struct vt_drm_fb_layout_t fb_layout;
 };
 
@@ -151,9 +151,9 @@ struct vt_drm_kms_commit_t {
   bool event_pending;
   bool used_plane_plan, plane_plan_rejected;
 
-  int out_fence_fd;
+  int      out_fence_fd;
   uint32_t content_type;
-  bool content_type_set;
+  bool     content_type_set;
 
   bool                          cursor_submitted;
   struct vt_drm_cursor_image_t *cursor_image;
@@ -276,7 +276,8 @@ struct vt_drm_output_state_t {
   struct wl_array current_layers;
   struct wl_array pending_layers;
   struct wl_array frame_layers;
-  /* Framebuffer candidates in back-to-front order. Liftoff pointers are borrowed. */
+  /* Framebuffer candidates in back-to-front order. Liftoff pointers are
+   * borrowed. */
   struct wl_array layer_plan;
   /* Renderer/plane intersection shared by feedback and layer testing. */
   struct wl_array                   scanout_formats;
@@ -300,9 +301,9 @@ struct vt_drm_output_state_t {
   uint32_t                flip_probe_start_ms;
   int                     flip_probe_writer_fd;
 
-  bool needs_modeset;
-  bool flip_inflight;
-  bool presentation_vsync;
+  bool     needs_modeset;
+  bool     flip_inflight;
+  bool     presentation_vsync;
   uint64_t presentation_sequence;
 
   // kernel flip timestamps, summarized at teardown

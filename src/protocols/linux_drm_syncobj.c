@@ -103,6 +103,7 @@ static void _timeline_unref(struct vt_drm_syncobj_timeline_t **tl_ptr) {
   VT_PROFILE_SCOPE();
   struct vt_drm_syncobj_timeline_t *tl = *tl_ptr;
   *tl_ptr = NULL;
+
   if (!tl || --tl->refcount != 0)
     return;
 
@@ -134,14 +135,17 @@ static int _timeline_export_sync_file(struct vt_drm_syncobj_timeline_t *tl,
                                       uint64_t                          point) {
   VT_PROFILE_SCOPE();
   uint32_t tmp;
+
   if (drmSyncobjCreate(tl->drm_fd, 0, &tmp) != 0)
     return -1;
 
   // exports happen at draw time: a pending point stalls the composite
   _proto.stats.exported++;
+
   if (!_timeline_point_signaled(tl, point))
     _proto.stats.exported_pending++;
   int fd = -1;
+
   if (drmSyncobjTransfer(tl->drm_fd, tmp, 0, tl->handle, point, 0) != 0 ||
       drmSyncobjExportSyncFile(tl->drm_fd, tmp, &fd) != 0)
     fd = -1;
@@ -154,6 +158,7 @@ static bool _timeline_import_sync_file(struct vt_drm_syncobj_timeline_t *tl,
                                        uint64_t point, int sync_file_fd) {
   VT_PROFILE_SCOPE();
   uint32_t tmp;
+
   if (drmSyncobjCreate(tl->drm_fd, 0, &tmp) != 0)
     return false;
 
@@ -170,6 +175,7 @@ static void _timeline_signal(struct vt_drm_syncobj_timeline_t *tl,
   VT_PROFILE_SCOPE();
   _proto.stats.release_signaled++;
   uint32_t handle = tl->handle;
+
   if (drmSyncobjTimelineSignal(tl->drm_fd, &handle, &point, 1) != 0)
     VT_ERROR(_proto.comp->log,
              "Failed to signal timeline point %" PRIu64 ": %s", point,
@@ -191,6 +197,7 @@ static bool _release_needs_fence(struct vt_buffer_release_t *base) {
 static void _release_mark_signaled(struct vt_drm_syncobj_release_t *rel) {
   VT_PROFILE_SCOPE();
   struct vt_drm_syncobj_release_t *other;
+
   wl_list_for_each(other, &rel->timeline->releases, link) {
     if (other != rel && other->point < rel->point) {
       _proto.stats.release_early++;
@@ -257,6 +264,7 @@ static int _acquire_export(struct vt_buffer_acquire_source_t *base) {
   struct vt_drm_syncobj_acquire_t *acq = wl_container_of(base, acq, base);
 
   int fd = _timeline_export_sync_file(acq->timeline, acq->point);
+
   if (fd < 0)
     VT_ERROR(_proto.comp->log,
              "Failed to export acquire point %" PRIu64 " as sync_file.",
@@ -273,8 +281,10 @@ static void _acquire_destroy(struct vt_buffer_acquire_source_t *base) {
 
 static void _waiter_finish(struct vt_drm_syncobj_acquire_waiter_t *w) {
   VT_PROFILE_SCOPE();
+
   if (w->source)
     wl_event_source_remove(w->source);
+
   if (w->event_fd >= 0)
     close(w->event_fd);
   free(w);
@@ -308,6 +318,7 @@ static bool _acquire_attach(struct vt_content_update_t       *cu,
                             uint64_t                          point) {
   VT_PROFILE_SCOPE();
   struct vt_drm_syncobj_acquire_t *acq = calloc(1, sizeof(*acq));
+
   if (!acq)
     return false;
 
@@ -324,6 +335,7 @@ static bool _acquire_attach(struct vt_content_update_t       *cu,
     return true;
 
   struct vt_drm_syncobj_acquire_waiter_t *w = calloc(1, sizeof(*w));
+
   if (!w)
     return false;
 
@@ -343,6 +355,7 @@ static bool _acquire_attach(struct vt_content_update_t       *cu,
 
   w->source = wl_event_loop_add_fd(_proto.comp->wl.evloop, w->event_fd,
                                    WL_EVENT_READABLE, _waiter_handle_ready, w);
+
   if (!w->source) {
     _waiter_finish(w);
     return false;
@@ -375,6 +388,7 @@ static bool _addon_validate_commit(struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
   struct vt_linux_drm_syncobj_v1_surface_state_t *s =
       surf->proto_state.linux_drm_syncobj_v1;
+
   if (!s || !s->res)
     return true;
 
@@ -393,6 +407,7 @@ static bool _addon_validate_commit(struct vt_surface_t *surf) {
     return _post_surface_error(
         s, WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_ACQUIRE_POINT,
         "buffer attached without an acquire point");
+
   if (!s->release_timeline)
     return _post_surface_error(
         s, WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_RELEASE_POINT,
@@ -405,6 +420,7 @@ static bool _addon_validate_commit(struct vt_surface_t *surf) {
         "acquire point must be lower than release point on one timeline");
 
   struct vt_dmabuf_attr_t attr;
+
   if (!vt_buffer_get_dmabuf(surf->pending.buf, &attr))
     return _post_surface_error(
         s, WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_UNSUPPORTED_BUFFER,
@@ -418,12 +434,14 @@ static bool _addon_commit(struct vt_surface_t        *surf,
   VT_PROFILE_SCOPE();
   struct vt_linux_drm_syncobj_v1_surface_state_t *s =
       surf->proto_state.linux_drm_syncobj_v1;
+
   if (!s || !s->acquire_timeline)
     return true;
 
   // validated: both points are set and a dmabuf is attached
   _proto.stats.commits++;
   struct vt_drm_syncobj_release_t *rel = calloc(1, sizeof(*rel));
+
   if (!rel) {
     _state_clear_points(s);
     return false;
@@ -439,6 +457,7 @@ static bool _addon_commit(struct vt_surface_t        *surf,
   cu->state.buffer_release = &rel->base;
 
   bool ok = _acquire_attach(cu, s->acquire_timeline, s->acquire_point);
+
   if (!ok)
     VT_ERROR(surf->comp->log, "Failed to attach acquire point to commit.");
 
@@ -484,6 +503,7 @@ static void _surface_set_point(struct wl_resource *resource,
   VT_PROFILE_SCOPE();
   struct vt_linux_drm_syncobj_v1_surface_state_t *s =
       wl_resource_get_user_data(resource);
+
   if (!s) {
     wl_resource_post_error(resource,
                            WP_LINUX_DRM_SYNCOBJ_SURFACE_V1_ERROR_NO_SURFACE,
@@ -500,6 +520,7 @@ static void _surface_set_point(struct wl_resource *resource,
   *slot = _timeline_ref(tl);
 
   uint64_t point = ((uint64_t)hi << 32) | lo;
+
   if (acquire)
     s->acquire_point = point;
   else
@@ -533,6 +554,7 @@ static const struct wp_linux_drm_syncobj_surface_v1_interface _surface_impl = {
 static void _surface_handle_resource_destroy(struct wl_resource *resource) {
   struct vt_linux_drm_syncobj_v1_surface_state_t *s =
       wl_resource_get_user_data(resource);
+
   if (!s)
     return;
 
@@ -581,8 +603,10 @@ static void _manager_get_surface(struct wl_client   *client,
   struct wl_resource                             *res =
       wl_resource_create(client, &wp_linux_drm_syncobj_surface_v1_interface,
                          wl_resource_get_version(resource), id);
+
   if (!s || !res) {
     free(s);
+
     if (res)
       wl_resource_destroy(res);
     VT_WL_OUT_OF_MEMORY(_proto.comp, client);
@@ -603,6 +627,7 @@ static void _manager_import_timeline(struct wl_client   *client,
                                      struct wl_resource *resource, uint32_t id,
                                      int32_t fd) {
   struct vt_drm_syncobj_timeline_t *tl = calloc(1, sizeof(*tl));
+
   if (!tl) {
     close(fd);
     VT_WL_OUT_OF_MEMORY(_proto.comp, client);
@@ -627,6 +652,7 @@ static void _manager_import_timeline(struct wl_client   *client,
   struct wl_resource *res =
       wl_resource_create(client, &wp_linux_drm_syncobj_timeline_v1_interface,
                          wl_resource_get_version(resource), id);
+
   if (!res) {
     _timeline_unref(&tl);
     VT_WL_OUT_OF_MEMORY(_proto.comp, client);
@@ -648,6 +674,7 @@ static void _manager_bind(struct wl_client *client, void *data,
   (void)data;
   struct wl_resource *res = wl_resource_create(
       client, &wp_linux_drm_syncobj_manager_v1_interface, version, id);
+
   if (!res) {
     VT_WL_OUT_OF_MEMORY(_proto.comp, client);
     return;
@@ -665,6 +692,7 @@ static void _manager_bind(struct wl_client *client, void *data,
 bool vt_proto_linux_drm_syncobj_v1_init(struct vt_compositor_t *comp,
                                         int                     drm_fd) {
   uint64_t cap = 0;
+
   if (drmGetCap(drm_fd, DRM_CAP_SYNCOBJ_TIMELINE, &cap) != 0 || !cap) {
     VT_TRACE(comp->log, "DRM device lacks timeline syncobjs, not advertising "
                         "linux-drm-syncobj-v1.");

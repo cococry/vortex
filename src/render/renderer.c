@@ -21,9 +21,9 @@
  */
 
 #include "renderer.h"
-#include <runara/runara.h>
 #include "config.h"
 #include "core/util.h"
+#include <runara/runara.h>
 
 #if VT_HAS_OPENGL
 #include "gl/egl_gl.h"
@@ -45,9 +45,11 @@ bool vt_renderer_defer_clear(struct vt_renderer_t *r) {
   r->clear_region_valid = true;
   pixman_region32_init(&r->remaining_clear);
   struct rn_damage_rect_t repair;
+
   for (size_t i = 0; rn_get_frame_damage_rect(r->runara, i, &repair); i++) {
     if (!pixman_region32_union_rect(&r->remaining_clear, &r->remaining_clear,
-                                    repair.x, repair.y, repair.width, repair.height)) {
+                                    repair.x, repair.y, repair.width,
+                                    repair.height)) {
       r->clear_region_valid = false;
       break;
     }
@@ -56,7 +58,8 @@ bool vt_renderer_defer_clear(struct vt_renderer_t *r) {
   return true;
 }
 
-void vt_renderer_cover_clear(struct vt_renderer_t *r, const struct vt_box_t *dst) {
+void vt_renderer_cover_clear(struct vt_renderer_t  *r,
+                             const struct vt_box_t *dst) {
   if (!r->deferred_clear || !r->clear_region_valid ||
       !pixman_region32_not_empty(&r->remaining_clear))
     return;
@@ -64,7 +67,7 @@ void vt_renderer_cover_clear(struct vt_renderer_t *r, const struct vt_box_t *dst
   pixman_region32_t drawn;
   pixman_region32_init_rect(&drawn, dst->x, dst->y, dst->width, dst->height);
   r->clear_region_valid = pixman_region32_subtract(&r->remaining_clear,
-                                                  &r->remaining_clear, &drawn);
+                                                   &r->remaining_clear, &drawn);
   pixman_region32_fini(&drawn);
 }
 
@@ -72,7 +75,8 @@ bool vt_renderer_finish_clear(struct vt_renderer_t *r) {
   if (!r->deferred_clear)
     return false;
 
-  bool needed = !r->clear_region_valid || pixman_region32_not_empty(&r->remaining_clear);
+  bool needed =
+      !r->clear_region_valid || pixman_region32_not_empty(&r->remaining_clear);
   pixman_region32_fini(&r->remaining_clear);
   r->deferred_clear = false;
   return needed;
@@ -105,7 +109,8 @@ void vt_renderer_implement(struct vt_renderer_t       *renderer,
         .end_frame = renderer_end_frame_egl,
         .destroy = renderer_destroy_egl};
     VT_INFO(renderer->comp->log,
-            "Implemented OpenGL renderer (Runara %s, OpenGL 3.3 backend).", VT_RUNARA_VERSION);
+            "Implemented OpenGL renderer (Runara %s, OpenGL 3.3 backend).",
+            VT_RUNARA_VERSION);
   }
 #endif
 #if VT_HAS_VULKAN
@@ -135,7 +140,8 @@ void vt_renderer_implement(struct vt_renderer_t       *renderer,
         .end_frame = renderer_end_frame_vk,
         .destroy = renderer_destroy_vk};
     VT_INFO(renderer->comp->log,
-            "Implemented Vulkan renderer (Runara %s, Vulkan backend).", VT_RUNARA_VERSION);
+            "Implemented Vulkan renderer (Runara %s, Vulkan backend).",
+            VT_RUNARA_VERSION);
   }
 #elif !VT_HAS_OPENGL
 #error "No renderer is enabled."
@@ -152,6 +158,7 @@ bool vt_renderer_try_fallback(struct vt_renderer_t *renderer,
   VT_INFO(c->log,
           "Primary renderer failed to initialize, trying secondary options.");
   // Try all other built renderers
+
   for (enum vt_rendering_backend_t try = VT_RENDERING_BACKEND_EGL_OPENGL;
        try < VT_RENDERING_BACKEND_VULKAN; try++) {
     if (try == backend->comp->renderer->rendering_backend) {
@@ -159,6 +166,7 @@ bool vt_renderer_try_fallback(struct vt_renderer_t *renderer,
     }
     // Try again with different backend
     vt_renderer_implement(backend->comp->renderer, try);
+
     if (!backend->comp->renderer->impl.init(
             c->backend, c->backend->comp->renderer, backend_handle)) {
       log_fatal(c->log, "All available renderers failed to initialize.");

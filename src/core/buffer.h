@@ -111,7 +111,7 @@ vt_buffer_create(struct vt_compositor_t *comp, uint32_t width, uint32_t height,
                  const struct vt_buffer_implementation_t *impl);
 
 struct vt_buffer_t *vt_buffer_create_single_pixel(struct vt_compositor_t *comp,
-                                                   uint32_t argb, bool opaque);
+                                                  uint32_t argb, bool opaque);
 
 struct vt_buffer_t *vt_buffer_ref(struct vt_buffer_t *buf);
 

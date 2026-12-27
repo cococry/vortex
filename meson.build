@@ -37,6 +37,7 @@ project(
 
 sink_backends = get_option('backends')
 renderers = get_option('renderers')
+shell = get_option('shell')
 realtime = host_machine.system() == 'linux' and get_option('realtime')
 
 build_drm = sink_backends in ['drm', 'all']
@@ -87,7 +88,7 @@ runara_backends = renderers
 
 runara_sp = subproject(
   'runara',
-  version: '>=5.7.0',
+  version: '>=5.8.0',
   default_options: [
     'backends=' + runara_backends,
     'examples=false',
@@ -107,11 +108,15 @@ runara_dep = runara_sp.get_variable('runara_dep')
 
 vortex_client_sp = subproject(
   'vortex-client',
-  version: '>=0.5.1',
-  default_options: ['default_library=shared'],
+  version: '>=0.8.0',
+  default_options: ['default_library=shared', 'modules=render'],
 )
 vortex_client_dep = vortex_client_sp.get_variable('vortex_client_dep')
 vortex_client_lib = vortex_client_sp.get_variable('vortex_client_lib')
+
+if shell == 'composited' and vortex_client_sp.get_variable('client_modules').length() == 0
+  error('The composited shell requires the render module. Reconfigure with -Dvortex-client:modules=render')
+endif
 
 if host_machine.system() == 'linux' and not meson.is_cross_build() and vortex_client_lib.full_path().endswith('.so')
   meson.add_install_script(
@@ -685,6 +690,7 @@ subdir('shell')
 executable(
   'vortex',
   shell_sources,
+  include_directories: vortex_inc,
   dependencies: shell_deps,
   install: true,
 )
@@ -711,6 +717,7 @@ summary(
   {
     'Sink backends': sink_backends,
     'GPU renderers': renderers,
+    'Shell': shell,
     'OpenGL': build_opengl,
     'Vulkan': build_vulkan,
     'Real-time scheduling': realtime,

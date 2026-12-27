@@ -34,7 +34,8 @@ bool vt_proto_keyboard_shortcuts_inhibit_active(struct vt_seat_t *seat);
 
 bool vt_proto_keyboard_shortcuts_inhibit_toggle(struct vt_seat_t *seat);
 
-void vt_proto_keyboard_shortcuts_inhibit_focus(struct vt_seat_t *seat,
-                                                struct vt_surface_t *old);
+void vt_proto_keyboard_shortcuts_inhibit_focus(struct vt_seat_t    *seat,
+                                               struct vt_surface_t *old);
 
-void vt_proto_keyboard_shortcuts_inhibit_surface_destroy(struct vt_surface_t *surf);
+void vt_proto_keyboard_shortcuts_inhibit_surface_destroy(
+    struct vt_surface_t *surf);

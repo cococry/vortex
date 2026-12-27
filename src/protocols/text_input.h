@@ -31,11 +31,12 @@ struct vt_seat_t;
 
 bool vt_proto_text_input_init(struct vt_compositor_t *comp);
 
-void vt_proto_text_input_focus(struct vt_seat_t *seat, struct vt_surface_t *surf);
+void vt_proto_text_input_focus(struct vt_seat_t    *seat,
+                               struct vt_surface_t *surf);
 
 void vt_proto_text_input_surface_commit(struct vt_surface_t *surf);
 
 void vt_proto_text_input_finish(struct vt_seat_t *seat);
 
 bool vt_proto_text_input_key(struct vt_seat_t *seat, uint32_t keycode,
-                              uint32_t state);
+                             uint32_t state);

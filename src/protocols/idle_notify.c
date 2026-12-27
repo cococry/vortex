@@ -22,8 +22,8 @@
 
 #define _POSIX_C_SOURCE 200809L
 #include "idle_notify.h"
-#include "idle_inhibit.h"
 #include "ext-idle-notify-v1-server-protocol.h"
+#include "idle_inhibit.h"
 #include "src/core/core_types.h"
 
 #include <limits.h>
@@ -32,42 +32,43 @@
 #include <wayland-server.h>
 
 struct vt_idle_notification_t {
-  struct wl_resource      *res;
-  struct vt_seat_t        *seat;
-  struct wl_list           link;
-  struct wl_event_source  *timer;
-  uint64_t                 created;
-  uint32_t                 timeout;
-  bool                     input_only;
+  struct wl_resource     *res;
+  struct vt_seat_t       *seat;
+  struct wl_list          link;
+  struct wl_event_source *timer;
+  uint64_t                created;
+  uint32_t                timeout;
+  bool                    input_only;
 };
 
 static uint64_t _idle_notify_now(void);
 
-static void _idle_notify_destroy(struct wl_client *client,
-                                  struct wl_resource *res);
+static void _idle_notify_destroy(struct wl_client   *client,
+                                 struct wl_resource *res);
 
 static void _idle_notify_unbind(struct wl_resource *res);
 
 static void _idle_notify_arm(struct vt_idle_notification_t *notification,
-                             uint64_t remaining);
+                             uint64_t                       remaining);
 
 static int _idle_notify_timer(void *data);
 
 static void _idle_notify_recheck(void *data);
 
-static void _idle_notify_create(struct wl_client *client, struct wl_resource *res,
-                                uint32_t id, uint32_t timeout,
+static void _idle_notify_create(struct wl_client   *client,
+                                struct wl_resource *res, uint32_t id,
+                                uint32_t            timeout,
                                 struct wl_resource *seat_resource,
-                                bool input_only);
+                                bool                input_only);
 
 static void _idle_notify_get(struct wl_client *client, struct wl_resource *res,
                              uint32_t id, uint32_t timeout,
                              struct wl_resource *seat_resource);
 
 #ifdef EXT_IDLE_NOTIFIER_V1_GET_INPUT_IDLE_NOTIFICATION_SINCE_VERSION
-static void _idle_notify_get_input(struct wl_client *client,
+static void _idle_notify_get_input(struct wl_client   *client,
                                    struct wl_resource *res, uint32_t id,
-                                   uint32_t timeout,
+                                   uint32_t            timeout,
                                    struct wl_resource *seat_resource);
 #endif
 
@@ -92,14 +93,15 @@ static uint64_t _idle_notify_now(void) {
   return (uint64_t)time.tv_sec * 1000 + time.tv_nsec / 1000000;
 }
 
-static void _idle_notify_destroy(struct wl_client *client,
-                                  struct wl_resource *res) {
+static void _idle_notify_destroy(struct wl_client   *client,
+                                 struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
 
 static void _idle_notify_unbind(struct wl_resource *res) {
   struct vt_idle_notification_t *notification = wl_resource_get_user_data(res);
+
   if (!notification)
     return;
 
@@ -109,9 +111,10 @@ static void _idle_notify_unbind(struct wl_resource *res) {
 }
 
 static void _idle_notify_arm(struct vt_idle_notification_t *notification,
-                             uint64_t remaining) {
+                             uint64_t                       remaining) {
   /* zero disarms the timer, so send immediate notifications on the next tick */
   int delay = VT_MIN(VT_MAX(remaining, 1), INT_MAX);
+
   if (wl_event_source_timer_update(notification->timer, delay) < 0)
     wl_client_post_implementation_error(
         wl_resource_get_client(notification->res), "could not arm idle timer");
@@ -119,10 +122,11 @@ static void _idle_notify_arm(struct vt_idle_notification_t *notification,
 
 static int _idle_notify_timer(void *data) {
   struct vt_idle_notification_t *notification = data;
-  struct vt_seat_t *seat = notification->seat;
-  uint64_t now = _idle_notify_now();
+  struct vt_seat_t              *seat = notification->seat;
+  uint64_t                       now = _idle_notify_now();
   uint64_t last = VT_MAX(seat->idle.last_activity, notification->created);
   uint64_t elapsed = now - last;
+
   if (elapsed < notification->timeout) {
     _idle_notify_arm(notification, notification->timeout - elapsed);
     return 0;
@@ -144,15 +148,19 @@ static int _idle_notify_timer(void *data) {
 static void _idle_notify_recheck(void *data) {
   struct vt_seat_t *seat = data;
   seat->idle.recheck = NULL;
-  if (wl_list_empty(&seat->idle.inhibited) || vt_proto_idle_inhibit_active(seat->comp))
+
+  if (wl_list_empty(&seat->idle.inhibited) ||
+      vt_proto_idle_inhibit_active(seat->comp))
     return;
 
-  uint64_t now = _idle_notify_now();
+  uint64_t                       now = _idle_notify_now();
   struct vt_idle_notification_t *notification, *tmp;
+
   wl_list_for_each_safe(notification, tmp, &seat->idle.inhibited, link) {
     uint64_t last = VT_MAX(seat->idle.last_activity, notification->created);
     uint64_t elapsed = now - last;
     wl_list_remove(&notification->link);
+
     if (elapsed < notification->timeout) {
       wl_list_insert(&seat->idle.waiting, &notification->link);
       _idle_notify_arm(notification, notification->timeout - elapsed);
@@ -163,33 +171,39 @@ static void _idle_notify_recheck(void *data) {
   }
 }
 
-static void _idle_notify_create(struct wl_client *client, struct wl_resource *res,
-                                uint32_t id, uint32_t timeout,
+static void _idle_notify_create(struct wl_client   *client,
+                                struct wl_resource *res, uint32_t id,
+                                uint32_t            timeout,
                                 struct wl_resource *seat_resource,
-                                bool input_only) {
-  struct wl_resource *notification_res = wl_resource_create(
-      client, &ext_idle_notification_v1_interface, wl_resource_get_version(res),
-      id);
+                                bool                input_only) {
+  struct wl_resource *notification_res =
+      wl_resource_create(client, &ext_idle_notification_v1_interface,
+                         wl_resource_get_version(res), id);
+
   if (!notification_res) {
     wl_resource_post_no_memory(res);
     return;
   }
 
   struct vt_seat_t *seat = wl_resource_get_user_data(seat_resource);
+
   if (!seat) {
     wl_resource_set_implementation(notification_res, &notification_impl, NULL,
                                    NULL);
     return;
   }
 
-  struct vt_idle_notification_t *notification = calloc(1, sizeof(*notification));
+  struct vt_idle_notification_t *notification =
+      calloc(1, sizeof(*notification));
+
   if (!notification) {
     wl_resource_post_no_memory(res);
     return;
   }
 
-  notification->timer = wl_event_loop_add_timer(seat->comp->wl.evloop,
-                                                _idle_notify_timer, notification);
+  notification->timer = wl_event_loop_add_timer(
+      seat->comp->wl.evloop, _idle_notify_timer, notification);
+
   if (!notification->timer) {
     free(notification);
     wl_resource_post_no_memory(res);
@@ -215,9 +229,9 @@ static void _idle_notify_get(struct wl_client *client, struct wl_resource *res,
 }
 
 #ifdef EXT_IDLE_NOTIFIER_V1_GET_INPUT_IDLE_NOTIFICATION_SINCE_VERSION
-static void _idle_notify_get_input(struct wl_client *client,
+static void _idle_notify_get_input(struct wl_client   *client,
                                    struct wl_resource *res, uint32_t id,
-                                   uint32_t timeout,
+                                   uint32_t            timeout,
                                    struct wl_resource *seat_resource) {
   _idle_notify_create(client, res, id, timeout, seat_resource, true);
 }
@@ -228,6 +242,7 @@ static void _idle_notify_bind(struct wl_client *client, void *data,
   (void)data;
   struct wl_resource *res =
       wl_resource_create(client, &ext_idle_notifier_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -242,8 +257,8 @@ bool vt_proto_idle_notify_init(struct vt_compositor_t *comp) {
 #else
   const int version = 1;
 #endif
-  return wl_global_create(comp->wl.dsp, &ext_idle_notifier_v1_interface, version,
-                          NULL, _idle_notify_bind) != NULL;
+  return wl_global_create(comp->wl.dsp, &ext_idle_notifier_v1_interface,
+                          version, NULL, _idle_notify_bind) != NULL;
 }
 
 void vt_proto_idle_notify_activity(struct vt_seat_t *seat) {
@@ -256,6 +271,7 @@ void vt_proto_idle_notify_activity(struct vt_seat_t *seat) {
   seat->idle.last_activity = _idle_notify_now();
 
   struct vt_idle_notification_t *notification, *tmp;
+
   wl_list_for_each_safe(notification, tmp, &seat->idle.idled, link) {
     wl_list_remove(&notification->link);
     wl_list_insert(&seat->idle.waiting, &notification->link);

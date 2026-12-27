@@ -52,12 +52,12 @@ static void _surface_release_stop_wait(struct vt_surface_release_t *group);
 static void _surface_release_callback_destroy(struct wl_resource *res);
 
 static void _surface_release_complete(struct vt_surface_release_t *group,
-                                       bool failed);
+                                      bool                         failed);
 
 static int _surface_release_fence_ready(int fd, uint32_t mask, void *data);
 
 static void _surface_release_finish(struct vt_buffer_release_t *release,
-                                    int fence_fd);
+                                    int                         fence_fd);
 
 static bool _surface_release_needs_fence(struct vt_buffer_release_t *release);
 
@@ -77,7 +77,8 @@ static void _surface_release_stop_wait(struct vt_surface_release_t *group) {
 }
 
 static void _surface_release_callback_destroy(struct wl_resource *res) {
-  struct vt_surface_release_callback_t *callback = wl_resource_get_user_data(res);
+  struct vt_surface_release_callback_t *callback =
+      wl_resource_get_user_data(res);
   struct vt_surface_release_t *group = callback->group;
   wl_list_remove(&callback->link);
   free(callback);
@@ -90,12 +91,13 @@ static void _surface_release_callback_destroy(struct wl_resource *res) {
 }
 
 static void _surface_release_complete(struct vt_surface_release_t *group,
-                                       bool failed) {
+                                      bool                         failed) {
   struct vt_surface_release_callback_t *callback, *tmp;
+
   wl_list_for_each_safe(callback, tmp, &group->callbacks, link) {
     if (failed)
-      wl_client_post_implementation_error(
-          wl_resource_get_client(callback->res), "could not wait for buffer release");
+      wl_client_post_implementation_error(wl_resource_get_client(callback->res),
+                                          "could not wait for buffer release");
     else
       wl_callback_send_done(callback->res, 0);
 
@@ -115,8 +117,9 @@ static int _surface_release_fence_ready(int fd, uint32_t mask, void *data) {
 }
 
 static void _surface_release_finish(struct vt_buffer_release_t *release,
-                                    int fence_fd) {
+                                    int                         fence_fd) {
   struct vt_surface_release_t *group = wl_container_of(release, group, release);
+
   if (group->explicit_release)
     vt_buffer_release_finish(group->explicit_release, fence_fd);
 
@@ -124,16 +127,19 @@ static void _surface_release_finish(struct vt_buffer_release_t *release,
     return;
 
   struct pollfd fence = {.fd = fence_fd, .events = POLLIN};
+
   if (fence_fd < 0 || (poll(&fence, 1, 0) > 0 && (fence.revents & POLLIN))) {
     _surface_release_complete(group, false);
     return;
   }
 
   group->fence_fd = fcntl(fence_fd, F_DUPFD_CLOEXEC, 0);
+
   if (group->fence_fd >= 0) {
     group->fence_source = wl_event_loop_add_fd(
         release->comp->wl.evloop, group->fence_fd, WL_EVENT_READABLE,
         _surface_release_fence_ready, group);
+
     if (group->fence_source) {
       vt_buffer_release_ref(release);
       return;
@@ -155,22 +161,25 @@ static bool _surface_release_needs_fence(struct vt_buffer_release_t *release) {
 static void _surface_release_destroy(struct vt_buffer_release_t *release) {
   struct vt_surface_release_t *group = wl_container_of(release, group, release);
   vt_proto_surface_release_clear(&group->callbacks);
+
   if (group->explicit_release)
     vt_buffer_release_unref(&group->explicit_release);
 
   free(group);
 }
 
-void vt_proto_surface_release_request(struct wl_client *client,
+void vt_proto_surface_release_request(struct wl_client   *client,
                                       struct wl_resource *res, uint32_t id) {
-  struct vt_surface_t *surf = wl_resource_get_user_data(res);
+  struct vt_surface_t                  *surf = wl_resource_get_user_data(res);
   struct vt_surface_release_callback_t *callback = calloc(1, sizeof(*callback));
+
   if (!callback) {
     wl_resource_post_no_memory(res);
     return;
   }
 
   callback->res = wl_resource_create(client, &wl_callback_interface, 1, id);
+
   if (!callback->res) {
     free(callback);
     wl_resource_post_no_memory(res);
@@ -184,10 +193,12 @@ void vt_proto_surface_release_request(struct wl_client *client,
 
 bool vt_proto_surface_release_prepare(struct vt_content_update_t *cu) {
   struct wl_list *callbacks = &cu->state.release_callbacks;
+
   if (wl_list_empty(callbacks))
     return true;
 
   struct vt_surface_release_t *group = calloc(1, sizeof(*group));
+
   if (!group) {
     wl_resource_post_no_memory(cu->surf->res);
     return false;
@@ -202,17 +213,20 @@ bool vt_proto_surface_release_prepare(struct vt_content_update_t *cu) {
   wl_list_init(callbacks);
 
   struct vt_surface_release_callback_t *callback;
+
   wl_list_for_each(callback, &group->callbacks, link) {
     callback->group = group;
   }
 
-  vt_buffer_release_init_and_ref(&group->release, cu->surf->comp, &release_impl);
+  vt_buffer_release_init_and_ref(&group->release, cu->surf->comp,
+                                 &release_impl);
   cu->state.buffer_release = &group->release;
   return true;
 }
 
 void vt_proto_surface_release_clear(struct wl_list *callbacks) {
   struct vt_surface_release_callback_t *callback, *tmp;
+
   wl_list_for_each_safe(callback, tmp, callbacks, link) {
     wl_resource_destroy(callback->res);
   }

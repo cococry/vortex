@@ -32,5 +32,5 @@ bool vt_seat_root_cursor_init(struct vt_seat_t *seat);
 void vt_seat_root_cursor_finish(struct vt_seat_t *seat);
 
 void vt_seat_load_cursor_shape(struct vt_seat_t *seat, const char *name,
-                               const char *fallback,
+                               const char                    *fallback,
                                struct vt_seat_cursor_image_t *cursor);

@@ -111,7 +111,8 @@ struct vt_renderer_t {
 };
 
 bool vt_renderer_defer_clear(struct vt_renderer_t *r);
-void vt_renderer_cover_clear(struct vt_renderer_t *r, const struct vt_box_t *dst);
+void vt_renderer_cover_clear(struct vt_renderer_t  *r,
+                             const struct vt_box_t *dst);
 bool vt_renderer_finish_clear(struct vt_renderer_t *r);
 
 void vt_renderer_implement(struct vt_renderer_t       *renderer,

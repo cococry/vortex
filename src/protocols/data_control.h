@@ -29,4 +29,5 @@ struct vt_seat_t;
 
 bool vt_proto_data_control_init(struct vt_compositor_t *comp);
 
-void vt_proto_data_control_selection_changed(struct vt_seat_t *seat, bool primary);
+void vt_proto_data_control_selection_changed(struct vt_seat_t *seat,
+                                             bool              primary);

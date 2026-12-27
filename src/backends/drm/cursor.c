@@ -27,6 +27,7 @@
 static void _drm_cursor_image_finish(struct vt_drm_backend_state_t *drm,
                                      struct vt_drm_cursor_image_t  *image) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !image)
     return;
 

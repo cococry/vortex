@@ -110,6 +110,7 @@ static void _vk_prepare_frame(void *data);
 static bool _vk_runara_check(struct vt_renderer_t *r, rn_result_t result,
                              const char *operation) {
   VT_PROFILE_SCOPE();
+
   if (result == RN_OK)
     return true;
 
@@ -336,6 +337,7 @@ static bool _vk_import_dmabuf(struct vt_renderer_t          *r,
                               const struct vt_dmabuf_attr_t *attr,
                               int                            acquire_fd) {
   VT_PROFILE_SCOPE();
+
   if (attr->width <= 0 || attr->height <= 0 || attr->num_planes <= 0 ||
       attr->num_planes > RN_VK_DMABUF_MAX_PLANES)
     return false;
@@ -391,6 +393,7 @@ static bool _vk_wait_fd(struct vt_renderer_t *r, int fd) {
 
 static void _vk_frame_uses_finish(struct vt_vk_backend_state_t *vk) {
   VT_PROFILE_SCOPE();
+
   for (size_t i = 0; i < vk->use_count; ++i)
     vt_buffer_use_unref(&vk->uses[i].use);
 
@@ -404,6 +407,7 @@ static int _vk_retire_submissions(void *data) {
   uint64_t                      completed;
   rn_result_t                   result =
       rn_vk_submission_status(r->runara, &vk->submission, &completed);
+
   if (!_vk_runara_check(r, result, "rn_vk_submission_status")) {
     vk->failed = true;
     r->comp->running = false;
@@ -411,22 +415,27 @@ static int _vk_retire_submissions(void *data) {
   }
 
   bool pending = false;
+
   for (size_t i = 0; i < RN_VK_FRAMES_IN_FLIGHT; ++i) {
     struct vk_pending_frame_t *frame = &vk->pending[i];
+
     if (!frame->submission)
       continue;
     /* if the submission exceeds the last completed submission of runara, gpu
      * work is still pending */
+
     if (frame->submission > completed) {
       pending = true;
       continue;
     }
+
     for (size_t j = 0; j < frame->count; ++j)
       vt_buffer_use_unref(&frame->uses[j].use);
     frame->count = 0;
     frame->submission = 0;
   }
   /* if GPU work is still pending, keep the timer polling at 1ms */
+
   if (pending && wl_event_source_timer_update(vk->completion_timer, 1) < 0) {
     vk->failed = true;
     r->comp->running = false;
@@ -525,8 +534,10 @@ static void _vk_prepare_frame(void *data) {
   struct vt_output_t           *output = vk->output;
 
   struct vt_scene_t *scene = r->comp->scene;
+
   for (size_t i = 0; scene && i < scene->n_layers; i++) {
     struct vt_output_layer_state_t *layer = &scene->layers[i];
+
     if (layer->accepted || !vt_output_damage_intersects(output, &layer->dst))
       continue;
 
@@ -534,6 +545,7 @@ static void _vk_prepare_frame(void *data) {
         layer->type == VT_OUTPUT_LAYER_SURFACE ? layer->surface : NULL;
     struct vt_buffer_use_t *use =
         surface ? surface->current_buf_use : layer->use;
+
     if (!_vk_prepare_use(r, use, surface))
       VT_ERROR(r->comp->log, "Failed to prepare Vulkan scene buffer.");
   }
@@ -541,13 +553,16 @@ static void _vk_prepare_frame(void *data) {
   if (output->cursor_mode != VT_CURSOR_MODE_HARDWARE) {
     struct vt_seat_t             *seat = r->comp->seat;
     struct vt_seat_cursor_image_t cursor = vt_seat_get_cursor_image(seat);
+
     if (cursor.surf && cursor.surf->mapped) {
-      struct vt_box_t box = vt_output_to_pixels(output, (struct vt_box_t){
-          (int32_t)(seat->pointer_x - cursor.hotspot_x) - output->x,
-          (int32_t)(seat->pointer_y - cursor.hotspot_y) - output->y,
-          cursor.surf->applied.width,
-          cursor.surf->applied.height,
-      });
+      struct vt_box_t box = vt_output_to_pixels(
+          output, (struct vt_box_t){
+                      (int32_t)(seat->pointer_x - cursor.hotspot_x) - output->x,
+                      (int32_t)(seat->pointer_y - cursor.hotspot_y) - output->y,
+                      cursor.surf->applied.width,
+                      cursor.surf->applied.height,
+                  });
+
       if (vt_output_damage_intersects(output, &box))
         _vk_prepare_use(r, cursor.surf->current_buf_use, cursor.surf);
     }
@@ -916,6 +931,7 @@ static bool _vk_create_renderer(struct vt_renderer_t      *r,
                                 enum vt_backend_platform_t platform,
                                 void                      *native_handle) {
   VT_PROFILE_SCOPE();
+
   if (platform != VT_BACKEND_X11 && platform != VT_BACKEND_WAYLAND &&
       platform != VT_BACKEND_DRM_GBM) {
     VT_ERROR(r->comp->log,
@@ -971,6 +987,7 @@ static bool _vk_create_renderer(struct vt_renderer_t      *r,
 
   vk->completion_timer =
       wl_event_loop_add_timer(r->comp->wl.evloop, _vk_retire_submissions, r);
+
   if (!vk->completion_timer)
     goto fail;
 
@@ -985,6 +1002,7 @@ fail:
 bool renderer_init_vk(struct vt_backend_t *backend, struct vt_renderer_t *r,
                       void *native_handle) {
   VT_PROFILE_SCOPE();
+
   if (!backend || !r || !native_handle)
     return false;
 
@@ -1010,6 +1028,7 @@ bool renderer_init_vk(struct vt_backend_t *backend, struct vt_renderer_t *r,
 bool renderer_is_handle_renderable_vk(struct vt_renderer_t *r,
                                       void                 *native_handle) {
   VT_PROFILE_SCOPE();
+
   if (!r || !native_handle)
     return false;
 
@@ -1033,6 +1052,7 @@ bool renderer_query_dmabuf_formats_vk(struct vt_compositor_t *comp,
 bool renderer_query_dmabuf_formats_with_renderer_vk(struct vt_renderer_t *r,
                                                     struct wl_array *formats) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data || !formats)
     return false;
 
@@ -1043,6 +1063,7 @@ bool renderer_query_dmabuf_formats_with_renderer_vk(struct vt_renderer_t *r,
 bool renderer_setup_renderable_output_vk(struct vt_renderer_t *r,
                                          struct vt_output_t   *output) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data || !output || output->backend != r->backend ||
       (!output->native_window && !output->n_render_buffers))
     return false;
@@ -1070,6 +1091,7 @@ bool renderer_setup_renderable_output_vk(struct vt_renderer_t *r,
 
   state->clear_color = (rn_color_t){0, 0, 0, 1};
   output->user_data_render = state;
+
   if (vk->external) {
     /* in external mode, we need to manage render targets (outputs)
      * ourselves. external mode is only used for DRM, where we cannot get a
@@ -1130,6 +1152,7 @@ bool renderer_resize_renderable_output_vk(struct vt_renderer_t *r,
                                           struct vt_output_t *output, int32_t w,
                                           int32_t h) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data || !output || !output->render_surface || w <= 0 ||
       h <= 0)
     return false;
@@ -1150,6 +1173,7 @@ bool renderer_resize_renderable_output_vk(struct vt_renderer_t *r,
 bool renderer_destroy_renderable_output_vk(struct vt_renderer_t *r,
                                            struct vt_output_t   *output) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data || !output)
     return false;
 
@@ -1185,6 +1209,7 @@ bool renderer_destroy_renderable_output_vk(struct vt_renderer_t *r,
 bool renderer_import_buffer_vk(struct vt_renderer_t *r, struct vt_buffer_t *buf,
                                const pixman_region32_t *damage) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data || !buf)
     return false;
 
@@ -1219,6 +1244,7 @@ bool renderer_import_buffer_vk(struct vt_renderer_t *r, struct vt_buffer_t *buf,
 bool renderer_is_dmabuf_importable_vk(struct vt_renderer_t          *r,
                                       const struct vt_dmabuf_attr_t *attr) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data || !attr)
     return false;
 
@@ -1235,6 +1261,7 @@ bool renderer_is_dmabuf_importable_vk(struct vt_renderer_t          *r,
 
 bool renderer_drop_context_vk(struct vt_renderer_t *r) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data)
     return false;
 
@@ -1256,6 +1283,7 @@ bool renderer_supports_explicit_sync_vk(struct vt_renderer_t *r) {
 
 void renderer_set_vsync_vk(struct vt_renderer_t *r, bool vsync) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data)
     return;
 
@@ -1288,6 +1316,7 @@ void renderer_set_vsync_vk(struct vt_renderer_t *r, bool vsync) {
 void renderer_set_clear_color_vk(struct vt_renderer_t *r,
                                  struct vt_output_t *output, uint32_t col) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data || !output || !output->user_data_render)
     return;
 
@@ -1298,6 +1327,7 @@ void renderer_set_clear_color_vk(struct vt_renderer_t *r,
 void renderer_clear_color_buffer_vk(struct vt_renderer_t *r,
                                     struct vt_output_t   *output) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data)
     return;
 
@@ -1306,8 +1336,10 @@ void renderer_clear_color_buffer_vk(struct vt_renderer_t *r,
   if (!vk->active || vk->output != output)
     return;
 
-  rn_color_t color = ((struct vk_output_t *)output->user_data_render)->clear_color;
+  rn_color_t color =
+      ((struct vk_output_t *)output->user_data_render)->clear_color;
   vk->deferred_color = color;
+
   if (vt_renderer_defer_clear(r))
     return;
 
@@ -1318,26 +1350,32 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
                              struct vt_output_t       *output,
                              const struct rn_damage_t *damage) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data || !output || !output->render_surface ||
       !output->width || !output->height)
     return false;
 
   struct vt_vk_backend_state_t *vk = r->user_data;
+
   if (vk->active || vk->failed)
     return false;
 
   _vk_retire_submissions(r);
+
   if (vk->failed)
     return false;
 
   struct vk_output_t *state = output->user_data_render;
+
   if (vk->external) {
     VT_PROFILE_SCOPE_NAMED("Acquire external render buffer");
     output->render_buffer = output->impl->acquire_render_buffer(output);
+
     if (!output->render_buffer)
       return false;
 
     uint32_t index = output->render_buffer - output->render_buffers;
+
     if (!_vk_runara_check(
             r, rn_vk_target_set(r->runara, state->targets[index].handle),
             "rn_vk_target_set"))
@@ -1348,6 +1386,7 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
 
   const struct rn_box_u32_t canvas = {0, 0, output->width, output->height};
   rn_canvas_set_bounds(r->runara, &canvas);
+
   if (!_vk_runara_check(r,
                         rn_damage_target_set(r->runara, state->damage_target),
                         "rn_damage_target_set") ||
@@ -1357,8 +1396,10 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
 
   vk->output = output;
   vk->active = _vk_runara_check(r, rn_begin(r->runara), "rn_begin");
+
   if (!vk->active) {
     vk->output = NULL;
+
     if (vk->use_count &&
         !_vk_runara_check(r, rn_vk_wait_for_render(r->runara),
                           "rn_vk_wait_for_render(unsubmitted)")) {
@@ -1375,8 +1416,10 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
 
 static bool _vk_draw_use(struct vt_renderer_t *r, struct vt_output_t *output,
                          struct vt_buffer_use_t *use, const float uv[4],
-                         bool swap_uv_axes, float alpha, bool opaque, struct vt_box_t *dst) {
+                         bool swap_uv_axes, float alpha, bool opaque,
+                         struct vt_box_t *dst) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data || !use || !dst)
     return false;
 
@@ -1403,7 +1446,9 @@ static bool _vk_draw_use(struct vt_renderer_t *r, struct vt_output_t *output,
   image.opaque = image.opaque || opaque;
   struct rn_rect_t rect = {dst->x, dst->y, dst->width, dst->height};
   rn_color_t       tint = {1, 1, 1, alpha};
-  if (!_vk_runara_check(r, rn_draw_texture(r->runara, &image, rect, tint), "rn_draw_texture"))
+
+  if (!_vk_runara_check(r, rn_draw_texture(r->runara, &image, rect, tint),
+                        "rn_draw_texture"))
     return false;
 
   if (image.opaque && alpha == 1.0f)
@@ -1417,6 +1462,7 @@ void renderer_draw_buffer_vk(struct vt_renderer_t   *r,
                              struct vt_buffer_use_t *use, struct vt_box_t *src,
                              struct vt_box_t *dst) {
   VT_PROFILE_SCOPE();
+
   if (!use || !use->buf || !use->buf->width || !use->buf->height || !src)
     return;
 
@@ -1432,15 +1478,19 @@ void renderer_draw_surface_vk(struct vt_renderer_t *r,
                               struct vt_surface_t  *surface,
                               struct vt_box_t *src, struct vt_box_t *dst) {
   VT_PROFILE_SCOPE();
+
   if (!surface || !surface->current_buf_use || !src ||
       !surface->applied.width || !surface->applied.height)
     return;
 
-  float uv[4];
-  bool swap_uv_axes = vt_surface_texture_uv(surface, src, uv);
-  pixman_box32_t bounds = {0, 0, surface->applied.width, surface->applied.height};
-  bool opaque = pixman_region32_contains_rectangle(&surface->applied.opaque_region,
-                                                   &bounds) == PIXMAN_REGION_IN;
+  float          uv[4];
+  bool           swap_uv_axes = vt_surface_texture_uv(surface, src, uv);
+  pixman_box32_t bounds = {0, 0, surface->applied.width,
+                           surface->applied.height};
+  bool           opaque =
+      pixman_region32_contains_rectangle(&surface->applied.opaque_region,
+                                         &bounds) == PIXMAN_REGION_IN;
+
   if (!_vk_draw_use(r, output, surface->current_buf_use, uv, swap_uv_axes,
                     vt_surface_alpha(surface), opaque, dst))
     return;
@@ -1454,6 +1504,7 @@ void renderer_draw_surface_simple_vk(struct vt_renderer_t *r,
                                      struct vt_surface_t *surface, float x,
                                      float y) {
   VT_PROFILE_SCOPE();
+
   if (!surface)
     return;
 
@@ -1467,6 +1518,7 @@ void renderer_draw_surface_simple_vk(struct vt_renderer_t *r,
 void renderer_draw_rect_vk(struct vt_renderer_t *r, float x, float y, float w,
                            float h, uint32_t col) {
   VT_PROFILE_SCOPE();
+
   if (!r || !r->user_data)
     return;
 
@@ -1484,8 +1536,10 @@ bool renderer_end_frame_vk(struct vt_renderer_t *r,
   VT_PROFILE_SCOPE();
   struct vt_vk_backend_state_t *vk = r->user_data;
   bool                          skipped = rn_frame_skipped(r->runara);
+
   if (vt_renderer_finish_clear(r))
-    _vk_runara_check(r, rn_clear_color(r->runara, vk->deferred_color), "rn_clear_color");
+    _vk_runara_check(r, rn_clear_color(r->runara, vk->deferred_color),
+                     "rn_clear_color");
 
   bool ended = _vk_runara_check(r, rn_end(r->runara), "rn_end");
   vk->active = false;
@@ -1497,6 +1551,7 @@ bool renderer_end_frame_vk(struct vt_renderer_t *r,
         rn_vk_export_render_fence(r->runara,
                                   &output->render_buffer->render_fence_fd),
         "rn_vk_export_render_fence");
+
     if (ended)
       output->render_buffer->ready = true;
   }
@@ -1512,6 +1567,7 @@ bool renderer_end_frame_vk(struct vt_renderer_t *r,
 
   uint64_t previous = vk->submission;
   _vk_retire_submissions(r);
+
   if (vk->failed)
     return false;
 
@@ -1551,6 +1607,7 @@ bool renderer_end_frame_vk(struct vt_renderer_t *r,
 
 bool renderer_destroy_vk(struct vt_renderer_t *r) {
   VT_PROFILE_SCOPE();
+
   if (!r)
     return false;
 
@@ -1563,10 +1620,12 @@ bool renderer_destroy_vk(struct vt_renderer_t *r) {
     wl_event_source_remove(vk->completion_timer);
     vk->completion_timer = NULL;
   }
+
   if (!_vk_runara_check(r, rn_vk_wait_for_render(r->runara),
                         "rn_vk_wait_for_render(shutdown)"))
     return false;
   _vk_frame_uses_finish(vk);
+
   for (size_t i = 0; i < RN_VK_FRAMES_IN_FLIGHT; ++i) {
     for (size_t j = 0; j < vk->pending[i].count; ++j)
       vt_buffer_use_unref(&vk->pending[i].uses[j].use);

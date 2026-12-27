@@ -139,6 +139,7 @@ static const struct vt_buffer_implementation_t _shm_buffer_impl = {
 
 static bool _size_add_overflow(size_t a, size_t b, size_t *out) {
   VT_PROFILE_SCOPE();
+
   if (a > SIZE_MAX - b)
     return true;
   *out = a + b;
@@ -147,6 +148,7 @@ static bool _size_add_overflow(size_t a, size_t b, size_t *out) {
 
 static bool _size_mul_overflow(size_t a, size_t b, size_t *out) {
   VT_PROFILE_SCOPE();
+
   if (a != 0 && b > SIZE_MAX / a)
     return true;
   *out = a * b;
@@ -155,6 +157,7 @@ static bool _size_mul_overflow(size_t a, size_t b, size_t *out) {
 
 static bool _format_bpp(uint32_t format, size_t *bpp) {
   VT_PROFILE_SCOPE();
+
   if (!bpp)
     return false;
 
@@ -171,6 +174,7 @@ static bool _format_bpp(uint32_t format, size_t *bpp) {
 static bool _format_is_advertised(uint32_t format) {
   VT_PROFILE_SCOPE();
   uint32_t *it;
+
   wl_array_for_each(it, &_proto.formats) {
     if (*it == format)
       return true;
@@ -183,6 +187,7 @@ static bool _append_format_unique(uint32_t format) {
     return true;
 
   uint32_t *slot = wl_array_add(&_proto.formats, sizeof(*slot));
+
   if (!slot)
     return false;
 
@@ -192,6 +197,7 @@ static bool _append_format_unique(uint32_t format) {
 
 static struct shm_pool_t *_pool_ref(struct shm_pool_t *pool) {
   VT_PROFILE_SCOPE();
+
   if (!pool)
     return NULL;
 
@@ -202,6 +208,7 @@ static struct shm_pool_t *_pool_ref(struct shm_pool_t *pool) {
 
 static void _pool_unref(struct shm_pool_t **pool_ptr) {
   VT_PROFILE_SCOPE();
+
   if (!pool_ptr || !*pool_ptr)
     return;
 
@@ -209,6 +216,7 @@ static void _pool_unref(struct shm_pool_t **pool_ptr) {
   *pool_ptr = NULL;
 
   assert(pool->refcount > 0);
+
   if (--pool->refcount != 0)
     return;
 
@@ -224,6 +232,7 @@ static void _pool_unref(struct shm_pool_t **pool_ptr) {
 static bool _fd_is_large_enough(int fd, size_t size) {
   VT_PROFILE_SCOPE();
   struct stat st;
+
   if (fstat(fd, &st) < 0)
     return false;
 
@@ -238,6 +247,7 @@ static bool _validate_buffer_layout(struct shm_pool_t *pool, int32_t offset,
                                     int32_t stride, uint32_t format,
                                     size_t *out_byte_size) {
   VT_PROFILE_SCOPE();
+
   if (!pool || !out_byte_size)
     return false;
 
@@ -245,10 +255,12 @@ static bool _validate_buffer_layout(struct shm_pool_t *pool, int32_t offset,
     return false;
 
   size_t bpp = 0;
+
   if (!_format_bpp(format, &bpp))
     return false;
 
   size_t row_bytes = 0;
+
   if (_size_mul_overflow((size_t)width, bpp, &row_bytes))
     return false;
 
@@ -257,15 +269,18 @@ static bool _validate_buffer_layout(struct shm_pool_t *pool, int32_t offset,
 
   /* End of the actual last row, not end of the last row's padding. */
   size_t rows_before_last = 0;
+
   if (_size_mul_overflow((size_t)(height - 1), (size_t)stride,
                          &rows_before_last))
     return false;
 
   size_t payload = 0;
+
   if (_size_add_overflow(rows_before_last, row_bytes, &payload))
     return false;
 
   size_t end = 0;
+
   if (_size_add_overflow((size_t)offset, payload, &end))
     return false;
 
@@ -283,6 +298,7 @@ static bool _validate_buffer_layout(struct shm_pool_t *pool, int32_t offset,
 static void _wl_shm_bind(struct wl_client *client, void *data, uint32_t version,
                          uint32_t id) {
   struct proto_wl_shm_t *proto = data;
+
   if (!proto || !proto->comp)
     return;
 
@@ -291,6 +307,7 @@ static void _wl_shm_bind(struct wl_client *client, void *data, uint32_t version,
 
   struct wl_resource *resource =
       wl_resource_create(client, &wl_shm_interface, version, id);
+
   if (!resource) {
     wl_client_post_no_memory(client);
     return;
@@ -299,6 +316,7 @@ static void _wl_shm_bind(struct wl_client *client, void *data, uint32_t version,
   wl_resource_set_implementation(resource, &_wl_shm_impl, proto, NULL);
 
   uint32_t *format;
+
   wl_array_for_each(format, &proto->formats) {
     wl_shm_send_format(resource, *format);
   }
@@ -324,6 +342,7 @@ static void _wl_shm_create_pool(struct wl_client   *client,
 
   void *mapping =
       mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+
   if (mapping == MAP_FAILED) {
     close(fd);
     wl_resource_post_error(resource, WL_SHM_ERROR_INVALID_FD,
@@ -332,6 +351,7 @@ static void _wl_shm_create_pool(struct wl_client   *client,
   }
 
   struct shm_pool_t *pool = calloc(1, sizeof(*pool));
+
   if (!pool) {
     munmap(mapping, (size_t)size);
     close(fd);
@@ -346,10 +366,12 @@ static void _wl_shm_create_pool(struct wl_client   *client,
   pool->refcount = 1;
 
   uint32_t version = wl_resource_get_version(resource);
+
   if (version > _WL_SHM_VERSION)
     version = _WL_SHM_VERSION;
 
   pool->res = wl_resource_create(client, &wl_shm_pool_interface, version, id);
+
   if (!pool->res) {
     _pool_unref(&pool);
     wl_client_post_no_memory(client);
@@ -373,6 +395,7 @@ static void _wl_shm_pool_create_buffer(struct wl_client   *client,
                                        int32_t stride, uint32_t format) {
   VT_PROFILE_SCOPE();
   struct shm_pool_t *pool = wl_resource_get_user_data(resource);
+
   if (!pool)
     return;
 
@@ -383,6 +406,7 @@ static void _wl_shm_pool_create_buffer(struct wl_client   *client,
   }
 
   size_t byte_size = 0;
+
   if (!_validate_buffer_layout(pool, offset, width, height, stride, format,
                                &byte_size)) {
     wl_resource_post_error(resource, WL_SHM_ERROR_INVALID_FORMAT,
@@ -393,6 +417,7 @@ static void _wl_shm_pool_create_buffer(struct wl_client   *client,
   }
 
   struct shm_buffer_t *shm = calloc(1, sizeof(*shm));
+
   if (!shm) {
     wl_client_post_no_memory(client);
     return;
@@ -408,6 +433,7 @@ static void _wl_shm_pool_create_buffer(struct wl_client   *client,
   shm->byte_size = byte_size;
 
   shm->res = wl_resource_create(client, &wl_buffer_interface, 1, id);
+
   if (!shm->res) {
     _pool_unref(&shm->pool);
     free(shm);
@@ -430,6 +456,7 @@ static void _wl_shm_pool_resize(struct wl_client   *client,
   (void)client;
 
   struct shm_pool_t *pool = wl_resource_get_user_data(resource);
+
   if (!pool)
     return;
 
@@ -451,6 +478,7 @@ static void _wl_shm_pool_resize(struct wl_client   *client,
 
   void *new_mapping =
       mremap(pool->data, pool->size, (size_t)size, MREMAP_MAYMOVE);
+
   if (new_mapping == MAP_FAILED) {
     wl_resource_post_no_memory(resource);
     return;
@@ -462,6 +490,7 @@ static void _wl_shm_pool_resize(struct wl_client   *client,
 
 static void _wl_shm_pool_handle_res_destroy(struct wl_resource *resource) {
   struct shm_pool_t *pool = wl_resource_get_user_data(resource);
+
   if (!pool)
     return;
 
@@ -480,6 +509,7 @@ static void _wl_shm_buffer_destroy(struct wl_client   *client,
 static void _wl_shm_buffer_handle_res_destroy(struct wl_resource *resource) {
   VT_PROFILE_SCOPE();
   struct shm_buffer_t *shm = wl_resource_get_user_data(resource);
+
   if (!shm)
     return;
 
@@ -502,6 +532,7 @@ static void _shm_buffer_attachment_destroy(struct vt_buffer_t *buf,
   (void)owner;
 
   struct shm_buffer_t *shm = data;
+
   if (!shm)
     return;
 
@@ -511,6 +542,7 @@ static void _shm_buffer_attachment_destroy(struct vt_buffer_t *buf,
 
 struct vt_buffer_t *vt_proto_wl_shm_get_buffer(struct wl_resource *res) {
   VT_PROFILE_SCOPE();
+
   if (!res)
     return NULL;
 
@@ -525,6 +557,7 @@ struct vt_buffer_t *vt_proto_wl_shm_get_buffer(struct wl_resource *res) {
   if (!shm->buf) {
     shm->buf = vt_buffer_create(_proto.comp, (uint32_t)shm->width,
                                 (uint32_t)shm->height, &_shm_buffer_impl);
+
     if (!shm->buf)
       return NULL;
 
@@ -543,6 +576,7 @@ struct vt_buffer_t *vt_proto_wl_shm_get_buffer(struct wl_resource *res) {
 bool _wl_shm_buffer_get_attr(struct vt_buffer_t   *buf,
                              struct vt_shm_attr_t *o_attr) {
   VT_PROFILE_SCOPE();
+
   if (!buf)
     return false;
 
@@ -553,6 +587,7 @@ bool _wl_shm_buffer_get_attr(struct vt_buffer_t   *buf,
     return false;
 
   struct shm_buffer_t *shm = attachment->data;
+
   if (!shm->pool || !shm->pool->data)
     return false;
 
@@ -600,6 +635,7 @@ bool vt_proto_wl_shm_init(struct vt_compositor_t *comp,
 
     /* Only advertise formats for which we have complete stride validation. */
     size_t bpp = 0;
+
     if (!_format_bpp(wl_format, &bpp))
       continue;
 
@@ -629,6 +665,7 @@ bool vt_proto_wl_shm_init(struct vt_compositor_t *comp,
 
   _proto.global = wl_global_create(comp->wl.dsp, &wl_shm_interface,
                                    _WL_SHM_VERSION, &_proto, _wl_shm_bind);
+
   if (!_proto.global) {
     wl_array_release(&_proto.formats);
     memset(&_proto, 0, sizeof(_proto));

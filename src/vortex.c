@@ -34,18 +34,22 @@
 /* Initialize the backend and renderer first so their workers keep their
  * normal scheduling policy. Do not pass real-time priority to children. */
 static void start_realtime(struct vt_compositor_t *c) {
-  struct sched_param param = {.sched_priority = sched_get_priority_min(SCHED_RR)};
+  struct sched_param param = {.sched_priority =
+                                  sched_get_priority_min(SCHED_RR)};
+
   if (param.sched_priority < 0 ||
       sched_setscheduler(0, SCHED_RR | SCHED_RESET_ON_FORK, &param) < 0) {
     VT_WARN(c->log, "Could not enable SCHED_RR: %s", strerror(errno));
     return;
   }
-  VT_INFO(c->log, "Main loop using SCHED_RR priority %d.", param.sched_priority);
+  VT_INFO(c->log, "Main loop using SCHED_RR priority %d.",
+          param.sched_priority);
 }
 #endif
 
 int main(int argc, char **argv) {
   struct vt_compositor_t *c = calloc(1, sizeof(*c));
+
   if (!vt_comp_init(c, argc, argv))
     return 1;
 

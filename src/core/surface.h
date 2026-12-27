@@ -44,17 +44,17 @@ struct vt_surface_state_applied_t {
 
   pixman_region32_t opaque_region;
 
-  int32_t buffer_transform;
-  int32_t buffer_scale;
+  int32_t              buffer_transform;
+  int32_t              buffer_scale;
   struct vt_viewport_t viewport;
 
   int32_t width;
   int32_t height;
-  bool tearing_async;
+  bool    tearing_async;
 
   pixman_region32_t damage;
-  uint32_t alpha_factor;
-  uint8_t content_type;
+  uint32_t          alpha_factor;
+  uint8_t           content_type;
 };
 
 struct vt_surface_state_pending_t {
@@ -68,8 +68,8 @@ struct vt_surface_state_pending_t {
   bool    buffer_transform_changed;
   int32_t buffer_transform;
 
-  bool    buffer_scale_changed;
-  int32_t buffer_scale;
+  bool                 buffer_scale_changed;
+  int32_t              buffer_scale;
   struct vt_viewport_t viewport;
 
   bool                buffer_attached;
@@ -93,8 +93,8 @@ struct vt_surface_state_pending_t {
   bool     tearing_async;
 
   struct vt_buffer_release_t *buffer_release;
-  uint32_t alpha_factor;
-  uint8_t content_type;
+  uint32_t                    alpha_factor;
+  uint8_t                     content_type;
 };
 
 enum vt_surface_type_t {
@@ -128,7 +128,7 @@ struct vt_content_update_t;
 
 struct vt_surface_role_impl_t {
   enum vt_surface_role_type_t type;
-  bool no_object;
+  bool                        no_object;
 
   bool (*validate_commit)(struct vt_surface_t *surface);
 
@@ -178,7 +178,7 @@ struct vt_surface_t {
 
   struct vt_scene_node_t *scene_node;
 
-  struct wl_list addons;
+  struct wl_list                  addons;
   struct vt_pointer_constraint_t *pointer_constraint;
   struct vt_keyboard_inhibitor_t *shortcuts_inhibitor;
 
@@ -190,8 +190,8 @@ struct vt_surface_t {
 
   struct wl_list link;
   struct wl_list output_memberships, outputs_tracked_link, outputs_dirty_link;
-  int32_t preferred_buffer_scale;
-  uint32_t preferred_scale_120;
+  int32_t        preferred_buffer_scale;
+  uint32_t       preferred_scale_120;
   struct wl_resource *fractional_scale;
 
   bool damaged;
@@ -256,13 +256,13 @@ bool vt_surface_has_buffer_mapping(const struct vt_surface_t *surf);
 struct vt_box_t;
 
 void vt_surface_buffer_rect(const struct vt_surface_t *surf,
-                             const struct vt_box_t *src, double coords[4]);
+                            const struct vt_box_t *src, double coords[4]);
 
 bool vt_surface_texture_uv(const struct vt_surface_t *surf,
-                            const struct vt_box_t *src, float uv[4]);
+                           const struct vt_box_t *src, float uv[4]);
 
-void vt_surface_source_pixels(const struct vt_surface_t *surf,
-                              double *x, double *y, double *width, double *height);
+void vt_surface_source_pixels(const struct vt_surface_t *surf, double *x,
+                              double *y, double *width, double *height);
 
 bool vt_surface_set_role(struct vt_surface_t                 *surf,
                          const struct vt_surface_role_impl_t *impl, void *data);

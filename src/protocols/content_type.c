@@ -27,7 +27,8 @@
 
 #include <wayland-server.h>
 
-static void _content_type_destroy(struct wl_client *client, struct wl_resource *res);
+static void _content_type_destroy(struct wl_client   *client,
+                                  struct wl_resource *res);
 
 static void _content_type_unbind(struct wl_resource *res);
 
@@ -37,8 +38,8 @@ static void _content_type_set(struct wl_client *client, struct wl_resource *res,
 static void _content_type_get(struct wl_client *client, struct wl_resource *res,
                               uint32_t id, struct wl_resource *surface);
 
-static void _content_type_bind(struct wl_client *client, void *data, uint32_t version,
-                               uint32_t id);
+static void _content_type_bind(struct wl_client *client, void *data,
+                               uint32_t version, uint32_t id);
 
 static const struct wp_content_type_manager_v1_interface manager_impl = {
     .destroy = _content_type_destroy,
@@ -50,13 +51,15 @@ static const struct wp_content_type_v1_interface surface_impl = {
     .set_content_type = _content_type_set,
 };
 
-static void _content_type_destroy(struct wl_client *client, struct wl_resource *res) {
+static void _content_type_destroy(struct wl_client   *client,
+                                  struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
 
 static void _content_type_unbind(struct wl_resource *res) {
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (!surf)
     return;
 
@@ -68,21 +71,26 @@ static void _content_type_set(struct wl_client *client, struct wl_resource *res,
                               uint32_t type) {
   (void)client;
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (surf)
-    surf->pending.content_type = type <= WP_CONTENT_TYPE_V1_TYPE_GAME ? type : VT_CONTENT_TYPE_NONE;
+    surf->pending.content_type =
+        type <= WP_CONTENT_TYPE_V1_TYPE_GAME ? type : VT_CONTENT_TYPE_NONE;
 }
 
 static void _content_type_get(struct wl_client *client, struct wl_resource *res,
                               uint32_t id, struct wl_resource *surface) {
   struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+
   if (surf && surf->content_type) {
-    wl_resource_post_error(res, WP_CONTENT_TYPE_MANAGER_V1_ERROR_ALREADY_CONSTRUCTED,
+    wl_resource_post_error(res,
+                           WP_CONTENT_TYPE_MANAGER_V1_ERROR_ALREADY_CONSTRUCTED,
                            "surface already has a content type object");
     return;
   }
 
   struct wl_resource *type = wl_resource_create(
       client, &wp_content_type_v1_interface, wl_resource_get_version(res), id);
+
   if (!type) {
     wl_resource_post_no_memory(res);
     return;
@@ -91,7 +99,8 @@ static void _content_type_get(struct wl_client *client, struct wl_resource *res,
   if (surf)
     surf->content_type = type;
 
-  wl_resource_set_implementation(type, &surface_impl, surf, _content_type_unbind);
+  wl_resource_set_implementation(type, &surface_impl, surf,
+                                 _content_type_unbind);
 }
 
 static void _content_type_bind(struct wl_client *client, void *data,
@@ -99,6 +108,7 @@ static void _content_type_bind(struct wl_client *client, void *data,
   (void)data;
   struct wl_resource *res = wl_resource_create(
       client, &wp_content_type_manager_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;

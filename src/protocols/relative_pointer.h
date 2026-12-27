@@ -31,7 +31,8 @@ struct vt_seat_t;
 
 bool vt_proto_relative_pointer_init(struct vt_compositor_t *comp);
 
-void vt_proto_relative_pointer_motion(struct vt_seat_t *seat, uint64_t time_usec,
-                                      wl_fixed_t dx, wl_fixed_t dy,
+void vt_proto_relative_pointer_motion(struct vt_seat_t *seat,
+                                      uint64_t time_usec, wl_fixed_t dx,
+                                      wl_fixed_t dy,
                                       wl_fixed_t unaccelerated_dx,
                                       wl_fixed_t unaccelerated_dy);

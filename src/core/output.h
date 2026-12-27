@@ -84,20 +84,20 @@ struct vt_output_layer_state_t;
 
 struct vt_output_t {
   struct vt_output_implementation_t *impl;
-  struct vt_shell_output_t *shell_output;
-  struct vt_surface_t *shell_surface;
+  struct vt_shell_output_t          *shell_output;
+  struct vt_surface_t               *shell_surface;
 
-  struct wl_list       presented_surfaces;
-  struct wl_list presentation_feedbacks;
-  uint32_t presentation_refresh_ns;
-  bool presentation_fixed_rate;
-  struct wl_list fifo_pending, fifo_inflight;
+  struct wl_list                    presented_surfaces;
+  struct wl_list                    presentation_feedbacks;
+  uint32_t                          presentation_refresh_ns;
+  bool                              presentation_fixed_rate;
+  struct wl_list                    fifo_pending, fifo_inflight;
   struct vt_session_lock_surface_t *lock_surface;
-  uint64_t lock_submitted_epoch, lock_presented_epoch;
-  struct wl_list       link_local, link_global;
-  struct vt_backend_t *backend;
-  void                *native_window;
-  void                *render_surface;
+  uint64_t                          lock_submitted_epoch, lock_presented_epoch;
+  struct wl_list                    link_local, link_global;
+  struct vt_backend_t              *backend;
+  void                             *native_window;
+  void                             *render_surface;
 
   struct vt_output_render_buffer_t *render_buffers, *render_buffer;
   uint32_t                          n_render_buffers;
@@ -106,7 +106,7 @@ struct vt_output_t {
   int32_t  logical_width, logical_height;
   int32_t  x, y;
   uint32_t scale_120;
-  double pixels_per_logical_x, pixels_per_logical_y;
+  double   pixels_per_logical_x, pixels_per_logical_y;
   float    refresh_rate;
   uint32_t format, id;
 
@@ -120,12 +120,12 @@ struct vt_output_t {
 
   struct wl_event_source *commit_source;
 
-  pixman_region32_t damage;
+  pixman_region32_t            damage;
   struct vt_scene_occlusion_t *scene_occlusion;
-  size_t scene_occlusion_count, scene_occlusion_capacity;
+  size_t                       scene_occlusion_count, scene_occlusion_capacity;
   struct vt_output_layer_state_t *scene_layers;
-  size_t scene_layer_count, scene_layer_capacity;
-  bool scene_cache_valid;
+  size_t                          scene_layer_count, scene_layer_capacity;
+  bool                            scene_cache_valid;
 
   bool     had_scanout_layers;
   uint64_t layer_plan_generation;
@@ -175,8 +175,8 @@ enum vt_output_layer_type_t {
 };
 
 struct vt_output_layer_state_t {
-  struct vt_surface_t        *surface;
-  struct vt_buffer_use_t     *use;
+  struct vt_surface_t    *surface;
+  struct vt_buffer_use_t *use;
   /* The scene cache resolves this borrowed slot when preparing a frame. */
   struct vt_buffer_use_t    **use_source;
   enum vt_output_layer_type_t type;
@@ -194,11 +194,13 @@ void vt_output_fini(struct vt_output_t *output);
 
 bool vt_output_configure_scale(struct vt_compositor_t *comp, const char *value);
 
-void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width, uint32_t height);
+void vt_output_set_dimensions(struct vt_output_t *output, uint32_t width,
+                              uint32_t height);
 
-struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output, struct vt_box_t box);
+struct vt_box_t vt_output_to_pixels(const struct vt_output_t *output,
+                                    struct vt_box_t           box);
 struct vt_box_t vt_output_damage_to_pixels(const struct vt_output_t *output,
-                                          struct vt_box_t box);
+                                           struct vt_box_t           box);
 
 void vt_output_damage_logical(struct vt_output_t *output, struct vt_box_t box);
 

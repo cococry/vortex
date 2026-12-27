@@ -53,6 +53,7 @@ uint64_t vt_util_get_time_msec(void) {
 bool vt_util_random_token(char name[VT_RANDOM_TOKEN_SIZE]) {
   uint8_t bytes[(VT_RANDOM_TOKEN_SIZE / 2)];
   ssize_t n;
+
   do {
     n = getrandom(bytes, sizeof(bytes), 0);
   } while (n < 0 && errno == EINTR);
@@ -61,6 +62,7 @@ bool vt_util_random_token(char name[VT_RANDOM_TOKEN_SIZE]) {
     return false;
 
   const char alphabet[] = "0123456789abcdef";
+
   for (size_t i = 0; i < sizeof(bytes); i++) {
     name[2 * i] = alphabet[bytes[i] >> 4];
     name[2 * i + 1] = alphabet[bytes[i] & 15];
@@ -79,6 +81,7 @@ void vt_util_arena_init(struct vt_arena_t *a, size_t capacity) {
 void *vt_util_alloc(struct vt_arena_t *a, size_t size) {
   VT_PROFILE_SCOPE();
   size = (size + 7u) & ~7u;
+
   if (a->offset + size > a->capacity) {
     fprintf(stderr, "[vortex]: warning: arena violated.\n");
     a->capacity += size;
@@ -114,6 +117,7 @@ char *vt_util_log_get_filepath() {
     snprintf(path, sizeof(path), "%s/.local/state", home);
     state_home = path;
   }
+
   if (!state_home)
     return NULL;
 
@@ -121,6 +125,7 @@ char *vt_util_log_get_filepath() {
   char log_dir[PATH_MAX];
   int  n =
       snprintf(log_dir, sizeof(log_dir), "%s/%s/logs", state_home, _BRAND_NAME);
+
   if (n < 0 || (size_t)n >= sizeof(log_dir))
     return NULL;
 
@@ -128,6 +133,7 @@ char *vt_util_log_get_filepath() {
   mkdir(state_home, 0755);
   // shorter than log_dir, so it cannot truncate
   char app_dir[PATH_MAX];
+
   if (snprintf(app_dir, sizeof(app_dir), "%s/%s", state_home, _BRAND_NAME) < 0)
     return NULL;
   mkdir(app_dir, 0755);
@@ -141,6 +147,7 @@ char *vt_util_log_get_filepath() {
   static char logfile[PATH_MAX];
   n = snprintf(logfile, sizeof(logfile), "%s/%s-%s-%d.log", log_dir,
                _BRAND_NAME, timestamp, pid);
+
   if (n < 0 || (size_t)n >= sizeof(logfile))
     return NULL;
 
@@ -222,10 +229,12 @@ void vt_util_emit_signal(struct wl_signal *signal, void *data) {
 int vt_util_allocate_shm_file(struct vt_compositor_t *comp, size_t size) {
   VT_PROFILE_SCOPE();
   int fd;
+
   if ((fd = memfd_create("vortex-shm", MFD_CLOEXEC | MFD_ALLOW_SEALING)) < 0) {
     VT_ERROR(comp->log, "memfd_create() failed: %s", strerror(errno));
     return -1;
   }
+
   if (ftruncate(fd, size) < 0) {
     VT_ERROR(comp->log, "ftruncate() failed: %s", strerror(errno));
     close(fd);
@@ -241,12 +250,14 @@ bool vt_util_allocate_shm_rwro_pair(struct vt_compositor_t *comp, size_t size,
   *ro_fd = -1;
 
   *rw_fd = vt_util_allocate_shm_file(comp, size);
+
   if (*rw_fd < 0) {
     VT_ERROR(comp->log, "failed to allocate read-write shm file.");
     return false;
   }
 
   *ro_fd = dup(*rw_fd);
+
   if (*ro_fd < 0) {
     perror("dup failed");
     close(*rw_fd);
@@ -266,6 +277,7 @@ bool vt_util_allocate_shm_rwro_pair(struct vt_compositor_t *comp, size_t size,
 
 uint32_t vt_util_convert_wl_shm_format_to_drm(enum wl_shm_format fmt) {
   VT_PROFILE_SCOPE();
+
   switch (fmt) {
   case WL_SHM_FORMAT_XRGB8888:
     return DRM_FORMAT_XRGB8888;
@@ -278,6 +290,7 @@ uint32_t vt_util_convert_wl_shm_format_to_drm(enum wl_shm_format fmt) {
 
 enum wl_shm_format vt_util_convert_drm_format_to_wl_shm(uint32_t fmt) {
   VT_PROFILE_SCOPE();
+
   switch (fmt) {
   case DRM_FORMAT_XRGB8888:
     return WL_SHM_FORMAT_XRGB8888;
@@ -299,6 +312,7 @@ struct vt_box_t vt_util_transform_box(struct vt_box_t box, uint32_t transform,
                                       int32_t width, int32_t height) {
   VT_PROFILE_SCOPE();
   struct vt_box_t out = box;
+
   switch (transform & 3) {
   case WL_OUTPUT_TRANSFORM_NORMAL:
     out = box;
@@ -316,6 +330,7 @@ struct vt_box_t vt_util_transform_box(struct vt_box_t box, uint32_t transform,
                             box.width};
     break;
   }
+
   if (transform & WL_OUTPUT_TRANSFORM_FLIPPED)
     out.x = ((transform & 1) ? height : width) - out.x - out.width;
   return out;

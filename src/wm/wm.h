@@ -56,13 +56,13 @@ enum vt_occlusion_t {
 };
 
 struct vt_window_visibility_t {
-  uint32_t flags;
+  uint32_t        flags;
   struct vt_box_t projection;
 };
 
 struct vt_window_t {
   struct vt_window_visibility_t visibility;
-  pixman_region32_t *opaque_region;
+  pixman_region32_t            *opaque_region;
   /* root of the window's scene subtree */
   struct vt_scene_node_t *node;
 
@@ -125,7 +125,7 @@ bool vt_window_manager_focus_window(struct vt_window_manager_t *wm,
 
 /* Request that a client close its window. */
 bool vt_window_manager_close_window(struct vt_window_manager_t *wm,
-                                    struct vt_window_t *win);
+                                    struct vt_window_t         *win);
 
 void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
                                            struct vt_surface_t        *surf);
@@ -133,7 +133,8 @@ void vt_window_manager_surface_unavailable(struct vt_window_manager_t *wm,
 void vt_window_manager_focus_grabbed_popup(struct vt_window_manager_t *wm,
                                            struct vt_surface_t        *surf);
 
-struct vt_window_t *vt_window_manager_pointer_window(struct vt_window_manager_t *wm);
+struct vt_window_t *
+vt_window_manager_pointer_window(struct vt_window_manager_t *wm);
 
 void vt_window_manager_repick_pointer(struct vt_window_manager_t *wm);
 
@@ -143,15 +144,16 @@ void vt_window_manager_raise_window(struct vt_window_manager_t *wm,
 
 struct vt_box_t vt_window_manager_get_geometry(struct vt_xdg_toplevel_t *top);
 
-void vt_window_manager_position_window(struct vt_window_t *win, int64_t x, int64_t y);
+void vt_window_manager_position_window(struct vt_window_t *win, int64_t x,
+                                       int64_t y);
 
 void vt_window_manager_set_size(struct vt_xdg_toplevel_t *top, int32_t width,
                                 int32_t height);
 
 void vt_window_manager_begin_interaction(struct vt_window_manager_t *wm,
-                                          struct vt_xdg_toplevel_t *top,
-                                          struct vt_seat_t *seat, uint32_t serial,
-                                          uint32_t edges);
+                                         struct vt_xdg_toplevel_t   *top,
+                                         struct vt_seat_t           *seat,
+                                         uint32_t serial, uint32_t edges);
 
 bool vt_window_manager_apply_resize(struct vt_window_t              *win,
                                     const struct vt_window_resize_t *resize,

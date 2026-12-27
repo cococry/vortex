@@ -29,8 +29,8 @@
 #include <errno.h>
 #include <linux/sync_file.h>
 #include <poll.h>
-#include <sys/ioctl.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 #include <wayland-server-protocol.h>
 
@@ -52,7 +52,7 @@ _buffer_remove_attachment(struct vt_buffer_attachment_t *attachment);
 static void _single_pixel_data_destroy(struct vt_buffer_t *buf,
                                        const void *owner, void *data);
 
-static bool _single_pixel_get_shm(struct vt_buffer_t *buf,
+static bool _single_pixel_get_shm(struct vt_buffer_t   *buf,
                                   struct vt_shm_attr_t *attr);
 
 static const struct vt_buffer_attachment_implementation_t pixel_data_impl = {
@@ -66,6 +66,7 @@ static const struct vt_buffer_implementation_t pixel_buffer_impl = {
 static void
 _buffer_remove_attachment(struct vt_buffer_attachment_t *attachment) {
   VT_PROFILE_SCOPE();
+
   if (!attachment || !attachment->buf) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return;
@@ -85,6 +86,7 @@ _buffer_remove_attachment(struct vt_buffer_attachment_t *attachment) {
 
 static void _buffer_destroy(struct vt_buffer_t *buf) {
   VT_PROFILE_SCOPE();
+
   if (!buf || !buf->impl || !buf->comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return;
@@ -110,10 +112,11 @@ static void _single_pixel_data_destroy(struct vt_buffer_t *buf,
   free(data);
 }
 
-static bool _single_pixel_get_shm(struct vt_buffer_t *buf,
+static bool _single_pixel_get_shm(struct vt_buffer_t   *buf,
                                   struct vt_shm_attr_t *attr) {
   struct vt_buffer_attachment_t *attachment =
       vt_buffer_find_attachment(buf, NULL, &pixel_data_impl);
+
   if (!attachment)
     return false;
 
@@ -134,6 +137,7 @@ struct vt_buffer_t *
 vt_buffer_create(struct vt_compositor_t *comp, uint32_t width, uint32_t height,
                  const struct vt_buffer_implementation_t *impl) {
   VT_PROFILE_SCOPE();
+
   if (!comp || !impl) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return NULL;
@@ -159,12 +163,14 @@ vt_buffer_create(struct vt_compositor_t *comp, uint32_t width, uint32_t height,
 }
 
 struct vt_buffer_t *vt_buffer_create_single_pixel(struct vt_compositor_t *comp,
-                                                   uint32_t argb, bool opaque) {
+                                                  uint32_t argb, bool opaque) {
   struct vt_buffer_t *buf = vt_buffer_create(comp, 1, 1, &pixel_buffer_impl);
+
   if (!buf)
     return NULL;
 
   struct vt_single_pixel_buffer_t *pixel = malloc(sizeof(*pixel));
+
   if (!pixel || !vt_buffer_add_attachment(buf, NULL, pixel, &pixel_data_impl)) {
     free(pixel);
     vt_buffer_unref(&buf);
@@ -178,6 +184,7 @@ struct vt_buffer_t *vt_buffer_create_single_pixel(struct vt_compositor_t *comp,
 
 struct vt_buffer_t *vt_buffer_ref(struct vt_buffer_t *buf) {
   VT_PROFILE_SCOPE();
+
   if (!buf || !buf->comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return NULL;
@@ -193,6 +200,7 @@ struct vt_buffer_t *vt_buffer_ref(struct vt_buffer_t *buf) {
 
 void vt_buffer_unref(struct vt_buffer_t **buf_ptr) {
   VT_PROFILE_SCOPE();
+
   if (!buf_ptr || !*buf_ptr || !(*buf_ptr)->comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return;
@@ -215,6 +223,7 @@ void vt_buffer_unref(struct vt_buffer_t **buf_ptr) {
 bool vt_buffer_get_dmabuf(struct vt_buffer_t      *buf,
                           struct vt_dmabuf_attr_t *o_attr) {
   VT_PROFILE_SCOPE();
+
   if (!buf || !buf->impl || !buf->impl->get_dmabuf)
     return NULL;
 
@@ -223,6 +232,7 @@ bool vt_buffer_get_dmabuf(struct vt_buffer_t      *buf,
 
 bool vt_buffer_get_shm(struct vt_buffer_t *buf, struct vt_shm_attr_t *o_attr) {
   VT_PROFILE_SCOPE();
+
   if (!buf || !buf->impl || !buf->impl->get_shm)
     return NULL;
 
@@ -231,6 +241,7 @@ bool vt_buffer_get_shm(struct vt_buffer_t *buf, struct vt_shm_attr_t *o_attr) {
 
 void vt_buffer_begin_use(struct vt_buffer_t *buf) {
   VT_PROFILE_SCOPE();
+
   if (!buf || !buf->comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return;
@@ -244,6 +255,7 @@ void vt_buffer_begin_use(struct vt_buffer_t *buf) {
 
 void vt_buffer_end_use(struct vt_buffer_t *buf) {
   VT_PROFILE_SCOPE();
+
   if (!buf || !buf->comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return;
@@ -258,6 +270,7 @@ void vt_buffer_end_use(struct vt_buffer_t *buf) {
     return;
 
   struct vt_buffer_attachment_t *attachment;
+
   wl_list_for_each(attachment, &buf->attachments, link_buf) {
     if (attachment->impl && attachment->impl->end_use)
       attachment->impl->end_use(buf, attachment->owner, attachment->data);
@@ -298,6 +311,7 @@ struct vt_buffer_attachment_t *vt_buffer_find_attachment(
     struct vt_buffer_t *buf, const void *owner,
     const struct vt_buffer_attachment_implementation_t *impl) {
   VT_PROFILE_SCOPE();
+
   if (!buf || !buf->comp || !impl) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return NULL;
@@ -321,6 +335,7 @@ void vt_buffer_release_init_and_ref(
     struct vt_buffer_release_t *release, struct vt_compositor_t *comp,
     const struct vt_buffer_release_implementation_t *impl) {
   VT_PROFILE_SCOPE();
+
   if (!release)
     return;
 
@@ -333,6 +348,7 @@ void vt_buffer_release_init_and_ref(
 struct vt_buffer_release_t *
 vt_buffer_release_ref(struct vt_buffer_release_t *release) {
   VT_PROFILE_SCOPE();
+
   if (!release || !release->comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return NULL;
@@ -348,6 +364,7 @@ vt_buffer_release_ref(struct vt_buffer_release_t *release) {
 
 void vt_buffer_release_unref(struct vt_buffer_release_t **release_ptr) {
   VT_PROFILE_SCOPE();
+
   if (!release_ptr || !*release_ptr || !(*release_ptr)->comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return;
@@ -374,10 +391,12 @@ void vt_buffer_release_unref(struct vt_buffer_release_t **release_ptr) {
 void vt_buffer_release_finish(struct vt_buffer_release_t *release,
                               int                         release_fence_fd) {
   VT_PROFILE_SCOPE();
+
   if (!release) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return;
   }
+
   if (release->finished)
     return;
 
@@ -389,6 +408,7 @@ void vt_buffer_release_finish(struct vt_buffer_release_t *release,
 
 bool vt_buffer_release_needs_fence(struct vt_buffer_release_t *release) {
   VT_PROFILE_SCOPE();
+
   if (!release || !release->impl)
     return false;
 
@@ -400,6 +420,7 @@ bool vt_buffer_release_needs_fence(struct vt_buffer_release_t *release) {
 
 struct vt_buffer_use_t *vt_buffer_use_ref(struct vt_buffer_use_t *use) {
   VT_PROFILE_SCOPE();
+
   if (!use || !use->comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return NULL;
@@ -415,6 +436,7 @@ struct vt_buffer_use_t *vt_buffer_use_ref(struct vt_buffer_use_t *use) {
 
 static void _buffer_use_destroy(struct vt_buffer_use_t *use) {
   VT_PROFILE_SCOPE();
+
   if (!use || !use->comp || !use->buf) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return;
@@ -452,6 +474,7 @@ static void _buffer_use_destroy(struct vt_buffer_use_t *use) {
 
 void vt_buffer_use_unref(struct vt_buffer_use_t **use) {
   VT_PROFILE_SCOPE();
+
   if (!use || !*use) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return;
@@ -474,12 +497,14 @@ struct vt_buffer_use_t *vt_buffer_use_create_take(
     struct vt_compositor_t *comp, const void *owner, struct vt_buffer_t **buf,
     struct vt_buffer_release_t **release, int *acquire_fence_fd) {
   VT_PROFILE_SCOPE();
+
   if (!buf || !*buf || !comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return NULL;
   }
 
   struct vt_buffer_use_t *use = calloc(1, sizeof(*use));
+
   if (!use)
     return NULL;
 
@@ -513,6 +538,7 @@ struct vt_buffer_use_t *vt_buffer_use_create_take(
 
 int vt_buffer_use_acquire_fence(struct vt_buffer_use_t *use) {
   VT_PROFILE_SCOPE();
+
   if (!use)
     return -1;
 
@@ -528,14 +554,16 @@ int vt_buffer_use_acquire_fence(struct vt_buffer_use_t *use) {
 
 bool vt_buffer_use_set_release_fence_fd(struct vt_buffer_use_t *use, int fd) {
   VT_PROFILE_SCOPE();
+
   if (!use || !use->comp || fd < 0) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return false;
   }
 
-  int old_fd = use->release_fence_fd;
-  int owned_fd;
+  int           old_fd = use->release_fence_fd;
+  int           owned_fd;
   struct pollfd old = {.fd = old_fd, .events = POLLIN};
+
   if (old_fd >= 0 && (poll(&old, 1, 0) <= 0 || !(old.revents & POLLIN))) {
     /* a buffer may still be in use on another output or on the GPU */
     struct sync_merge_data merge = {.name = "vortex-release", .fd2 = old_fd};
@@ -573,6 +601,7 @@ bool vt_buffer_scanout_layout_equal(struct vt_buffer_t *a,
   struct vt_dmabuf_attr_t aa, bb;
   bool                    a_dmabuf = vt_buffer_get_dmabuf(a, &aa);
   bool                    b_dmabuf = vt_buffer_get_dmabuf(b, &bb);
+
   if (!a_dmabuf || !b_dmabuf) {
     struct vt_shm_attr_t sa, sb;
     return !a_dmabuf && !b_dmabuf && vt_buffer_get_shm(a, &sa) &&

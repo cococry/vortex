@@ -127,8 +127,9 @@ bool vt_scene_render(struct vt_scene_t *scene, struct vt_output_t *output);
 struct vt_surface_t *vt_scene_surface_at(struct vt_scene_t *scene, double x,
                                          double y);
 
-struct vt_surface_t *vt_scene_surface_at_except(struct vt_scene_t *scene, double x,
-                                                double y, struct vt_scene_node_t *excluded);
+struct vt_surface_t *
+vt_scene_surface_at_except(struct vt_scene_t *scene, double x, double y,
+                           struct vt_scene_node_t *excluded);
 
 void vt_scene_node_set_position(struct vt_scene_node_t *node, int32_t x,
                                 int32_t y);
@@ -148,12 +149,12 @@ struct vt_output_t *vt_scene_node_primary_output(struct vt_compositor_t *comp,
 void vt_scene_invalidate_visibility(struct vt_compositor_t *comp);
 void vt_scene_output_finish_cache(struct vt_output_t *output);
 bool vt_scene_surface_intersects_damage(struct vt_surface_t *surf,
-                                        struct vt_output_t *output,
-                                        pixman_region32_t *damage);
+                                        struct vt_output_t  *output,
+                                        pixman_region32_t   *damage);
 bool vt_scene_surface_occluded_on_output(struct vt_surface_t *surf,
-                                         struct vt_output_t *output);
+                                         struct vt_output_t  *output);
 
 bool vt_scene_surface_visible(struct vt_surface_t *surf);
 
-bool vt_scene_frame_surface_visible(struct vt_scene_t *scene,
+bool vt_scene_frame_surface_visible(struct vt_scene_t   *scene,
                                     struct vt_surface_t *surf);

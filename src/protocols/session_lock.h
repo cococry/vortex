@@ -30,11 +30,13 @@ struct vt_surface_t;
 
 bool vt_proto_session_lock_init(struct vt_compositor_t *comp);
 
-struct vt_surface_t *vt_proto_session_lock_output_surface(struct vt_output_t *output);
+struct vt_surface_t *
+vt_proto_session_lock_output_surface(struct vt_output_t *output);
 
 bool vt_proto_session_lock_surface_allowed(struct vt_surface_t *surf);
 
-void vt_proto_session_lock_output_changed(struct vt_output_t *output, bool removed);
+void vt_proto_session_lock_output_changed(struct vt_output_t *output,
+                                          bool                removed);
 
 void vt_proto_session_lock_output_submitted(struct vt_output_t *output);
 

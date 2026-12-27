@@ -23,18 +23,18 @@
 #define _GNU_SOURCE
 
 #include "xdg_shell.h"
+#include "foreign_toplevel_list.h"
+#include "src/core/profiling.h"
+#include "src/core/util.h"
+#include "vt-shell-v1-server-protocol.h"
 #include "vt_shell.h"
 #include "vt_window_list.h"
-#include "vt-shell-v1-server-protocol.h"
-#include "foreign_toplevel_list.h"
-#include "xdg_toplevel_drag.h"
 #include "wl_data_device.h"
+#include "wl_subcompositor.h"
 #include "xdg_decoration.h"
 #include "xdg_dialog.h"
 #include "xdg_foreign.h"
-#include "src/core/profiling.h"
-#include "src/core/util.h"
-#include "wl_subcompositor.h"
+#include "xdg_toplevel_drag.h"
 
 #include "src/core/content_update.h"
 #include "src/core/core_types.h"
@@ -376,6 +376,7 @@ static void _xdg_wm_base_bind(struct wl_client *client, void *data,
   /* 1. Allocate resource for the XDG WM-base interface */
   struct wl_resource *res =
       wl_resource_create(client, &xdg_wm_base_interface, version, id);
+
   if (!res) {
     VT_WL_OUT_OF_MEMORY(_proto.comp, client);
     return;
@@ -389,6 +390,7 @@ static void _xdg_wm_base_destroy(struct wl_client   *client,
                                  struct wl_resource *resource) {
   (void)client;
   struct vt_xdg_surface_t *xdg;
+
   wl_list_for_each(xdg, &_proto.surfaces, link) {
     if (xdg->wm_base_res == resource) {
       wl_resource_post_error(resource, XDG_WM_BASE_ERROR_DEFUNCT_SURFACES,
@@ -418,6 +420,7 @@ static void _xdg_wm_base_create_positioner(struct wl_client   *client,
    * this call. */
 
   struct vt_xdg_positioner_t *pos = calloc(1, sizeof(*pos));
+
   if (!pos) {
     wl_resource_destroy(res);
     VT_WL_OUT_OF_MEMORY(_proto.comp, client);
@@ -444,6 +447,7 @@ static void
 _xdg_wm_base_positioner_handle_resource_destroy(struct wl_resource *resource) {
   struct vt_xdg_positioner_t *pos =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!pos) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -499,6 +503,7 @@ _xdg_toplevel_handle_resource_destroy(struct wl_resource *resource) {
   vt_proto_xdg_foreign_toplevel_fini(top);
   vt_proto_xdg_toplevel_drag_detach(top);
   _xdg_surface_unmap(surf);
+
   if (!was_mapped)
     _xdg_toplevel_mapping_changed(surf, false);
   vt_proto_xdg_decoration_toplevel_fini(top);
@@ -549,6 +554,7 @@ static void _xdg_surface_handle_resource_destroy(struct wl_resource *resource) {
 
   if (xdg->toplevel) {
     _xdg_toplevel_release_window(xdg->toplevel);
+
     if (xdg->toplevel->xdg_surf == xdg)
       xdg->toplevel->xdg_surf = NULL;
 
@@ -558,6 +564,7 @@ static void _xdg_surface_handle_resource_destroy(struct wl_resource *resource) {
   if (xdg->popup) {
     wl_list_remove(&xdg->popup->parent_link);
     wl_list_init(&xdg->popup->parent_link);
+
     if (xdg->popup->xdg_surf == xdg)
       xdg->popup->xdg_surf = NULL;
 
@@ -565,6 +572,7 @@ static void _xdg_surface_handle_resource_destroy(struct wl_resource *resource) {
   }
 
   struct vt_xdg_popup_t *child, *tmp;
+
   wl_list_for_each_safe(child, tmp, &xdg->popups, parent_link) {
     wl_list_remove(&child->parent_link);
     wl_list_init(&child->parent_link);
@@ -575,6 +583,7 @@ static void _xdg_surface_handle_resource_destroy(struct wl_resource *resource) {
   _xdg_configures_clear(xdg);
   wl_list_remove(&xdg->link);
   wl_list_remove(&xdg->surface_destroy.link);
+
   if (surf)
     surf->role.data = NULL;
 
@@ -603,6 +612,7 @@ static void _xdg_popup_handle_resource_destroy(struct wl_resource *resource) {
     _xdg_configures_clear(popup->xdg_surf);
     popup->xdg_surf->initial_configure_sent = false;
     popup->xdg_surf->configured = false;
+
     if (popup->xdg_surf->popup == popup)
       popup->xdg_surf->popup = NULL;
 
@@ -627,6 +637,7 @@ static bool _xdg_surface_commit(struct vt_surface_t        *surf,
                                 struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
   struct vt_xdg_surface_t *xdg = surf->role.data;
+
   if (!xdg)
     return false;
 
@@ -686,10 +697,12 @@ static bool _xdg_surface_commit(struct vt_surface_t        *surf,
 static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
                                           bool                 mapped) {
   VT_PROFILE_SCOPE();
+
   if (!surf)
     return;
 
   struct vt_xdg_surface_t *xdg = surf->role.data;
+
   if (!xdg)
     return;
 
@@ -709,7 +722,8 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
     if (!mapped) {
       vt_proto_xdg_toplevel_drag_detach(xdg->toplevel);
     } else if (surf->comp->seat->drag.origin) {
-      vt_proto_wl_data_device_drag_motion(surf->comp->seat, vt_util_get_time_msec());
+      vt_proto_wl_data_device_drag_motion(surf->comp->seat,
+                                          vt_util_get_time_msec());
     }
   }
 
@@ -725,6 +739,7 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
   xdg->have_window_geom = false;
   xdg->geom = (struct vt_xdg_window_geom_t){0};
   struct vt_xdg_popup_t *popup;
+
   wl_list_for_each(popup, &xdg->popups, parent_link) {
     _xdg_surface_unmap(popup->xdg_surf->surf);
 
@@ -738,6 +753,7 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
   struct vt_xdg_toplevel_t *new_parent = top->parent;
 
   struct vt_xdg_toplevel_t *child, *tmp;
+
   wl_list_for_each_safe(child, tmp, &top->childs, link) {
     vt_proto_xdg_foreign_forget_parent(child);
     wl_list_remove(&child->link);
@@ -781,24 +797,29 @@ static void _xdg_toplevel_mapping_changed(struct vt_surface_t *surf,
 static bool _xdg_toplevel_configure(struct vt_xdg_toplevel_t *top,
                                     int32_t width, int32_t height) {
   VT_PROFILE_SCOPE();
+
   if (!top || !top->xdg_surf || !top->xdg_surf->surf || !top->xdg_toplevel_res)
     return false;
 
   struct vt_xdg_surface_t *xdg = top->xdg_surf;
+
   if (!xdg->initial_configure_sent)
     return true;
 
   struct vt_output_t *output =
       top->fullscreen ? top->fullscreen_output : top->maximized_output;
+
   if (!output)
     output = _xdg_toplevel_output(top);
 
   struct vt_xdg_configure_t *cfg = _xdg_configure_create(xdg);
+
   if (!cfg)
     return false;
 
   cfg->state.fullscreen = top->fullscreen;
   cfg->state.maximized = top->maximized;
+
   if ((top->fullscreen || top->maximized) && output) {
     cfg->state.positioned = true;
     cfg->state.geom = (struct vt_xdg_window_geom_t){
@@ -835,6 +856,7 @@ static bool _xdg_toplevel_configure(struct vt_xdg_toplevel_t *top,
 
   uint32_t values[8];
   size_t   count = 0;
+
   if (top->activated)
     values[count++] = XDG_TOPLEVEL_STATE_ACTIVATED;
 
@@ -848,6 +870,7 @@ static bool _xdg_toplevel_configure(struct vt_xdg_toplevel_t *top,
     values[count++] = XDG_TOPLEVEL_STATE_RESIZING;
 
   int version = wl_resource_get_version(top->xdg_toplevel_res);
+
   if ((top->fullscreen || top->maximized) && version >= 7) {
     values[count++] = XDG_TOPLEVEL_STATE_CONSTRAINED_LEFT;
     values[count++] = XDG_TOPLEVEL_STATE_CONSTRAINED_RIGHT;
@@ -857,6 +880,7 @@ static bool _xdg_toplevel_configure(struct vt_xdg_toplevel_t *top,
 
   struct wl_array states = {
       .size = count * sizeof(*values), .alloc = sizeof(values), .data = values};
+
   if (version >= XDG_TOPLEVEL_CONFIGURE_BOUNDS_SINCE_VERSION)
     xdg_toplevel_send_configure_bounds(top->xdg_toplevel_res,
                                        output ? output->logical_width : 0,
@@ -874,12 +898,14 @@ static void _xdg_wm_base_get_xdg_surface(struct wl_client   *client,
                                          struct wl_resource *surface_res) {
   struct vt_surface_t *surf =
       surface_res ? wl_resource_get_user_data(surface_res) : NULL;
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
   }
 
   struct vt_xdg_surface_t *existing;
+
   wl_list_for_each(existing, &_proto.surfaces, link) {
     if (existing->surf == surf) {
       wl_resource_post_error(resource, XDG_WM_BASE_ERROR_ROLE,
@@ -908,6 +934,7 @@ static void _xdg_wm_base_get_xdg_surface(struct wl_client   *client,
 
   /* 2. Allcoate internal surface handle and assign pointers. */
   struct vt_xdg_surface_t *xdg_surf = calloc(1, sizeof(*xdg_surf));
+
   if (!xdg_surf) {
     wl_resource_destroy(res);
     VT_WL_OUT_OF_MEMORY(_proto.comp, client);
@@ -966,6 +993,7 @@ static void _xdg_positioner_set_size(struct wl_client   *client,
   /* 1. Retrieve internal positioner handle */
   struct vt_xdg_positioner_t *pos =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!pos) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -1003,6 +1031,7 @@ static void _xdg_positioner_set_anchor_rect(struct wl_client   *client,
   /* 1. Retrieve internal positioner handle */
   struct vt_xdg_positioner_t *pos =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!pos) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -1044,6 +1073,7 @@ static void _xdg_positioner_set_anchor(struct wl_client   *client,
   /* 1. Retrieve internal positioner handle */
   struct vt_xdg_positioner_t *pos =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!pos) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -1079,6 +1109,7 @@ static void _xdg_positioner_set_gravity(struct wl_client   *client,
   /* 1. Retrieve internal positioner handle */
   struct vt_xdg_positioner_t *pos =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!pos) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -1115,6 +1146,7 @@ _xdg_positioner_set_constraint_adjustment(struct wl_client   *client,
   /* 1. Retrieve internal positioner handle */
   struct vt_xdg_positioner_t *pos =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!pos) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -1152,6 +1184,7 @@ static void _xdg_positioner_set_offset(struct wl_client   *client,
   /* 1. Retrieve internal positioner handle */
   struct vt_xdg_positioner_t *pos =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!pos) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -1170,6 +1203,7 @@ static void _xdg_surface_destroy(struct wl_client   *client,
                                  struct wl_resource *resource) {
   (void)client;
   struct vt_xdg_surface_t *xdg = wl_resource_get_user_data(resource);
+
   if (xdg->toplevel || xdg->popup) {
     wl_resource_post_error(resource, XDG_SURFACE_ERROR_DEFUNCT_ROLE_OBJECT,
                            "role object still exists");
@@ -1187,6 +1221,7 @@ static void _xdg_surface_get_toplevel(struct wl_client   *client,
    * the request came from. */
   struct vt_xdg_surface_t *xdg_surf =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!xdg_surf || !xdg_surf->surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -1224,6 +1259,7 @@ static void _xdg_surface_get_toplevel(struct wl_client   *client,
   struct vt_surface_t *surf = xdg_surf->surf;
   toplevel->window =
       vt_window_manager_create_window(&surf->comp->wm, surf->scene_node);
+
   if (!toplevel->window) {
     wl_resource_destroy(res);
     free(toplevel);
@@ -1311,6 +1347,7 @@ static void _xdg_surface_get_popup(struct wl_client   *client,
 
   /* 4. Allcoate internal popup handle and assign pointers. */
   struct vt_xdg_popup_t *popup = calloc(1, sizeof(*popup));
+
   if (!popup) {
     wl_resource_destroy(res);
     VT_WL_OUT_OF_MEMORY(_proto.comp, client);
@@ -1347,6 +1384,7 @@ static void _xdg_surface_get_popup(struct wl_client   *client,
   }
 
   popup->positioner = malloc(sizeof(*pos));
+
   if (!popup->positioner) {
     wl_resource_destroy(res);
     free(popup);
@@ -1405,6 +1443,7 @@ static void _xdg_surface_ack_configure(struct wl_client   *client,
                                        uint32_t            serial) {
   (void)client;
   struct vt_xdg_surface_t *xdg = wl_resource_get_user_data(resource);
+
   if (!xdg->toplevel && !xdg->popup) {
     wl_resource_post_error(resource, XDG_SURFACE_ERROR_NOT_CONSTRUCTED,
                            "surface has no role object");
@@ -1412,6 +1451,7 @@ static void _xdg_surface_ack_configure(struct wl_client   *client,
   }
 
   struct vt_xdg_configure_t *cfg, *found = NULL;
+
   wl_list_for_each(cfg, &xdg->configures, link) {
     if (cfg->serial == serial) {
       found = cfg;
@@ -1430,10 +1470,12 @@ static void _xdg_surface_ack_configure(struct wl_client   *client,
   xdg->have_acked_configure = true;
   xdg->configured = true;
   struct vt_xdg_configure_t *tmp;
+
   wl_list_for_each_safe(cfg, tmp, &xdg->configures, link) {
     bool done = cfg == found;
     wl_list_remove(&cfg->link);
     free(cfg);
+
     if (done)
       break;
   }
@@ -1448,6 +1490,7 @@ static void _xdg_surface_set_window_geometry(struct wl_client   *client,
   /* 1. Retrieve internal XDG-Surface handle */
   struct vt_xdg_surface_t *xdg_surf =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!xdg_surf || !xdg_surf->surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -1491,20 +1534,23 @@ static void _xdg_toplevel_destroy(struct wl_client   *client,
                                   struct wl_resource *resource) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+
   if (vt_proto_xdg_decoration_validate_toplevel_destroy(top))
     wl_resource_destroy(resource);
 }
 
-static void _xdg_toplevel_set_parent(struct wl_client *client,
+static void _xdg_toplevel_set_parent(struct wl_client   *client,
                                      struct wl_resource *resource,
                                      struct wl_resource *parent_resource) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+
   if (!top)
     return;
 
   struct vt_xdg_toplevel_t *parent =
       parent_resource ? wl_resource_get_user_data(parent_resource) : NULL;
+
   if (!vt_proto_xdg_toplevel_set_parent(top, parent))
     wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_PARENT,
                            "parent creates a cycle");
@@ -1517,6 +1563,7 @@ static void _xdg_toplevel_set_title(struct wl_client   *client,
   /* Deallocate the old App Title and strdup() the requested ID */
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
   char                     *value = strdup(title ? title : "");
+
   if (!value) {
     wl_client_post_no_memory(client);
     return;
@@ -1541,6 +1588,7 @@ static void _xdg_toplevel_set_app_id(struct wl_client   *client,
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
   /* Deallocate the old App ID and strdup() the requested ID */
   char *value = strdup(app_id ? app_id : "");
+
   if (!value) {
     wl_client_post_no_memory(client);
     return;
@@ -1576,7 +1624,8 @@ static void _xdg_toplevel_move(struct wl_client   *client,
                                struct wl_resource *seat, uint32_t serial) {
   VT_PROFILE_SCOPE();
   (void)client;
-  vt_proto_vt_shell_interaction(wl_resource_get_user_data(resource), seat, serial, 0);
+  vt_proto_vt_shell_interaction(wl_resource_get_user_data(resource), seat,
+                                serial, 0);
 }
 
 static void _xdg_toplevel_resize(struct wl_client   *client,
@@ -1585,6 +1634,7 @@ static void _xdg_toplevel_resize(struct wl_client   *client,
                                  uint32_t edges) {
   VT_PROFILE_SCOPE();
   (void)client;
+
   if (!xdg_toplevel_resize_edge_is_valid(edges,
                                          wl_resource_get_version(resource))) {
     wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_RESIZE_EDGE,
@@ -1593,7 +1643,8 @@ static void _xdg_toplevel_resize(struct wl_client   *client,
   }
 
   if (edges != XDG_TOPLEVEL_RESIZE_EDGE_NONE)
-    vt_proto_vt_shell_interaction(wl_resource_get_user_data(resource), seat, serial, edges);
+    vt_proto_vt_shell_interaction(wl_resource_get_user_data(resource), seat,
+                                  serial, edges);
 }
 
 static void _xdg_toplevel_set_max_size(struct wl_client   *client,
@@ -1601,6 +1652,7 @@ static void _xdg_toplevel_set_max_size(struct wl_client   *client,
                                        int32_t width, int32_t height) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+
   if (width < 0 || height < 0) {
     wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_SIZE,
                            "negative size limit");
@@ -1616,6 +1668,7 @@ static void _xdg_toplevel_set_min_size(struct wl_client   *client,
                                        int32_t width, int32_t height) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
+
   if (width < 0 || height < 0) {
     wl_resource_post_error(resource, XDG_TOPLEVEL_ERROR_INVALID_SIZE,
                            "negative size limit");
@@ -1670,6 +1723,7 @@ static void _xdg_popup_destroy(struct wl_client   *client,
                                struct wl_resource *resource) {
   (void)client;
   struct vt_xdg_popup_t *popup = wl_resource_get_user_data(resource);
+
   if (popup->child_popup) {
     wl_resource_post_error(popup->xdg_surf->wm_base_res,
                            XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP,
@@ -1688,6 +1742,7 @@ static void _xdg_popup_grab(struct wl_client   *client,
   /* 1. Retrieve internal XDG-Popup handle */
   struct vt_xdg_popup_t *popup =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!popup) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -1705,6 +1760,7 @@ static void _xdg_popup_grab(struct wl_client   *client,
   }
 
   struct vt_xdg_surface_t *parent = popup->parent_xdg_surf;
+
   if (!parent || (parent->popup && !parent->popup->has_grab)) {
     wl_resource_post_error(
         popup->xdg_surf->wm_base_res, XDG_WM_BASE_ERROR_INVALID_POPUP_PARENT,
@@ -1730,12 +1786,14 @@ static void _xdg_popup_grab(struct wl_client   *client,
   popup->has_grab = true;
 
   struct vt_surface_t *surf = popup->xdg_surf->surf;
+
   if (surf && wl_resource_get_user_data(seat) == surf->comp->seat)
     vt_window_manager_focus_grabbed_popup(&surf->comp->wm, surf);
 }
 
 static int _xdg_anchor_dir_x(uint32_t anchor) {
   VT_PROFILE_SCOPE();
+
   switch (anchor) {
   case XDG_POSITIONER_ANCHOR_LEFT:
   case XDG_POSITIONER_ANCHOR_TOP_LEFT:
@@ -1754,6 +1812,7 @@ static int _xdg_anchor_dir_x(uint32_t anchor) {
 
 static int _xdg_anchor_dir_y(uint32_t anchor) {
   VT_PROFILE_SCOPE();
+
   switch (anchor) {
   case XDG_POSITIONER_ANCHOR_TOP:
   case XDG_POSITIONER_ANCHOR_TOP_LEFT:
@@ -1772,6 +1831,7 @@ static int _xdg_anchor_dir_y(uint32_t anchor) {
 
 static int _xdg_gravity_dir_x(uint32_t gravity) {
   VT_PROFILE_SCOPE();
+
   switch (gravity) {
   case XDG_POSITIONER_GRAVITY_LEFT:
   case XDG_POSITIONER_GRAVITY_TOP_LEFT:
@@ -1790,6 +1850,7 @@ static int _xdg_gravity_dir_x(uint32_t gravity) {
 
 static int _xdg_gravity_dir_y(uint32_t gravity) {
   VT_PROFILE_SCOPE();
+
   switch (gravity) {
   case XDG_POSITIONER_GRAVITY_TOP:
   case XDG_POSITIONER_GRAVITY_TOP_LEFT:
@@ -1874,6 +1935,7 @@ static bool _xdg_positioner_calculate_geometry(
     const struct vt_xdg_window_geom_t *constraint,
     struct vt_xdg_window_geom_t       *out) {
   VT_PROFILE_SCOPE();
+
   if (!pos || !out)
     return false;
 
@@ -1996,6 +2058,7 @@ static bool _popup_resolve_pos(struct vt_xdg_popup_t       *popup,
                                struct vt_xdg_positioner_t  *pos,
                                struct vt_xdg_window_geom_t *out_geom) {
   VT_PROFILE_SCOPE();
+
   if (!popup || !pos || !out_geom || !popup->parent_xdg_surf ||
       !popup->parent_xdg_surf->geom_node || !pos->comp) {
     return false;
@@ -2023,6 +2086,7 @@ static bool _popup_resolve_pos(struct vt_xdg_popup_t       *popup,
 
   if (pos->parent_configure) {
     struct vt_xdg_surface_t *parent = popup->parent_xdg_surf;
+
     if (parent->last_acked_serial == pos->parent_configure &&
         parent->acked_configure.positioned) {
       constraint.x = output->x - parent->acked_configure.geom.x;
@@ -2030,6 +2094,7 @@ static bool _popup_resolve_pos(struct vt_xdg_popup_t       *popup,
     }
 
     struct vt_xdg_configure_t *cfg;
+
     wl_list_for_each(cfg, &popup->parent_xdg_surf->configures, link) {
       if (cfg->serial == pos->parent_configure && cfg->state.positioned) {
         constraint.x = output->x - cfg->state.geom.x;
@@ -2049,17 +2114,20 @@ static void _xdg_popup_reposition(struct wl_client   *client,
   (void)client;
   struct vt_xdg_popup_t      *popup = wl_resource_get_user_data(resource);
   struct vt_xdg_positioner_t *pos = wl_resource_get_user_data(positioner);
+
   if (!popup || !pos || !popup->xdg_surf->surf)
     return;
 
   *popup->positioner = *pos;
   popup->reactive = pos->reactive;
+
   if (popup->xdg_surf->initial_configure_sent)
     _xdg_popup_configure(popup, true, token);
 }
 
 static void _xdg_configures_clear(struct vt_xdg_surface_t *xdg) {
   struct vt_xdg_configure_t *cfg, *tmp;
+
   wl_list_for_each_safe(cfg, tmp, &xdg->configures, link) {
     wl_list_remove(&cfg->link);
     free(cfg);
@@ -2071,6 +2139,7 @@ static void _xdg_configures_clear(struct vt_xdg_surface_t *xdg) {
 static struct vt_xdg_configure_t *
 _xdg_configure_create(struct vt_xdg_surface_t *xdg) {
   struct vt_xdg_configure_t *cfg = calloc(1, sizeof(*cfg));
+
   if (!cfg) {
     wl_client_post_no_memory(wl_resource_get_client(xdg->xdg_surf_res));
     return NULL;
@@ -2086,6 +2155,7 @@ static struct vt_output_t *_xdg_toplevel_output(struct vt_xdg_toplevel_t *top) {
   struct vt_surface_t *surf = top->xdg_surf->surf;
   struct vt_output_t  *output =
       vt_scene_node_primary_output(surf->comp, surf->scene_node);
+
   if (!output && !wl_list_empty(&surf->comp->outputs))
     output = wl_container_of(surf->comp->outputs.next, output, link_global);
 
@@ -2133,6 +2203,7 @@ static void _xdg_positioner_set_parent_configure(struct wl_client   *client,
 
 static bool _xdg_surface_validate_commit(struct vt_surface_t *surf) {
   struct vt_xdg_surface_t *xdg = surf->role.data;
+
   if (!xdg)
     return true;
 
@@ -2150,6 +2221,7 @@ static bool _xdg_surface_validate_commit(struct vt_surface_t *surf) {
   }
 
   struct vt_xdg_toplevel_t *top = xdg->toplevel;
+
   if (top && ((top->pending_max_width &&
                top->pending_min_width > top->pending_max_width) ||
               (top->pending_max_height &&
@@ -2183,6 +2255,7 @@ static void _xdg_surface_extend_bounds(struct vt_surface_t *surf, int64_t x,
   }
 
   struct vt_subsurface_t *sub;
+
   wl_list_for_each(sub, &surf->subsurface.stacking, stacking_link) {
     if (sub->surf && sub->scene_node)
       _xdg_surface_extend_bounds(sub->surf, x + sub->scene_node->x,
@@ -2193,6 +2266,7 @@ static void _xdg_surface_extend_bounds(struct vt_surface_t *surf, int64_t x,
 static bool _xdg_surface_apply(struct vt_surface_t        *surf,
                                struct vt_content_update_t *cu) {
   struct vt_xdg_surface_t *xdg = surf->role.data;
+
   if (!xdg)
     return true;
 
@@ -2215,6 +2289,7 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
     return true;
 
   struct vt_xdg_window_geom_t geom = xdg->geom;
+
   if (cu->xdg.have_geom ||
       (!xdg->have_window_geom &&
        (cu->state.buffer_attached || cu->state.buffer_scale_changed ||
@@ -2222,14 +2297,17 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
         !wl_list_empty(&surf->subsurface.stacking)))) {
     int64_t bounds[] = {INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
     _xdg_surface_extend_bounds(surf, 0, 0, bounds);
+
     if (cu->xdg.have_geom) {
       geom = cu->xdg.geom;
       xdg->have_window_geom = true;
+
       if (bounds[0] < bounds[2] && bounds[1] < bounds[3]) {
         int64_t x = VT_MAX((int64_t)geom.x, bounds[0]);
         int64_t y = VT_MAX((int64_t)geom.y, bounds[1]);
         int64_t right = VT_MIN((int64_t)geom.x + geom.w, bounds[2]);
         int64_t bottom = VT_MIN((int64_t)geom.y + geom.h, bounds[3]);
+
         if (right <= x || bottom <= y) {
           wl_resource_post_error(
               xdg->xdg_surf_res, XDG_SURFACE_ERROR_INVALID_SIZE,
@@ -2248,6 +2326,7 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
   int32_t dx = xdg->geom.x - geom.x;
   int32_t dy = xdg->geom.y - geom.y;
   bool    geometry_changed = memcmp(&geom, &xdg->geom, sizeof(geom)) != 0;
+
   if (geometry_changed) {
     xdg->geom = geom;
     vt_scene_node_set_position(xdg->geom_node, geom.x, geom.y);
@@ -2257,6 +2336,7 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
   }
 
   bool resize_positioned = false;
+
   if (cu->xdg.have_configure && cu->xdg.configure.resize.generation &&
       xdg->toplevel) {
     const struct vt_window_resize_t *resize = &cu->xdg.configure.resize;
@@ -2268,6 +2348,7 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
     };
     resize_positioned = vt_window_manager_apply_resize(xdg->toplevel->window,
                                                        resize, &committed);
+
     if (!resize->resizing && !xdg->toplevel->resize.resizing &&
         resize->generation == xdg->toplevel->resize.generation)
       xdg->toplevel->resize = (struct vt_window_resize_t){0};
@@ -2280,6 +2361,7 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
 
   if (cu->xdg.have_configure) {
     struct vt_xdg_configure_state_t *cfg = &cu->xdg.configure;
+
     if (xdg->toplevel) {
       struct vt_xdg_toplevel_t *top = xdg->toplevel;
       bool changed = top->applied_fullscreen != cfg->fullscreen ||
@@ -2289,9 +2371,11 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
       top->applied_fullscreen = cfg->fullscreen;
       top->applied_maximized = cfg->maximized;
       top->applied_output_geom = cfg->output_geom;
+
       if (changed) {
         vt_scene_invalidate_visibility(surf->comp);
         struct vt_output_t *output;
+
         wl_list_for_each(output, &surf->comp->outputs, link_global) {
           vt_output_damage_whole(output);
         }
@@ -2302,8 +2386,9 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
         top->have_restore_geom = false;
     }
 
-    if (cfg->positioned && xdg->toplevel && !cfg->fullscreen && !cfg->maximized &&
-        !xdg->toplevel->fullscreen && !xdg->toplevel->maximized) {
+    if (cfg->positioned && xdg->toplevel && !cfg->fullscreen &&
+        !cfg->maximized && !xdg->toplevel->fullscreen &&
+        !xdg->toplevel->maximized) {
       /* the shell may have moved the window while the restore was in flight */
       cfg->geom.x = xdg->toplevel->restore_geom.x;
       cfg->geom.y = xdg->toplevel->restore_geom.y;
@@ -2312,6 +2397,7 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
     if (cfg->positioned) {
       int32_t x = cfg->geom.x - xdg->geom.x;
       int32_t y = cfg->geom.y - xdg->geom.y;
+
       if (xdg->popup) {
         xdg->popup->configured_geom = cfg->geom;
       } else {
@@ -2345,6 +2431,7 @@ static bool _xdg_surface_apply(struct vt_surface_t        *surf,
 static bool _xdg_popup_configure(struct vt_xdg_popup_t *popup, bool reposition,
                                  uint32_t token) {
   struct vt_xdg_window_geom_t geom;
+
   if (!_popup_resolve_pos(popup, popup->positioner, &geom)) {
     wl_resource_post_error(popup->xdg_surf->wm_base_res,
                            XDG_WM_BASE_ERROR_INVALID_POSITIONER,
@@ -2357,12 +2444,14 @@ static bool _xdg_popup_configure(struct vt_xdg_popup_t *popup, bool reposition,
     return true;
 
   struct vt_xdg_configure_t *cfg = _xdg_configure_create(popup->xdg_surf);
+
   if (!cfg)
     return false;
 
   cfg->state.geom = geom;
   cfg->state.positioned = true;
   popup->pending_ack_geom = geom;
+
   if (reposition)
     xdg_popup_send_repositioned(popup->xdg_popup_res, token);
 
@@ -2377,6 +2466,7 @@ static void _xdg_surface_handle_surface_destroy(struct wl_listener *listener,
   (void)data;
   struct vt_xdg_surface_t *xdg =
       wl_container_of(listener, xdg, surface_destroy);
+
   if (xdg->toplevel) {
     vt_proto_xdg_foreign_toplevel_fini(xdg->toplevel);
     vt_proto_xdg_toplevel_drag_detach(xdg->toplevel);
@@ -2386,10 +2476,12 @@ static void _xdg_surface_handle_surface_destroy(struct wl_listener *listener,
   _xdg_toplevel_release_window(xdg->toplevel);
   xdg->surf->role.data = NULL;
   struct vt_xdg_popup_t *popup, *tmp;
+
   wl_list_for_each_safe(popup, tmp, &xdg->popups, parent_link) {
     wl_list_remove(&popup->parent_link);
     wl_list_init(&popup->parent_link);
     popup->parent_xdg_surf = NULL;
+
     if (popup->xdg_surf->surf)
       vt_scene_node_reparent(xdg->surf->comp, popup->xdg_surf->surf->scene_node,
                              xdg->surf->comp->scene->root);
@@ -2409,6 +2501,7 @@ static void _xdg_surface_handle_surface_destroy(struct wl_listener *listener,
 bool vt_proto_xdg_shell_init(struct vt_compositor_t *c, uint32_t version) {
   wl_list_init(&_proto.surfaces);
   version = VT_MIN(version, 7);
+
   if (!(_proto.xdg_wm_base = wl_global_create(c->wl.dsp, &xdg_wm_base_interface,
                                               version, c, _xdg_wm_base_bind))) {
     VT_ERROR(c->log, "Cannot implement XDG base interface.");
@@ -2424,11 +2517,13 @@ bool vt_proto_xdg_shell_init(struct vt_compositor_t *c, uint32_t version) {
 bool vt_proto_xdg_toplevel_set_state_maximized(struct vt_xdg_toplevel_t *top,
                                                bool activated) {
   VT_PROFILE_SCOPE();
+
   if (!top || !top->xdg_surf || !top->xdg_surf->surf)
     return false;
 
   if (activated) {
     _xdg_toplevel_save_geometry(top);
+
     if (!top->maximized_output)
       top->maximized_output = _xdg_toplevel_output(top);
 
@@ -2442,6 +2537,7 @@ bool vt_proto_xdg_toplevel_set_state_maximized(struct vt_xdg_toplevel_t *top,
   }
 
   top->maximized = activated;
+
   if (activated)
     vt_window_manager_cancel_window_interaction(top->window);
   else
@@ -2453,11 +2549,13 @@ bool vt_proto_xdg_toplevel_set_state_maximized(struct vt_xdg_toplevel_t *top,
 bool vt_proto_xdg_toplevel_set_state_fullscreen(struct vt_xdg_toplevel_t *top,
                                                 bool activated) {
   VT_PROFILE_SCOPE();
+
   if (!top || !top->xdg_surf || !top->xdg_surf->surf)
     return false;
 
   if (activated) {
     _xdg_toplevel_save_geometry(top);
+
     if (!top->fullscreen_output)
       top->fullscreen_output = _xdg_toplevel_output(top);
 
@@ -2471,6 +2569,7 @@ bool vt_proto_xdg_toplevel_set_state_fullscreen(struct vt_xdg_toplevel_t *top,
   }
 
   top->fullscreen = activated;
+
   if (activated)
     vt_window_manager_cancel_window_interaction(top->window);
   else
@@ -2492,6 +2591,7 @@ bool vt_proto_xdg_toplevel_set_parent(struct vt_xdg_toplevel_t *top,
     parent = NULL;
 
   vt_proto_xdg_foreign_forget_parent(top);
+
   if (top->parent == parent)
     return true;
 
@@ -2501,6 +2601,7 @@ bool vt_proto_xdg_toplevel_set_parent(struct vt_xdg_toplevel_t *top,
   }
 
   top->parent = parent;
+
   if (parent)
     wl_list_insert(&parent->childs, &top->link);
 
@@ -2514,6 +2615,7 @@ bool vt_proto_xdg_toplevel_configure(struct vt_xdg_toplevel_t *top) {
 bool vt_proto_xdg_toplevel_configure_resize(
     struct vt_xdg_toplevel_t *top, const struct vt_window_resize_t *resize) {
   VT_PROFILE_SCOPE();
+
   if (!top)
     return false;
 
@@ -2524,10 +2626,12 @@ bool vt_proto_xdg_toplevel_configure_resize(
 bool vt_proto_xdg_toplevel_set_state_activated(struct vt_xdg_toplevel_t *top,
                                                bool activated) {
   VT_PROFILE_SCOPE();
+
   if (!top)
     return false;
 
   top->activated = activated;
+
   if (!top->xdg_surf || !top->xdg_surf->surf || !top->xdg_surf->surf->mapped)
     return true;
 
@@ -2546,12 +2650,14 @@ void vt_proto_xdg_surface_position_changed(struct vt_surface_t *surf) {
     return;
 
   struct vt_xdg_surface_t *xdg = surf->role.data;
+
   if (!xdg)
     return;
 
   vt_proto_vt_shell_geometry(xdg->toplevel);
 
   struct vt_xdg_popup_t *popup;
+
   wl_list_for_each(popup, &xdg->popups, parent_link) {
     if (!popup->xdg_surf || !popup->xdg_surf->surf)
       continue;
@@ -2570,11 +2676,13 @@ void vt_proto_xdg_shell_output_changed(struct vt_compositor_t *comp,
     return;
 
   struct vt_xdg_surface_t *xdg;
+
   wl_list_for_each(xdg, &_proto.surfaces, link) {
     if (!xdg->surf)
       continue;
 
     struct vt_xdg_toplevel_t *top = xdg->toplevel;
+
     if (top) {
       if (removed && top->requested_output == output)
         top->requested_output = NULL;

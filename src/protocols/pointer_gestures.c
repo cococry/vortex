@@ -29,9 +29,9 @@
 #include <wayland-server.h>
 
 struct vt_gesture_resource_t {
-  struct wl_resource *res;
-  struct wl_listener pointer_destroy;
-  struct wl_list link, active_link;
+  struct wl_resource       *res;
+  struct wl_listener        pointer_destroy;
+  struct wl_list            link, active_link;
   enum vt_pointer_gesture_t type;
 };
 
@@ -43,20 +43,24 @@ static void _gesture_pointer_destroy(struct wl_listener *listener, void *data);
 
 static void _gesture_get(struct wl_client *client, struct wl_resource *res,
                          uint32_t id, struct wl_resource *pointer_resource,
-                         enum vt_pointer_gesture_t type,
-                         const struct wl_interface *interface, const void *impl);
+                         enum vt_pointer_gesture_t  type,
+                         const struct wl_interface *interface,
+                         const void                *impl);
 
-static void _gesture_get_swipe(struct wl_client *client, struct wl_resource *res,
-                               uint32_t id, struct wl_resource *pointer_resource);
+static void _gesture_get_swipe(struct wl_client   *client,
+                               struct wl_resource *res, uint32_t id,
+                               struct wl_resource *pointer_resource);
 
-static void _gesture_get_pinch(struct wl_client *client, struct wl_resource *res,
-                               uint32_t id, struct wl_resource *pointer_resource);
+static void _gesture_get_pinch(struct wl_client   *client,
+                               struct wl_resource *res, uint32_t id,
+                               struct wl_resource *pointer_resource);
 
 static void _gesture_get_hold(struct wl_client *client, struct wl_resource *res,
-                              uint32_t id, struct wl_resource *pointer_resource);
+                              uint32_t            id,
+                              struct wl_resource *pointer_resource);
 
 static void _gesture_bind(struct wl_client *client, void *data,
-                           uint32_t version, uint32_t id);
+                          uint32_t version, uint32_t id);
 
 static const struct zwp_pointer_gesture_swipe_v1_interface swipe_impl = {
     .destroy = _gesture_destroy,
@@ -77,13 +81,15 @@ static const struct zwp_pointer_gestures_v1_interface manager_impl = {
     .release = _gesture_destroy,
 };
 
-static void _gesture_destroy(struct wl_client *client, struct wl_resource *res) {
+static void _gesture_destroy(struct wl_client   *client,
+                             struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
 
 static void _gesture_unbind(struct wl_resource *res) {
   struct vt_gesture_resource_t *gesture = wl_resource_get_user_data(res);
+
   if (!gesture)
     return;
 
@@ -105,22 +111,26 @@ static void _gesture_pointer_destroy(struct wl_listener *listener, void *data) {
 
 static void _gesture_get(struct wl_client *client, struct wl_resource *res,
                          uint32_t id, struct wl_resource *pointer_resource,
-                         enum vt_pointer_gesture_t type,
-                         const struct wl_interface *interface, const void *impl) {
-  struct wl_resource *resource = wl_resource_create(
-      client, interface, wl_resource_get_version(res), id);
+                         enum vt_pointer_gesture_t  type,
+                         const struct wl_interface *interface,
+                         const void                *impl) {
+  struct wl_resource *resource =
+      wl_resource_create(client, interface, wl_resource_get_version(res), id);
+
   if (!resource) {
     wl_resource_post_no_memory(res);
     return;
   }
 
   struct vt_pointer_t *pointer = wl_resource_get_user_data(pointer_resource);
+
   if (!pointer) {
     wl_resource_set_implementation(resource, impl, NULL, NULL);
     return;
   }
 
   struct vt_gesture_resource_t *gesture = calloc(1, sizeof(*gesture));
+
   if (!gesture) {
     wl_resource_post_no_memory(res);
     return;
@@ -135,29 +145,33 @@ static void _gesture_get(struct wl_client *client, struct wl_resource *res,
   wl_resource_set_implementation(resource, impl, gesture, _gesture_unbind);
 }
 
-static void _gesture_get_swipe(struct wl_client *client, struct wl_resource *res,
-                               uint32_t id, struct wl_resource *pointer_resource) {
+static void _gesture_get_swipe(struct wl_client   *client,
+                               struct wl_resource *res, uint32_t id,
+                               struct wl_resource *pointer_resource) {
   _gesture_get(client, res, id, pointer_resource, VT_POINTER_GESTURE_SWIPE,
                &zwp_pointer_gesture_swipe_v1_interface, &swipe_impl);
 }
 
-static void _gesture_get_pinch(struct wl_client *client, struct wl_resource *res,
-                               uint32_t id, struct wl_resource *pointer_resource) {
+static void _gesture_get_pinch(struct wl_client   *client,
+                               struct wl_resource *res, uint32_t id,
+                               struct wl_resource *pointer_resource) {
   _gesture_get(client, res, id, pointer_resource, VT_POINTER_GESTURE_PINCH,
                &zwp_pointer_gesture_pinch_v1_interface, &pinch_impl);
 }
 
 static void _gesture_get_hold(struct wl_client *client, struct wl_resource *res,
-                              uint32_t id, struct wl_resource *pointer_resource) {
+                              uint32_t            id,
+                              struct wl_resource *pointer_resource) {
   _gesture_get(client, res, id, pointer_resource, VT_POINTER_GESTURE_HOLD,
                &zwp_pointer_gesture_hold_v1_interface, &hold_impl);
 }
 
 static void _gesture_bind(struct wl_client *client, void *data,
-                           uint32_t version, uint32_t id) {
+                          uint32_t version, uint32_t id) {
   (void)data;
-  struct wl_resource *res =
-      wl_resource_create(client, &zwp_pointer_gestures_v1_interface, version, id);
+  struct wl_resource *res = wl_resource_create(
+      client, &zwp_pointer_gestures_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -171,7 +185,7 @@ bool vt_proto_pointer_gestures_init(struct vt_compositor_t *comp) {
                           NULL, _gesture_bind) != NULL;
 }
 
-void vt_proto_pointer_gestures_begin(struct vt_seat_t *seat,
+void vt_proto_pointer_gestures_begin(struct vt_seat_t         *seat,
                                      enum vt_pointer_gesture_t type,
                                      uint32_t time, uint32_t fingers) {
   if (!seat->ptr_focus.surf || !seat->ptr_focus.surf->res ||
@@ -182,19 +196,23 @@ void vt_proto_pointer_gestures_begin(struct vt_seat_t *seat,
     vt_proto_pointer_gestures_end(seat, time, true);
 
   struct wl_resource *surface = seat->ptr_focus.surf->res;
-  uint32_t serial = wl_display_next_serial(seat->comp->wl.dsp);
+  uint32_t            serial = wl_display_next_serial(seat->comp->wl.dsp);
   struct vt_gesture_resource_t *gesture;
+
   wl_list_for_each(gesture, &seat->gesture_objects, link) {
     if (gesture->type != type ||
         wl_resource_get_client(gesture->res) != seat->ptr_focus.client)
       continue;
 
     if (type == VT_POINTER_GESTURE_SWIPE)
-      zwp_pointer_gesture_swipe_v1_send_begin(gesture->res, serial, time, surface, fingers);
+      zwp_pointer_gesture_swipe_v1_send_begin(gesture->res, serial, time,
+                                              surface, fingers);
     else if (type == VT_POINTER_GESTURE_PINCH)
-      zwp_pointer_gesture_pinch_v1_send_begin(gesture->res, serial, time, surface, fingers);
+      zwp_pointer_gesture_pinch_v1_send_begin(gesture->res, serial, time,
+                                              surface, fingers);
     else
-      zwp_pointer_gesture_hold_v1_send_begin(gesture->res, serial, time, surface, fingers);
+      zwp_pointer_gesture_hold_v1_send_begin(gesture->res, serial, time,
+                                             surface, fingers);
 
     wl_list_insert(&seat->active_gestures, &gesture->active_link);
   }
@@ -208,13 +226,14 @@ void vt_proto_pointer_gestures_update(struct vt_seat_t *seat, uint32_t time,
 
   wl_fixed_t x = wl_fixed_from_double(dx), y = wl_fixed_from_double(dy);
   struct vt_gesture_resource_t *gesture;
+
   wl_list_for_each(gesture, &seat->active_gestures, active_link) {
     if (gesture->type == VT_POINTER_GESTURE_SWIPE)
       zwp_pointer_gesture_swipe_v1_send_update(gesture->res, time, x, y);
     else if (gesture->type == VT_POINTER_GESTURE_PINCH)
-      zwp_pointer_gesture_pinch_v1_send_update(
-          gesture->res, time, x, y, wl_fixed_from_double(scale),
-          wl_fixed_from_double(rotation));
+      zwp_pointer_gesture_pinch_v1_send_update(gesture->res, time, x, y,
+                                               wl_fixed_from_double(scale),
+                                               wl_fixed_from_double(rotation));
   }
 }
 
@@ -225,13 +244,17 @@ void vt_proto_pointer_gestures_end(struct vt_seat_t *seat, uint32_t time,
 
   uint32_t serial = wl_display_next_serial(seat->comp->wl.dsp);
   struct vt_gesture_resource_t *gesture, *tmp;
+
   wl_list_for_each_safe(gesture, tmp, &seat->active_gestures, active_link) {
     if (gesture->type == VT_POINTER_GESTURE_SWIPE)
-      zwp_pointer_gesture_swipe_v1_send_end(gesture->res, serial, time, cancelled);
+      zwp_pointer_gesture_swipe_v1_send_end(gesture->res, serial, time,
+                                            cancelled);
     else if (gesture->type == VT_POINTER_GESTURE_PINCH)
-      zwp_pointer_gesture_pinch_v1_send_end(gesture->res, serial, time, cancelled);
+      zwp_pointer_gesture_pinch_v1_send_end(gesture->res, serial, time,
+                                            cancelled);
     else
-      zwp_pointer_gesture_hold_v1_send_end(gesture->res, serial, time, cancelled);
+      zwp_pointer_gesture_hold_v1_send_end(gesture->res, serial, time,
+                                           cancelled);
 
     wl_list_remove(&gesture->active_link);
     wl_list_init(&gesture->active_link);

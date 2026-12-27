@@ -39,11 +39,11 @@
 static void _root_cursor_pixels_destroy(struct vt_buffer_t *buf,
                                         const void *owner, void *data);
 
-static bool _root_cursor_get_shm(struct vt_buffer_t *buf,
+static bool _root_cursor_get_shm(struct vt_buffer_t   *buf,
                                  struct vt_shm_attr_t *attr);
 
 static bool _root_cursor_load(struct vt_seat_t *seat, const char *name,
-                              const char *fallback,
+                              const char                    *fallback,
                               struct vt_seat_cursor_image_t *cursor);
 
 static void _root_cursor_surface_destroy(struct vt_surface_t *surf);
@@ -63,6 +63,7 @@ static bool _root_cursor_get_shm(struct vt_buffer_t   *buf,
   VT_PROFILE_SCOPE();
   struct vt_buffer_attachment_t *pixels =
       vt_buffer_find_attachment(buf, NULL, &root_pixels_impl);
+
   if (!pixels || !attr)
     return false;
 
@@ -82,19 +83,22 @@ static const struct vt_buffer_implementation_t root_buffer_impl = {
     .get_shm = _root_cursor_get_shm};
 
 static bool _root_cursor_load(struct vt_seat_t *seat, const char *name,
-                              const char *fallback,
+                              const char                    *fallback,
                               struct vt_seat_cursor_image_t *cursor) {
   int         size = 24;
   const char *size_env = getenv("XCURSOR_SIZE");
+
   if (size_env) {
     char *end;
     long  requested = strtol(size_env, &end, 10);
+
     if (end != size_env && *end == '\0' && requested >= 8 && requested <= 128)
       size = requested;
   }
 
   const char   *theme = getenv("XCURSOR_THEME");
   XcursorImage *image = XcursorLibraryLoadImage(name, theme, size);
+
   if (!image && strcmp(name, fallback) != 0)
     image = XcursorLibraryLoadImage(fallback, theme, size);
 
@@ -108,6 +112,7 @@ static bool _root_cursor_load(struct vt_seat_t *seat, const char *name,
     return false;
 
   struct vt_surface_t *surf = calloc(1, sizeof(*surf));
+
   if (!surf) {
     XcursorImageDestroy(image);
     return false;
@@ -117,10 +122,12 @@ static bool _root_cursor_load(struct vt_seat_t *seat, const char *name,
 
   struct vt_buffer_t *buf = vt_buffer_create(seat->comp, image->width,
                                              image->height, &root_buffer_impl);
+
   if (!buf) {
     XcursorImageDestroy(image);
     goto fail;
   }
+
   if (!vt_buffer_add_attachment(buf, NULL, image, &root_pixels_impl)) {
     XcursorImageDestroy(image);
     vt_buffer_unref(&buf);
@@ -129,6 +136,7 @@ static bool _root_cursor_load(struct vt_seat_t *seat, const char *name,
 
   surf->current_buf_use =
       vt_buffer_use_create_take(seat->comp, surf, &buf, NULL, NULL);
+
   if (!surf->current_buf_use) {
     vt_buffer_unref(&buf);
     goto fail;
@@ -154,6 +162,7 @@ fail:
 
 static void _root_cursor_surface_destroy(struct vt_surface_t *surf) {
   struct vt_surface_addon_t *addon, *tmp;
+
   wl_list_for_each_safe(addon, tmp, &surf->addons, link) {
     vt_surface_addon_destroy(addon);
   }
@@ -169,6 +178,7 @@ bool vt_seat_root_cursor_init(struct vt_seat_t *seat) {
     return false;
 
   struct vt_seat_cursor_image_t cursor;
+
   if (!_root_cursor_load(seat, "left_ptr", "default", &cursor)) {
     VT_ERROR(seat->comp->log, "Could not load the default Xcursor arrow");
     return false;
@@ -186,8 +196,10 @@ void vt_seat_root_cursor_finish(struct vt_seat_t *seat) {
     return;
 
   struct vt_surface_t *root = seat->comp->root_cursor;
+
   for (size_t i = 0; i < VT_CURSOR_SHAPE_COUNT; i++) {
     struct vt_seat_cursor_image_t *cursor = &seat->cursor_shapes[i];
+
     if (cursor->surf && cursor->surf != root)
       _root_cursor_surface_destroy(cursor->surf);
 
@@ -199,7 +211,7 @@ void vt_seat_root_cursor_finish(struct vt_seat_t *seat) {
 }
 
 void vt_seat_load_cursor_shape(struct vt_seat_t *seat, const char *name,
-                               const char *fallback,
+                               const char                    *fallback,
                                struct vt_seat_cursor_image_t *cursor) {
   if (!_root_cursor_load(seat, name, fallback, cursor)) {
     *cursor = (struct vt_seat_cursor_image_t){

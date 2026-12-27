@@ -21,9 +21,9 @@
  */
 
 #include "wl_surface.h"
-#include "fractional_scale.h"
 #include "commit_timing.h"
 #include "fifo.h"
+#include "fractional_scale.h"
 #include "pixman.h"
 #include "src/core/buffer.h"
 #include "src/core/buffer_orchestrator.h"
@@ -34,9 +34,9 @@
 #include "src/core/surface.h"
 #include "src/core/util.h"
 #include "src/input/wl_seat.h"
+#include "src/protocols/keyboard_shortcuts_inhibit.h"
 #include "src/protocols/pointer_constraints.h"
 #include "src/protocols/presentation.h"
-#include "src/protocols/keyboard_shortcuts_inhibit.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/surface_release.h"
 #include "src/protocols/text_input.h"
@@ -142,6 +142,7 @@ void _wl_surface_attach(struct wl_client *client, struct wl_resource *resource,
   VT_PROFILE_SCOPE();
   struct vt_surface_t *surf =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -211,6 +212,7 @@ void _wl_surface_commit(struct wl_client   *client,
   VT_PROFILE_SCOPE();
   (void)client;
   struct vt_surface_t *surf = wl_resource_get_user_data(resource);
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -260,6 +262,7 @@ void _wl_surface_frame(struct wl_client *client, struct wl_resource *resource,
   VT_PROFILE_SCOPE();
   struct vt_surface_t *surf =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -276,6 +279,7 @@ void _wl_surface_frame(struct wl_client *client, struct wl_resource *resource,
   }
 
   struct vt_surface_frame_callback_t *cb = calloc(1, sizeof(*cb));
+
   if (!cb) {
     wl_resource_destroy(res);
     VT_WL_OUT_OF_MEMORY(_proto.comp, client);
@@ -347,6 +351,7 @@ void _wl_surface_set_opaque_region(struct wl_client   *client,
   VT_PROFILE_SCOPE();
   (void)client;
   struct vt_surface_t *surf = wl_resource_get_user_data(resource);
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -356,6 +361,7 @@ void _wl_surface_set_opaque_region(struct wl_client   *client,
 
   if (region) {
     r = wl_resource_get_user_data(region);
+
     if (!r)
       return;
   }
@@ -380,6 +386,7 @@ void _wl_surface_set_input_region(struct wl_client   *client,
   VT_PROFILE_SCOPE();
   (void)client;
   struct vt_surface_t *surf = wl_resource_get_user_data(resource);
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -389,6 +396,7 @@ void _wl_surface_set_input_region(struct wl_client   *client,
 
   if (region) {
     r = wl_resource_get_user_data(region);
+
     if (!r)
       return;
   }
@@ -396,6 +404,7 @@ void _wl_surface_set_input_region(struct wl_client   *client,
   pixman_region32_clear(&surf->pending.input_region);
 
   surf->pending.input_region_infinite = r == NULL;
+
   if (r) {
     pixman_region32_copy(&surf->pending.input_region, &r->region);
   }
@@ -415,6 +424,7 @@ void _wl_surface_set_buffer_transform(struct wl_client   *client,
   (void)client;
   struct vt_surface_t *surf =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -446,6 +456,7 @@ void _wl_surface_set_buffer_scale(struct wl_client   *client,
    * applied when rendering. */
   struct vt_surface_t *surf =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -473,6 +484,7 @@ void _wl_surface_offset(struct wl_client *client, struct wl_resource *resource,
   VT_PROFILE_SCOPE();
   (void)client;
   struct vt_surface_t *surf = wl_resource_get_user_data(resource);
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return;
@@ -518,8 +530,10 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
    * borrowed references before freeing the surface, including duplicates
    * and entries on other outputs. */
   struct vt_output_t *output;
+
   wl_list_for_each(output, &surf->comp->outputs, link_global) {
     struct vt_presented_surface_t *entry, *tmp;
+
     wl_list_for_each_safe(entry, tmp, &output->presented_surfaces, link) {
       if (entry->surf != surf)
         continue;
@@ -536,8 +550,10 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
   vt_proto_viewporter_surface_destroy(surf);
   vt_proto_commit_timing_surface_destroy(surf);
   vt_proto_fifo_surface_destroy(surf);
+
   if (surf->tearing_control)
     wl_resource_set_user_data(surf->tearing_control, NULL);
+
   if (surf->alpha_modifier)
     wl_resource_set_user_data(surf->alpha_modifier, NULL);
 
@@ -550,6 +566,7 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
   surf->res = NULL;
 
   struct vt_seat_t *seat = surf->comp->seat;
+
   if (seat && seat->cursor_output_surface == surf)
     seat->cursor_output_surface = NULL;
 
@@ -655,6 +672,7 @@ static void _wayland_buffer_attachment_destroy(struct vt_buffer_t *buf,
   (void)owner;
 
   struct vt_wayland_buffer_attachment_t *wl_buf = data;
+
   if (!wl_buf)
     return;
 
@@ -668,6 +686,7 @@ static void _wayland_buffer_attachment_end_use(struct vt_buffer_t *buf,
   (void)owner;
 
   struct vt_wayland_buffer_attachment_t *wl_buf = data;
+
   if (!wl_buf)
     return;
 

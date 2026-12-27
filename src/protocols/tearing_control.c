@@ -21,9 +21,9 @@
  */
 
 #include "tearing_control.h"
-#include "tearing-control-v1-server-protocol.h"
 #include "src/core/core_types.h"
 #include "src/core/surface.h"
+#include "tearing-control-v1-server-protocol.h"
 
 #include <wayland-server.h>
 
@@ -37,8 +37,8 @@ static void _tearing_set_hint(struct wl_client *client, struct wl_resource *res,
 static void _tearing_get(struct wl_client *client, struct wl_resource *res,
                          uint32_t id, struct wl_resource *surface);
 
-static void _tearing_bind(struct wl_client *client, void *data, uint32_t version,
-                          uint32_t id);
+static void _tearing_bind(struct wl_client *client, void *data,
+                          uint32_t version, uint32_t id);
 
 static const struct wp_tearing_control_manager_v1_interface manager_impl = {
     .destroy = _tearing_destroy,
@@ -50,13 +50,15 @@ static const struct wp_tearing_control_v1_interface control_impl = {
     .destroy = _tearing_destroy,
 };
 
-static void _tearing_destroy(struct wl_client *client, struct wl_resource *res) {
+static void _tearing_destroy(struct wl_client   *client,
+                             struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
 
 static void _tearing_unbind(struct wl_resource *res) {
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (!surf)
     return;
 
@@ -68,21 +70,27 @@ static void _tearing_set_hint(struct wl_client *client, struct wl_resource *res,
                               uint32_t hint) {
   (void)client;
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (surf)
-    surf->pending.tearing_async = hint == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
+    surf->pending.tearing_async =
+        hint == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
 }
 
 static void _tearing_get(struct wl_client *client, struct wl_resource *res,
                          uint32_t id, struct wl_resource *surface) {
   struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+
   if (surf && surf->tearing_control) {
-    wl_resource_post_error(res, WP_TEARING_CONTROL_MANAGER_V1_ERROR_TEARING_CONTROL_EXISTS,
-                           "surface already has a tearing control object");
+    wl_resource_post_error(
+        res, WP_TEARING_CONTROL_MANAGER_V1_ERROR_TEARING_CONTROL_EXISTS,
+        "surface already has a tearing control object");
     return;
   }
 
-  struct wl_resource *control = wl_resource_create(
-      client, &wp_tearing_control_v1_interface, wl_resource_get_version(res), id);
+  struct wl_resource *control =
+      wl_resource_create(client, &wp_tearing_control_v1_interface,
+                         wl_resource_get_version(res), id);
+
   if (!control) {
     wl_resource_post_no_memory(res);
     return;
@@ -94,11 +102,12 @@ static void _tearing_get(struct wl_client *client, struct wl_resource *res,
   wl_resource_set_implementation(control, &control_impl, surf, _tearing_unbind);
 }
 
-static void _tearing_bind(struct wl_client *client, void *data, uint32_t version,
-                          uint32_t id) {
+static void _tearing_bind(struct wl_client *client, void *data,
+                          uint32_t version, uint32_t id) {
   (void)data;
   struct wl_resource *res = wl_resource_create(
       client, &wp_tearing_control_manager_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -108,6 +117,7 @@ static void _tearing_bind(struct wl_client *client, void *data, uint32_t version
 }
 
 bool vt_proto_tearing_control_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &wp_tearing_control_manager_v1_interface,
-                          1, NULL, _tearing_bind) != NULL;
+  return wl_global_create(comp->wl.dsp,
+                          &wp_tearing_control_manager_v1_interface, 1, NULL,
+                          _tearing_bind) != NULL;
 }

@@ -33,6 +33,7 @@ static bool background_apply(struct vt_surface_t        *surf,
   VT_PROFILE_SCOPE();
   (void)cu;
   struct vt_background_t *bg = surf->role.data;
+
   if (bg)
     vt_output_set_background(bg->output, surf->current_buf_use);
   return true;
@@ -107,6 +108,7 @@ static void get_background(struct wl_client *client, struct wl_resource *shell,
   }
 
   struct vt_background_t *bg = calloc(1, sizeof(*bg));
+
   if (!bg) {
     wl_resource_destroy(res);
     wl_client_post_no_memory(client);
@@ -133,7 +135,8 @@ static void get_background(struct wl_client *client, struct wl_resource *shell,
   wl_resource_set_implementation(res, &background_impl, bg,
                                  background_resource_destroy);
 
-  vt_background_v1_send_configure(res, output->logical_width, output->logical_height);
+  vt_background_v1_send_configure(res, output->logical_width,
+                                  output->logical_height);
 }
 
 static const struct vt_background_shell_v1_interface shell_impl = {

@@ -8,6 +8,12 @@ option('realtime',
   value: true,
   description: 'Request SCHED_RR on Linux and grant CAP_SYS_NICE on system installs')
 
+option('shell',
+  type: 'combo',
+  choices: ['simple', 'composited'],
+  value: 'composited',
+  description: 'Shell to build as vortex')
+
 option('backends',
   type: 'combo',
   value: 'all',

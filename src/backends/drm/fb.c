@@ -34,8 +34,8 @@
 #define _SUBSYS_NAME "DRM"
 
 struct drm_gbm_fb_t {
-  int      drm_fd;
-  uint32_t id;
+  int                       drm_fd;
+  uint32_t                  id;
   struct vt_drm_fb_layout_t layout;
 };
 
@@ -83,7 +83,7 @@ static bool _drm_fb_add(struct vt_drm_backend_state_t *drm,
   assert(drm && fb);
   assert(num_planes > 0 && num_planes <= 4);
 
-  int ret = -1;
+  int      ret = -1;
   uint64_t fb_modifier = DRM_FORMAT_MOD_INVALID;
 
   if (drm->caps[VT_DRM_CAP_ADDFB2_MODIFIERS] &&
@@ -96,6 +96,7 @@ static bool _drm_fb_add(struct vt_drm_backend_state_t *drm,
     ret = drmModeAddFB2WithModifiers(drm->drm_fd, width, height, format,
                                      handles, strides, offsets, modifiers,
                                      &fb->id, DRM_MODE_FB_MODIFIERS);
+
     if (ret == 0)
       fb_modifier = modifier;
   }
@@ -120,8 +121,11 @@ static bool _drm_fb_add(struct vt_drm_backend_state_t *drm,
   }
 
   fb->layout = (struct vt_drm_fb_layout_t){
-      .modifier = fb_modifier, .width = width, .height = height,
-      .format = format, .num_planes = num_planes,
+      .modifier = fb_modifier,
+      .width = width,
+      .height = height,
+      .format = format,
+      .num_planes = num_planes,
   };
   memcpy(fb->layout.strides, strides, num_planes * sizeof(*strides));
   memcpy(fb->layout.offsets, offsets, num_planes * sizeof(*offsets));
@@ -132,12 +136,14 @@ static bool _drm_fb_import_buffer(struct vt_drm_backend_state_t *drm,
                                   struct vt_drm_framebuffer_t   *fb,
                                   struct vt_buffer_t            *buf) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !fb || !buf)
     return false;
 
   memset(fb, 0, sizeof(*fb));
 
   struct gbm_bo *bo = drm_gbm_buffer_allocator_get_bo(buf);
+
   if (bo) {
     /* PRIME imports through the same device that allocated the bo
      * only alias GBM's handle without a kernel reference. */
@@ -148,6 +154,7 @@ static bool _drm_fb_import_buffer(struct vt_drm_backend_state_t *drm,
   }
 
   struct vt_dmabuf_attr_t attr = {0};
+
   if (!vt_buffer_get_dmabuf(buf, &attr) || attr.num_planes <= 0 ||
       attr.num_planes > 4) {
     return false;
@@ -165,10 +172,12 @@ static bool _drm_fb_import_buffer(struct vt_drm_backend_state_t *drm,
     offsets[i] = attr.offsets[i];
   }
 
-  bool added = _drm_fb_add(drm, fb, attr.width, attr.height, attr.format,
-                           handles, strides, offsets, attr.mod, attr.num_planes);
+  bool added =
+      _drm_fb_add(drm, fb, attr.width, attr.height, attr.format, handles,
+                  strides, offsets, attr.mod, attr.num_planes);
   /* after AddFB2 the framebuffer holds its own reference to the buffer */
   drm_prime_close_handles(drm->drm_fd, handles);
+
   if (!added)
     return false;
 
@@ -228,15 +237,17 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
                           struct vt_drm_framebuffer_t *fb, struct gbm_bo *bo,
                           struct gbm_surface *surf) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !fb || !bo)
     return false;
 
   memset(fb, 0, sizeof(*fb));
 
-  struct gbm_device *device = gbm_bo_get_device(bo);
-  bool import = gbm_device_get_fd(device) != drm->drm_fd;
-  bool cacheable = surf && device == drm->native_handle;
+  struct gbm_device   *device = gbm_bo_get_device(bo);
+  bool                 import = gbm_device_get_fd(device) != drm->drm_fd;
+  bool                 cacheable = surf && device == drm->native_handle;
   struct drm_gbm_fb_t *cached = cacheable ? gbm_bo_get_user_data(bo) : NULL;
+
   if (cached) {
     fb->id = cached->id;
     fb->layout = cached->layout;
@@ -252,6 +263,7 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
   uint64_t modifier = gbm_bo_get_modifier(bo);
 
   int plane_count = gbm_bo_get_plane_count(bo);
+
   if (plane_count <= 0 || plane_count > 4)
     return false;
 
@@ -265,6 +277,7 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
   } else {
     for (int i = 0; i < plane_count; i++) {
       handles[i] = gbm_bo_get_handle_for_plane(bo, i).u32;
+
       if (handles[i] == 0)
         return false;
     }
@@ -277,6 +290,7 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
 
   bool added = _drm_fb_add(drm, fb, width, height, format, handles, strides,
                            offsets, modifier, plane_count);
+
   if (import)
     drm_prime_close_handles(drm->drm_fd, handles);
 
@@ -285,6 +299,7 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
 
   if (cacheable) {
     cached = malloc(sizeof(*cached));
+
     if (cached) {
       /* the surface can hand us the same BO again after we unlock it */
       *cached = (struct drm_gbm_fb_t){
@@ -303,6 +318,7 @@ bool drm_fb_init_from_gbm(struct vt_drm_backend_state_t *drm,
 void drm_fb_finish(struct vt_drm_backend_state_t *drm,
                    struct vt_drm_framebuffer_t   *fb) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !fb)
     return;
 

@@ -36,7 +36,7 @@ enum vt_pointer_gesture_t {
 
 bool vt_proto_pointer_gestures_init(struct vt_compositor_t *comp);
 
-void vt_proto_pointer_gestures_begin(struct vt_seat_t *seat,
+void vt_proto_pointer_gestures_begin(struct vt_seat_t         *seat,
                                      enum vt_pointer_gesture_t type,
                                      uint32_t time, uint32_t fingers);
 

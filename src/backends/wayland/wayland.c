@@ -270,6 +270,7 @@ static bool _wl_set_fake_output_mode(struct vt_output_t *output, int32_t width,
     return false;
 
   struct vt_output_mode_t *m;
+
   wl_list_for_each(m, &output->physical.modes, link) {
     m->flags &= ~(WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED);
   }
@@ -298,6 +299,7 @@ static void _wl_register_output(struct wl_registry      *reg,
 
   output->id = id;
   output->global = wl_registry_bind(reg, id, &wl_output_interface, 1);
+
   if (!output->global) {
     return;
   }
@@ -318,6 +320,7 @@ static void _wl_parent_registry_add(void *data, struct wl_registry *reg,
                                     uint32_t id, const char *iface,
                                     uint32_t ver) {
   wayland_backend_state_t *wl = data;
+
   if (strcmp(iface, wl_compositor_interface.name) == 0) {
     wl->parent_compositor =
         wl_registry_bind(reg, id, &wl_compositor_interface, 4);
@@ -350,8 +353,9 @@ static void _wl_parent_xdg_wm_base_ping(void *data, struct xdg_wm_base *wm,
 
 static void _output_handle_render_resize(struct vt_output_t *output, int32_t w,
                                          int32_t h) {
-  struct vt_backend_t    *backend = output->backend;
-  struct vt_renderer_t   *r = backend->comp->renderer;
+  struct vt_backend_t  *backend = output->backend;
+  struct vt_renderer_t *r = backend->comp->renderer;
+
   if (!r || !r->impl.resize_renderable_output || !output->native_window ||
       !r->impl.resize_renderable_output(r, output, w, h))
     return;
@@ -364,8 +368,9 @@ static void _output_handle_render_resize(struct vt_output_t *output, int32_t w,
   mode->width = w;
   mode->height = h;
 
-  int32_t x = 0;
+  int32_t             x = 0;
   struct vt_output_t *other;
+
   wl_list_for_each(other, &backend->comp->outputs, link_global) {
     bool changed = other == output || other->x != x;
     other->x = x;
@@ -388,10 +393,12 @@ static void _wl_parent_xdg_toplevel_configure(void                *data,
   (void)toplevel;
   (void)states;
   struct vt_output_t *output = data;
+
   if (!output || !output->user_data)
     return;
   wayland_output_state_t *wl_output =
       BACKEND_DATA(output, wayland_output_state_t);
+
   if (!wl_output)
     return;
 
@@ -404,10 +411,12 @@ static void _wl_parent_xdg_toplevel_configure(void                *data,
 
 static bool _wl_parent_flush(wayland_backend_state_t *wl) {
   VT_PROFILE_SCOPE();
+
   if (!wl || !wl->parent_display || !wl->parent_event_source)
     return false;
 
   int ret = wl_display_flush(wl->parent_display);
+
   if (ret >= 0) {
     wl_event_source_fd_update(wl->parent_event_source, WL_EVENT_READABLE);
     return true;
@@ -455,6 +464,7 @@ static int _wl_parent_dispatch(int fd, uint32_t mask, void *data) {
   (void)fd;
 
   wayland_backend_state_t *wl = data;
+
   if (!wl)
     return 0;
 
@@ -508,6 +518,7 @@ static void _wl_parent_frame_done(void *data, struct wl_callback *wl_callback,
       BACKEND_DATA(output, wayland_output_state_t);
   wl_callback_destroy(wl_callback);
   wl_output->parent_frame_cb = NULL;
+
   if (wl_output->frame_timer_pending) {
     wl_event_source_timer_update(wl_output->frame_timer, 0);
     wl_output->frame_timer_pending = false;
@@ -534,6 +545,7 @@ static bool _wl_backend_init_active_outputs(struct vt_backend_t *backend) {
 
   for (uint32_t i = 0; i < backend->comp->n_virtual_outputs; i++) {
     struct vt_output_t *output = vt_output_init(backend, &wl_output_impl);
+
     if (!_wl_backend_create_output(backend, output, NULL)) {
       VT_ERROR(backend->comp->log, "Failed to setup internal WL output.");
       return false;
@@ -664,6 +676,7 @@ static void _wl_parent_output_mode(void             *data,
 
   struct vt_output_mode_t *mode =
       _wl_find_output_mode(&output->physical.modes, width, height, refresh);
+
   if (!mode)
     return;
 
@@ -673,10 +686,12 @@ static void _wl_parent_output_mode(void             *data,
 static bool _wl_backend_create_output(struct vt_backend_t *backend,
                                       struct vt_output_t *output, void *data) {
   (void)data;
+
   if (!backend || !output)
     return false;
 
   VT_TRACE(backend->comp->log, "Creating WL internal output.");
+
   if (!(output->user_data =
             VT_ALLOC(backend->comp, sizeof(wayland_output_state_t)))) {
     return false;
@@ -724,7 +739,9 @@ static bool _wl_backend_create_output(struct vt_backend_t *backend,
   output->physical.model = strdup("Vortex Nested Output");
   snprintf(name, sizeof(name), "VORTEX-WL-%u", output->id);
   output->physical.name = strdup(name);
-  if (!output->physical.make || !output->physical.model || !output->physical.name)
+
+  if (!output->physical.make || !output->physical.model ||
+      !output->physical.name)
     return false;
 
   output->physical.mm_width = 0;
@@ -760,6 +777,7 @@ static bool _wl_backend_destroy_output(struct vt_backend_t *backend,
 
   wayland_output_state_t *wl_output =
       BACKEND_DATA(output, wayland_output_state_t);
+
   if (!wl_output)
     return false;
 
@@ -805,6 +823,7 @@ static bool _wl_init_dmabuf_feedback(struct vt_compositor_t      *comp,
   fb->dev_main = calloc(1, sizeof(*fb->dev_main));
   dev_t       main_dev;
   struct stat st;
+
   if (stat("/dev/dri/renderD128", &st) == 0)
     main_dev = st.st_rdev;
   else if (stat("/dev/dri/card0", &st) == 0)
@@ -823,6 +842,7 @@ static bool _wl_init_dmabuf_feedback(struct vt_compositor_t      *comp,
   // single empty tranche (no formats)
   struct vt_dmabuf_tranche_t *tranche =
       vt_dmabuf_feedback_add_tranche(fb, fb->dev_main, 0);
+
   if (!tranche) {
     VT_ERROR(comp->log, "Failed to create DMABUF tranche");
 
@@ -861,6 +881,7 @@ static bool _wl_buffer_attachment_get_shm(struct vt_buffer_t   *buf,
                                           struct vt_shm_attr_t *attr) {
   VT_PROFILE_SCOPE();
   struct vt_wl_buffer_attachment_t *data = _wl_buffer_attachment_data(buf);
+
   if (!data || !attr)
     return false;
 
@@ -884,6 +905,7 @@ static bool _wl_buffer_attachment_get_shm(struct vt_buffer_t   *buf,
 static bool _wl_buffer_check_size(uint32_t width, uint32_t height,
                                   size_t *size) {
   VT_PROFILE_SCOPE();
+
   if (!width || !height || width > INT32_MAX / 4 || height > INT32_MAX ||
       height > SIZE_MAX / ((size_t)width * 4))
     return false;
@@ -897,6 +919,7 @@ static bool _wl_buffer_check_size(uint32_t width, uint32_t height,
 bool backend_init_wl(struct vt_backend_t *backend) {
   if (!backend)
     return false;
+
   if (!(backend->user_data =
             VT_ALLOC(backend->comp, sizeof(wayland_backend_state_t))))
     return false;
@@ -908,6 +931,7 @@ bool backend_init_wl(struct vt_backend_t *backend) {
 
   // Connect to lé display
   wl->parent_display = wl_display_connect(NULL);
+
   if (!wl->parent_display) {
     VT_ERROR(c->log, "Failed to connect to parent Wayland compositor.");
     return false;
@@ -917,6 +941,7 @@ bool backend_init_wl(struct vt_backend_t *backend) {
   struct wl_registry *reg = wl_display_get_registry(wl->parent_display);
   wl_registry_add_listener(reg, &parent_registry_listener, wl);
   wl_display_roundtrip(wl->parent_display);
+
   if (!wl->parent_compositor || !wl->parent_xdg_wm_base ||
       !wl->comp->session->native_handle) {
     VT_ERROR(c->log, "Required globals not found.");
@@ -969,6 +994,7 @@ bool backend_init_wl(struct vt_backend_t *backend) {
       VT_ERROR(backend->comp->log, "Failed to build default DMABUF feedback.");
     } else {
       const uint32_t dmabuf_ver = 4;
+
       if (!vt_proto_linux_dmabuf_v1_init(backend->comp, default_feedback,
                                          dmabuf_ver)) {
         VT_ERROR(backend->comp->log,
@@ -994,6 +1020,7 @@ bool backend_init_wl(struct vt_backend_t *backend) {
             "performance.\n");
 
     const uint32_t dmabuf_explicit_sync_ver = 2;
+
     if (!vt_proto_linux_explicit_sync_v1_init(backend->comp,
                                               dmabuf_explicit_sync_ver)) {
       VT_ERROR(backend->comp->log,
@@ -1020,11 +1047,13 @@ backend_allocate_buffer_wl(struct vt_backend_t *backend, uint32_t width,
   (void)modifier;
 
   size_t size;
+
   if (!_wl_buffer_check_size(width, height, &size) ||
       (format != DRM_FORMAT_XRGB8888 && format != DRM_FORMAT_ARGB8888))
     return NULL;
 
   struct vt_wl_buffer_attachment_t *data = calloc(1, sizeof(*data));
+
   if (!data)
     return NULL;
   data->pixels = calloc(1, size);
@@ -1062,6 +1091,7 @@ static bool backend_clear_buffer_wl(struct vt_backend_t *backend,
 
   /* RGBA */
   uint32_t pixel = 0xff000000u | (color & 0xffffffu);
+
   if (data->solid && data->clear_pixel == pixel)
     return true;
 
@@ -1107,6 +1137,7 @@ bool backend_implement_wl(struct vt_compositor_t *comp) {
 static bool backend_handle_frame_wl(struct vt_backend_t *backend,
                                     struct vt_output_t  *output) {
   VT_PROFILE_SCOPE();
+
   if (!backend || !output)
     return false;
 
@@ -1122,6 +1153,7 @@ static bool backend_handle_frame_wl(struct vt_backend_t *backend,
 
     int32_t delay =
         output->refresh_rate > 0 ? 1000.0f / output->refresh_rate : 17;
+
     if (!wl_output->frame_timer ||
         wl_event_source_timer_update(wl_output->frame_timer, VT_MAX(1, delay)) <
             0)
@@ -1131,6 +1163,7 @@ static bool backend_handle_frame_wl(struct vt_backend_t *backend,
   }
 
   wl_output->frame_pending = true;
+
   if (!_wl_parent_flush(wl))
     return false;
 
@@ -1149,6 +1182,7 @@ static bool backend_terminate_wl(struct vt_backend_t *backend) {
   }
 
   struct vt_output_t *output, *tmp;
+
   wl_list_for_each_safe(output, tmp, &backend->comp->outputs, link_global) {
     _wl_backend_destroy_output(backend, output);
   }
@@ -1160,6 +1194,7 @@ static bool backend_terminate_wl(struct vt_backend_t *backend) {
     wl_seat_destroy(wl->parent_seat);
     wl->parent_seat = NULL;
   }
+
   if (wl->parent_compositor) {
     wl_compositor_destroy(wl->parent_compositor);
     wl->parent_compositor = NULL;
@@ -1191,6 +1226,7 @@ static bool backend_prepare_output_frame_wl(struct vt_backend_t *backend,
   if (wl_output->pending_width > 0 && wl_output->pending_height > 0) {
     int32_t w = wl_output->pending_width, h = wl_output->pending_height;
     wl_output->pending_width = wl_output->pending_height = 0;
+
     if (w != (int32_t)output->width || h != (int32_t)output->height)
       _output_handle_render_resize(output, w, h);
   }
@@ -1200,6 +1236,7 @@ static bool backend_prepare_output_frame_wl(struct vt_backend_t *backend,
     return true;
 
   wl_output->parent_frame_cb = wl_surface_frame(wl_output->parent_surface);
+
   if (!wl_output->parent_frame_cb)
     return false;
 

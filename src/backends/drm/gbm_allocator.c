@@ -63,6 +63,7 @@ static void _gbm_attachment_destroy(struct vt_buffer_t *buffer,
   (void)owner;
 
   struct gbm_attachment_data *data = ptr;
+
   if (!data)
     return;
 
@@ -70,6 +71,7 @@ static void _gbm_attachment_destroy(struct vt_buffer_t *buffer,
     if (data->dma_fds[i] >= 0)
       close(data->dma_fds[i]);
   }
+
   if (data->bo)
     gbm_bo_destroy(data->bo);
   free(data);
@@ -78,6 +80,7 @@ static void _gbm_attachment_destroy(struct vt_buffer_t *buffer,
 static struct gbm_attachment_data *
 _find_gbm_attachment(struct vt_buffer_t *buffer) {
   VT_PROFILE_SCOPE();
+
   if (!buffer)
     return NULL;
 
@@ -96,10 +99,12 @@ static bool _allocated_gbm_get_dmabuf(struct vt_buffer_t      *buffer,
                                       struct vt_dmabuf_attr_t *out) {
   VT_PROFILE_SCOPE();
   struct gbm_attachment_data *data = _find_gbm_attachment(buffer);
+
   if (!data || !out)
     return false;
 
   int count = gbm_bo_get_plane_count(data->bo);
+
   if (count < 1 || count > VT_DMABUF_PLANES_CAP)
     return false;
 
@@ -127,6 +132,7 @@ bool drm_gbm_buffer_allocator_clear(struct vt_buffer_t *buffer,
                                     uint32_t            color) {
   VT_PROFILE_SCOPE();
   struct gbm_attachment_data *data = _find_gbm_attachment(buffer);
+
   if (!data || !data->bo || buffer->uses != 0)
     return false;
 
@@ -138,18 +144,22 @@ bool drm_gbm_buffer_allocator_clear(struct vt_buffer_t *buffer,
   void    *map_token = NULL;
   void    *pixels = gbm_bo_map(data->bo, 0, 0, buffer->width, buffer->height,
                                GBM_BO_TRANSFER_WRITE, &stride, &map_token);
+
   if (!pixels)
     return false;
 
   bool ok = stride >= buffer->width * 4u;
+
   if (ok) {
     const uint32_t pixel =
         UINT32_C(0xff000000) | (color & UINT32_C(0x00ffffff));
     uint8_t *first = pixels;
+
     for (uint32_t x = 0; x < buffer->width; ++x)
       memcpy(first + (size_t)x * 4, &pixel, sizeof(pixel));
 
     const size_t row_bytes = (size_t)buffer->width * 4;
+
     for (uint32_t y = 1; y < buffer->height; ++y)
       memcpy((uint8_t *)pixels + (size_t)y * stride, first, row_bytes);
   }
@@ -162,6 +172,7 @@ struct vt_buffer_t *drm_gbm_buffer_allocator_alloc(
     struct vt_compositor_t *comp, struct gbm_device *gbm, uint32_t width,
     uint32_t height, uint32_t format, uint64_t modifier) {
   VT_PROFILE_SCOPE();
+
   if (!comp)
     return NULL;
 
@@ -199,6 +210,7 @@ struct vt_buffer_t *drm_gbm_buffer_allocator_alloc(
 
   struct gbm_bo *bo = gbm_bo_create_with_modifiers2(gbm, width, height, format,
                                                     &modifier, 1, usage);
+
   if (!bo) {
     int error = errno;
     VT_TRACE(comp->log,
@@ -209,6 +221,7 @@ struct vt_buffer_t *drm_gbm_buffer_allocator_alloc(
   }
 
   uint64_t actual_modifier = gbm_bo_get_modifier(bo);
+
   if (actual_modifier != modifier) {
     VT_TRACE(comp->log,
              "Allocation failed: GBM returned modifier=0x%016" PRIx64
@@ -219,6 +232,7 @@ struct vt_buffer_t *drm_gbm_buffer_allocator_alloc(
   }
 
   struct gbm_attachment_data *data = calloc(1, sizeof(*data));
+
   if (!data) {
     VT_TRACE(comp->log,
              "Allocation failed: cannot allocate GBM attachment data.");
@@ -228,10 +242,12 @@ struct vt_buffer_t *drm_gbm_buffer_allocator_alloc(
 
   data->format = format;
   data->bo = bo;
+
   for (int i = 0; i < VT_DMABUF_PLANES_CAP; i++)
     data->dma_fds[i] = -1;
 
   int plane_count = gbm_bo_get_plane_count(bo);
+
   if (plane_count < 1 || plane_count > VT_DMABUF_PLANES_CAP) {
     VT_TRACE(comp->log,
              "Allocation failed: GBM returned %d planes (capacity=%d).",
@@ -243,6 +259,7 @@ struct vt_buffer_t *drm_gbm_buffer_allocator_alloc(
   /* get_dmabuf callers borrow these FDs for the buffer's lifetime. */
   for (int i = 0; i < plane_count; i++) {
     data->dma_fds[i] = gbm_bo_get_fd_for_plane(bo, i);
+
     if (data->dma_fds[i] < 0) {
       int error = errno;
       VT_TRACE(comp->log,
@@ -253,6 +270,7 @@ struct vt_buffer_t *drm_gbm_buffer_allocator_alloc(
     }
 
     uint32_t stride = gbm_bo_get_stride_for_plane(bo, i);
+
     if (!stride) {
       VT_TRACE(comp->log, "Allocation failed: plane %d has zero stride.", i);
       _gbm_attachment_destroy(NULL, NULL, data);
@@ -267,6 +285,7 @@ struct vt_buffer_t *drm_gbm_buffer_allocator_alloc(
 
   struct vt_buffer_t *buffer =
       vt_buffer_create(comp, width, height, &allocated_gbm_buffer_impl);
+
   if (!buffer) {
     VT_TRACE(comp->log, "Allocation failed: cannot create vt_buffer_t.");
     _gbm_attachment_destroy(NULL, NULL, data);

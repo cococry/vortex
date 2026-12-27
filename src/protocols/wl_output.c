@@ -21,9 +21,9 @@
  */
 
 #include "wl_output.h"
+#include "src/core/core_types.h"
 #include "surface_outputs.h"
 #include "xdg_output.h"
-#include "src/core/core_types.h"
 
 #define _SUBSYS_NAME "WL_OUTPUT"
 
@@ -62,6 +62,7 @@ static void _output_send_state(struct vt_output_t *output,
     wl_output_send_scale(res, output->current_scale);
 
   struct vt_output_mode_t *mode;
+
   wl_list_for_each(mode, &output->physical.modes, link) {
     wl_output_send_mode(res, mode->flags, mode->width, mode->height,
                         mode->refresh);
@@ -164,6 +165,7 @@ void vt_proto_wl_output_fini(struct vt_output_t *output) {
   }
 
   struct wl_global *global = output->proto.global;
+
   if (!global)
     return;
 

@@ -27,17 +27,19 @@
 
 #include <wayland-server.h>
 
-static void _alpha_manager_destroy(struct wl_client *client, struct wl_resource *res);
+static void _alpha_manager_destroy(struct wl_client   *client,
+                                   struct wl_resource *res);
 
 static void _alpha_destroy(struct wl_client *client, struct wl_resource *res);
 
 static void _alpha_unbind(struct wl_resource *res);
 
-static void _alpha_set_multiplier(struct wl_client *client, struct wl_resource *res,
-                                   uint32_t factor);
+static void _alpha_set_multiplier(struct wl_client   *client,
+                                  struct wl_resource *res, uint32_t factor);
 
-static void _alpha_get_surface(struct wl_client *client, struct wl_resource *res,
-                                uint32_t id, struct wl_resource *surface);
+static void _alpha_get_surface(struct wl_client   *client,
+                               struct wl_resource *res, uint32_t id,
+                               struct wl_resource *surface);
 
 static void _alpha_bind(struct wl_client *client, void *data, uint32_t version,
                         uint32_t id);
@@ -52,13 +54,15 @@ static const struct wp_alpha_modifier_surface_v1_interface surface_impl = {
     .set_multiplier = _alpha_set_multiplier,
 };
 
-static void _alpha_manager_destroy(struct wl_client *client, struct wl_resource *res) {
+static void _alpha_manager_destroy(struct wl_client   *client,
+                                   struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
 
 static void _alpha_destroy(struct wl_client *client, struct wl_resource *res) {
   (void)client;
+
   if (!wl_resource_get_user_data(res)) {
     wl_resource_post_error(res, WP_ALPHA_MODIFIER_SURFACE_V1_ERROR_NO_SURFACE,
                            "alpha modifier surface has been destroyed");
@@ -70,6 +74,7 @@ static void _alpha_destroy(struct wl_client *client, struct wl_resource *res) {
 
 static void _alpha_unbind(struct wl_resource *res) {
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (!surf)
     return;
 
@@ -77,10 +82,11 @@ static void _alpha_unbind(struct wl_resource *res) {
   surf->pending.alpha_factor = UINT32_MAX;
 }
 
-static void _alpha_set_multiplier(struct wl_client *client, struct wl_resource *res,
-                                   uint32_t factor) {
+static void _alpha_set_multiplier(struct wl_client   *client,
+                                  struct wl_resource *res, uint32_t factor) {
   (void)client;
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (!surf) {
     wl_resource_post_error(res, WP_ALPHA_MODIFIER_SURFACE_V1_ERROR_NO_SURFACE,
                            "alpha modifier surface has been destroyed");
@@ -90,17 +96,21 @@ static void _alpha_set_multiplier(struct wl_client *client, struct wl_resource *
   surf->pending.alpha_factor = factor;
 }
 
-static void _alpha_get_surface(struct wl_client *client, struct wl_resource *res,
-                                uint32_t id, struct wl_resource *surface) {
+static void _alpha_get_surface(struct wl_client   *client,
+                               struct wl_resource *res, uint32_t id,
+                               struct wl_resource *surface) {
   struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+
   if (surf && surf->alpha_modifier) {
     wl_resource_post_error(res, WP_ALPHA_MODIFIER_V1_ERROR_ALREADY_CONSTRUCTED,
                            "surface already has an alpha modifier object");
     return;
   }
 
-  struct wl_resource *modifier = wl_resource_create(
-      client, &wp_alpha_modifier_surface_v1_interface, wl_resource_get_version(res), id);
+  struct wl_resource *modifier =
+      wl_resource_create(client, &wp_alpha_modifier_surface_v1_interface,
+                         wl_resource_get_version(res), id);
+
   if (!modifier) {
     wl_resource_post_no_memory(res);
     return;
@@ -115,8 +125,9 @@ static void _alpha_get_surface(struct wl_client *client, struct wl_resource *res
 static void _alpha_bind(struct wl_client *client, void *data, uint32_t version,
                         uint32_t id) {
   (void)data;
-  struct wl_resource *res = wl_resource_create(client, &wp_alpha_modifier_v1_interface,
-                                               version, id);
+  struct wl_resource *res =
+      wl_resource_create(client, &wp_alpha_modifier_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -126,6 +137,6 @@ static void _alpha_bind(struct wl_client *client, void *data, uint32_t version,
 }
 
 bool vt_proto_alpha_modifier_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &wp_alpha_modifier_v1_interface,
-                          1, NULL, _alpha_bind) != NULL;
+  return wl_global_create(comp->wl.dsp, &wp_alpha_modifier_v1_interface, 1,
+                          NULL, _alpha_bind) != NULL;
 }

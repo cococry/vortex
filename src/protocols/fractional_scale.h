@@ -31,6 +31,6 @@ struct vt_surface_t;
 bool vt_proto_fractional_scale_init(struct vt_compositor_t *comp);
 
 void vt_proto_fractional_scale_set_preferred(struct vt_surface_t *surf,
-                                              uint32_t scale);
+                                             uint32_t             scale);
 
 void vt_proto_fractional_scale_surface_destroy(struct vt_surface_t *surf);

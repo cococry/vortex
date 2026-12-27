@@ -43,7 +43,7 @@ struct vt_data_offer_t {
 struct vt_xdg_toplevel_drag_t;
 
 struct vt_data_source_t {
-  struct vt_xdg_toplevel_drag_t          *toplevel_drag;
+  struct vt_xdg_toplevel_drag_t         *toplevel_drag;
   struct wl_resource                    *resource;
   struct wl_signal                       destroy_signal;
   struct wl_array                        mime_types;
@@ -67,9 +67,9 @@ bool vt_proto_wl_data_device_init(struct vt_compositor_t *comp);
 
 void vt_data_source_destroy(struct vt_data_source_t *source);
 
-void vt_proto_wl_data_device_set_selection(struct vt_seat_t *seat,
+void vt_proto_wl_data_device_set_selection(struct vt_seat_t        *seat,
                                            struct vt_data_source_t *source,
-                                           uint32_t serial);
+                                           uint32_t                 serial);
 
 void vt_proto_wl_data_device_focus_changed(struct vt_seat_t *seat);
 
@@ -85,5 +85,5 @@ void vt_proto_wl_data_device_drag_release(struct vt_seat_t *seat);
 
 void vt_proto_wl_data_device_drag_cancel(struct vt_seat_t *seat);
 
-void vt_proto_wl_data_device_surface_unavailable(struct vt_seat_t *seat,
+void vt_proto_wl_data_device_surface_unavailable(struct vt_seat_t    *seat,
                                                  struct vt_surface_t *surf);

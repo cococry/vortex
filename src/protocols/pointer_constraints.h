@@ -41,5 +41,5 @@ void vt_proto_pointer_constraints_surface_destroy(struct vt_surface_t *surf);
 
 void vt_proto_pointer_constraints_update(struct vt_seat_t *seat);
 
-bool vt_proto_pointer_constraints_motion(struct vt_seat_t *seat,
-                                         double *x, double *y);
+bool vt_proto_pointer_constraints_motion(struct vt_seat_t *seat, double *x,
+                                         double *y);

@@ -36,6 +36,7 @@ void vt_proto_xdg_toplevel_drag_detach(struct vt_xdg_toplevel_t *top);
 
 struct vt_scene_node_t *vt_proto_xdg_toplevel_drag_move(struct vt_seat_t *seat);
 
-bool vt_proto_xdg_toplevel_drag_end(struct vt_data_source_t *source, bool dropped);
+bool vt_proto_xdg_toplevel_drag_end(struct vt_data_source_t *source,
+                                    bool                     dropped);
 
 void vt_proto_xdg_toplevel_drag_source_destroy(struct vt_data_source_t *source);

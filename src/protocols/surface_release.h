@@ -30,7 +30,7 @@ struct wl_client;
 struct wl_list;
 struct wl_resource;
 
-void vt_proto_surface_release_request(struct wl_client *client,
+void vt_proto_surface_release_request(struct wl_client   *client,
                                       struct wl_resource *res, uint32_t id);
 
 bool vt_proto_surface_release_prepare(struct vt_content_update_t *cu);

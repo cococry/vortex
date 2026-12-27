@@ -56,11 +56,11 @@ struct vt_xdg_commit_t {
 };
 
 struct vt_xdg_toplevel_t {
-  struct wl_resource *xdg_toplevel_res;
-  struct vt_window_t *window;
-  struct wl_resource *dialog;
+  struct wl_resource            *xdg_toplevel_res;
+  struct vt_window_t            *window;
+  struct wl_resource            *dialog;
   struct vt_xdg_toplevel_drag_t *drag;
-  bool                modal;
+  bool                           modal;
 
   struct {
     struct wl_resource *res;
@@ -68,7 +68,7 @@ struct vt_xdg_toplevel_t {
     bool                configure_pending;
     bool                configured;
   } decoration;
-  char               *app_id, *title;
+  char *app_id, *title;
 
   struct vt_xdg_toplevel_t *parent;
   struct wl_list            childs;

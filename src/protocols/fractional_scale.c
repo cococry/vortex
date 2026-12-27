@@ -29,15 +29,16 @@
 
 #define FRACTIONAL_SCALE_DENOMINATOR 120
 
-static void _fractional_destroy(struct wl_client *client, struct wl_resource *res);
+static void _fractional_destroy(struct wl_client   *client,
+                                struct wl_resource *res);
 
 static void _fractional_unbind(struct wl_resource *res);
 
 static void _fractional_get(struct wl_client *client, struct wl_resource *res,
-                             uint32_t id, struct wl_resource *surface);
+                            uint32_t id, struct wl_resource *surface);
 
-static void _fractional_bind(struct wl_client *client, void *data, uint32_t version,
-                              uint32_t id);
+static void _fractional_bind(struct wl_client *client, void *data,
+                             uint32_t version, uint32_t id);
 
 static const struct wp_fractional_scale_v1_interface scale_impl = {
     .destroy = _fractional_destroy,
@@ -48,46 +49,54 @@ static const struct wp_fractional_scale_manager_v1_interface manager_impl = {
     .get_fractional_scale = _fractional_get,
 };
 
-static void _fractional_destroy(struct wl_client *client, struct wl_resource *res) {
+static void _fractional_destroy(struct wl_client   *client,
+                                struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
 
 static void _fractional_unbind(struct wl_resource *res) {
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (surf)
     surf->fractional_scale = NULL;
 }
 
 static void _fractional_get(struct wl_client *client, struct wl_resource *res,
-                             uint32_t id, struct wl_resource *surface) {
+                            uint32_t id, struct wl_resource *surface) {
   struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+
   if (surf && surf->fractional_scale) {
-    wl_resource_post_error(res,
-                           WP_FRACTIONAL_SCALE_MANAGER_V1_ERROR_FRACTIONAL_SCALE_EXISTS,
-                           "surface already has a fractional scale object");
+    wl_resource_post_error(
+        res, WP_FRACTIONAL_SCALE_MANAGER_V1_ERROR_FRACTIONAL_SCALE_EXISTS,
+        "surface already has a fractional scale object");
     return;
   }
 
-  struct wl_resource *scale = wl_resource_create(
-      client, &wp_fractional_scale_v1_interface, wl_resource_get_version(res), id);
+  struct wl_resource *scale =
+      wl_resource_create(client, &wp_fractional_scale_v1_interface,
+                         wl_resource_get_version(res), id);
+
   if (!scale) {
     wl_resource_post_no_memory(res);
     return;
   }
 
   wl_resource_set_implementation(scale, &scale_impl, surf, _fractional_unbind);
+
   if (surf) {
     surf->fractional_scale = scale;
-    wp_fractional_scale_v1_send_preferred_scale(scale, surf->preferred_scale_120);
+    wp_fractional_scale_v1_send_preferred_scale(scale,
+                                                surf->preferred_scale_120);
   }
 }
 
-static void _fractional_bind(struct wl_client *client, void *data, uint32_t version,
-                              uint32_t id) {
+static void _fractional_bind(struct wl_client *client, void *data,
+                             uint32_t version, uint32_t id) {
   (void)data;
   struct wl_resource *res = wl_resource_create(
       client, &wp_fractional_scale_manager_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -97,12 +106,13 @@ static void _fractional_bind(struct wl_client *client, void *data, uint32_t vers
 }
 
 bool vt_proto_fractional_scale_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &wp_fractional_scale_manager_v1_interface,
-                          1, NULL, _fractional_bind) != NULL;
+  return wl_global_create(comp->wl.dsp,
+                          &wp_fractional_scale_manager_v1_interface, 1, NULL,
+                          _fractional_bind) != NULL;
 }
 
 void vt_proto_fractional_scale_set_preferred(struct vt_surface_t *surf,
-                                              uint32_t scale) {
+                                             uint32_t             scale) {
   if (!scale)
     scale = FRACTIONAL_SCALE_DENOMINATOR;
 
@@ -110,6 +120,7 @@ void vt_proto_fractional_scale_set_preferred(struct vt_surface_t *surf,
     return;
 
   surf->preferred_scale_120 = scale;
+
   if (surf->fractional_scale)
     wp_fractional_scale_v1_send_preferred_scale(surf->fractional_scale, scale);
 }

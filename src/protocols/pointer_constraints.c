@@ -32,7 +32,7 @@
 #include <wayland-server.h>
 
 struct vt_pointer_constraint_t {
-  struct wl_resource *res;
+  struct wl_resource  *res;
   struct vt_surface_t *surf;
   struct vt_seat_t    *seat;
   struct wl_list       snapshots;
@@ -45,58 +45,64 @@ struct vt_pointer_constraint_t {
 
 struct vt_pointer_constraint_state_t {
   struct vt_pointer_constraint_t *constraint;
-  struct wl_list                   link;
-  pixman_region32_t                 region;
-  bool                              region_set, region_changed, hint_changed;
-  double                            hint_x, hint_y;
+  struct wl_list                  link;
+  pixman_region32_t               region;
+  bool                            region_set, region_changed, hint_changed;
+  double                          hint_x, hint_y;
 };
 
-static void _constraint_destroy(struct wl_client *client, struct wl_resource *res);
+static void _constraint_destroy(struct wl_client   *client,
+                                struct wl_resource *res);
 
 static bool _constraint_contains(pixman_region32_t *region, double x, double y);
 
-static void _constraint_update_region(struct vt_pointer_constraint_t *constraint);
+static void
+_constraint_update_region(struct vt_pointer_constraint_t *constraint);
 
 static void _constraint_deactivate(struct vt_pointer_constraint_t *constraint,
-                                    bool notify);
+                                   bool                            notify);
 
 static void _constraint_detach(struct vt_pointer_constraint_t *constraint,
-                                bool notify);
+                               bool                            notify);
 
 static void _constraint_unbind(struct wl_resource *res);
 
-static void _constraint_set_region(struct wl_client *client,
+static void _constraint_set_region(struct wl_client   *client,
                                    struct wl_resource *res,
                                    struct wl_resource *region_resource);
 
-static void _constraint_set_hint(struct wl_client *client, struct wl_resource *res,
-                                 wl_fixed_t x, wl_fixed_t y);
+static void _constraint_set_hint(struct wl_client   *client,
+                                 struct wl_resource *res, wl_fixed_t x,
+                                 wl_fixed_t y);
 
-static void _constraint_create(struct wl_client *client, struct wl_resource *res,
-                                uint32_t id, struct wl_resource *surface,
-                                struct wl_resource *pointer,
-                                struct wl_resource *region, uint32_t lifetime,
-                                bool lock);
+static void _constraint_create(struct wl_client   *client,
+                               struct wl_resource *res, uint32_t id,
+                               struct wl_resource *surface,
+                               struct wl_resource *pointer,
+                               struct wl_resource *region, uint32_t lifetime,
+                               bool lock);
 
 static void _constraint_lock(struct wl_client *client, struct wl_resource *res,
-                              uint32_t id, struct wl_resource *surface,
-                              struct wl_resource *pointer,
-                              struct wl_resource *region, uint32_t lifetime);
+                             uint32_t id, struct wl_resource *surface,
+                             struct wl_resource *pointer,
+                             struct wl_resource *region, uint32_t lifetime);
 
-static void _constraint_confine(struct wl_client *client, struct wl_resource *res,
-                                 uint32_t id, struct wl_resource *surface,
-                                 struct wl_resource *pointer,
-                                 struct wl_resource *region, uint32_t lifetime);
+static void _constraint_confine(struct wl_client   *client,
+                                struct wl_resource *res, uint32_t id,
+                                struct wl_resource *surface,
+                                struct wl_resource *pointer,
+                                struct wl_resource *region, uint32_t lifetime);
 
 static void _constraint_bind(struct wl_client *client, void *data,
                              uint32_t version, uint32_t id);
 
 static bool _constraint_axis_interval(double value, double delta, int32_t low,
-                                       int32_t high, double *enter, double *exit);
+                                      int32_t high, double *enter,
+                                      double *exit);
 
-static void _constraint_confine_motion(pixman_region32_t *region,
-                                        double from_x, double from_y,
-                                        double *to_x, double *to_y);
+static void _constraint_confine_motion(pixman_region32_t *region, double from_x,
+                                       double from_y, double *to_x,
+                                       double *to_y);
 
 static const struct zwp_pointer_constraints_v1_interface manager_impl = {
     .destroy = _constraint_destroy,
@@ -115,41 +121,49 @@ static const struct zwp_confined_pointer_v1_interface confine_impl = {
     .set_region = _constraint_set_region,
 };
 
-static void _constraint_destroy(struct wl_client *client, struct wl_resource *res) {
+static void _constraint_destroy(struct wl_client   *client,
+                                struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
 
-static bool _constraint_contains(pixman_region32_t *region, double x, double y) {
+static bool _constraint_contains(pixman_region32_t *region, double x,
+                                 double y) {
   return x >= INT32_MIN && y >= INT32_MIN && x < INT32_MAX && y < INT32_MAX &&
          pixman_region32_contains_point(region, (int32_t)floor(x),
                                         (int32_t)floor(y), NULL);
 }
 
-static void _constraint_update_region(struct vt_pointer_constraint_t *constraint) {
+static void
+_constraint_update_region(struct vt_pointer_constraint_t *constraint) {
   struct vt_surface_t *surf = constraint->surf;
-  pixman_region32_t *effective = &constraint->effective_region;
+  pixman_region32_t   *effective = &constraint->effective_region;
   pixman_region32_clear(effective);
+
   if (!surf || surf->applied.width <= 0 || surf->applied.height <= 0)
     return;
 
-  pixman_region32_union_rect(effective, effective, 0, 0,
-                            surf->applied.width, surf->applied.height);
+  pixman_region32_union_rect(effective, effective, 0, 0, surf->applied.width,
+                             surf->applied.height);
+
   if (!surf->applied.input_region_infinite)
-    pixman_region32_intersect(effective, effective, &surf->applied.input_region);
+    pixman_region32_intersect(effective, effective,
+                              &surf->applied.input_region);
 
   if (constraint->region_set)
     pixman_region32_intersect(effective, effective, &constraint->region);
 }
 
 static void _constraint_deactivate(struct vt_pointer_constraint_t *constraint,
-                                    bool notify) {
+                                   bool                            notify) {
   if (constraint->seat->pointer_constraint != constraint)
     return;
 
   constraint->seat->pointer_constraint = NULL;
+
   if (constraint->lifetime == ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT) {
     constraint->spent = true;
+
     if (constraint->surf)
       constraint->surf->pointer_constraint = NULL;
 
@@ -166,13 +180,15 @@ static void _constraint_deactivate(struct vt_pointer_constraint_t *constraint,
 }
 
 static void _constraint_detach(struct vt_pointer_constraint_t *constraint,
-                                bool notify) {
+                               bool                            notify) {
   _constraint_deactivate(constraint, notify);
+
   if (constraint->surf && constraint->surf->pointer_constraint == constraint)
     constraint->surf->pointer_constraint = NULL;
 
   constraint->surf = NULL;
   struct vt_pointer_constraint_state_t *snapshot, *tmp;
+
   wl_list_for_each_safe(snapshot, tmp, &constraint->snapshots, link) {
     snapshot->constraint = NULL;
     wl_list_remove(&snapshot->link);
@@ -182,11 +198,12 @@ static void _constraint_detach(struct vt_pointer_constraint_t *constraint,
 
 static void _constraint_unbind(struct wl_resource *res) {
   struct vt_pointer_constraint_t *constraint = wl_resource_get_user_data(res);
+
   if (!constraint)
     return;
 
   struct vt_surface_t *surf = constraint->surf;
-  struct vt_seat_t *seat = constraint->seat;
+  struct vt_seat_t    *seat = constraint->seat;
   bool warp = seat->pointer_constraint == constraint && constraint->lock &&
               constraint->hint_set && seat->ptr_focus.surf == surf &&
               _constraint_contains(&constraint->effective_region,
@@ -194,7 +211,8 @@ static void _constraint_unbind(struct wl_resource *res) {
   _constraint_detach(constraint, false);
 
   if (warp) {
-    const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
+    const struct vt_box_t *box =
+        vt_scene_node_get_global_bounds(surf->scene_node);
     vt_seat_pointer_warp(seat, box->x + constraint->hint_x,
                          box->y + constraint->hint_y);
   }
@@ -205,11 +223,12 @@ static void _constraint_unbind(struct wl_resource *res) {
   free(constraint);
 }
 
-static void _constraint_set_region(struct wl_client *client,
+static void _constraint_set_region(struct wl_client   *client,
                                    struct wl_resource *res,
                                    struct wl_resource *region_resource) {
   (void)client;
   struct vt_pointer_constraint_t *constraint = wl_resource_get_user_data(res);
+
   if (!constraint || constraint->spent || !constraint->surf)
     return;
 
@@ -217,14 +236,17 @@ static void _constraint_set_region(struct wl_client *client,
       region_resource ? wl_resource_get_user_data(region_resource) : NULL;
   constraint->region_pending = true;
   constraint->pending_region_set = region != NULL;
+
   if (region)
     pixman_region32_copy(&constraint->pending_region, &region->region);
 }
 
-static void _constraint_set_hint(struct wl_client *client, struct wl_resource *res,
-                                 wl_fixed_t x, wl_fixed_t y) {
+static void _constraint_set_hint(struct wl_client   *client,
+                                 struct wl_resource *res, wl_fixed_t x,
+                                 wl_fixed_t y) {
   (void)client;
   struct vt_pointer_constraint_t *constraint = wl_resource_get_user_data(res);
+
   if (!constraint || constraint->spent || !constraint->surf)
     return;
 
@@ -233,29 +255,36 @@ static void _constraint_set_hint(struct wl_client *client, struct wl_resource *r
   constraint->hint_pending = true;
 }
 
-static void _constraint_create(struct wl_client *client, struct wl_resource *res,
-                                uint32_t id, struct wl_resource *surface,
-                                struct wl_resource *pointer,
-                                struct wl_resource *region, uint32_t lifetime,
-                                bool lock) {
+static void _constraint_create(struct wl_client   *client,
+                               struct wl_resource *res, uint32_t id,
+                               struct wl_resource *surface,
+                               struct wl_resource *pointer,
+                               struct wl_resource *region, uint32_t lifetime,
+                               bool lock) {
   struct vt_surface_t *surf = wl_resource_get_user_data(surface);
   struct vt_pointer_t *ptr = wl_resource_get_user_data(pointer);
+
   if (surf && ptr && surf->pointer_constraint) {
-    wl_resource_post_error(res, ZWP_POINTER_CONSTRAINTS_V1_ERROR_ALREADY_CONSTRAINED,
+    wl_resource_post_error(res,
+                           ZWP_POINTER_CONSTRAINTS_V1_ERROR_ALREADY_CONSTRAINED,
                            "surface already has a pointer constraint");
     return;
   }
 
-  struct wl_resource *con = wl_resource_create(
-      client, lock ? &zwp_locked_pointer_v1_interface
-                   : &zwp_confined_pointer_v1_interface,
-      wl_resource_get_version(res), id);
+  struct wl_resource *con =
+      wl_resource_create(client,
+                         lock ? &zwp_locked_pointer_v1_interface
+                              : &zwp_confined_pointer_v1_interface,
+                         wl_resource_get_version(res), id);
+
   if (!con) {
     wl_resource_post_no_memory(res);
     return;
   }
 
-  const void *impl = lock ? (const void *)&lock_impl : (const void *)&confine_impl;
+  const void *impl =
+      lock ? (const void *)&lock_impl : (const void *)&confine_impl;
+
   if (!surf || !ptr ||
       (lifetime != ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT &&
        lifetime != ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT)) {
@@ -264,6 +293,7 @@ static void _constraint_create(struct wl_client *client, struct wl_resource *res
   }
 
   struct vt_pointer_constraint_t *constraint = calloc(1, sizeof(*constraint));
+
   if (!constraint) {
     wl_resource_post_no_memory(res);
     return;
@@ -278,7 +308,9 @@ static void _constraint_create(struct wl_client *client, struct wl_resource *res
   pixman_region32_init(&constraint->region);
   pixman_region32_init(&constraint->pending_region);
   pixman_region32_init(&constraint->effective_region);
-  struct vt_region_t *initial = region ? wl_resource_get_user_data(region) : NULL;
+  struct vt_region_t *initial =
+      region ? wl_resource_get_user_data(region) : NULL;
+
   if (initial) {
     pixman_region32_copy(&constraint->region, &initial->region);
     constraint->region_set = true;
@@ -291,17 +323,19 @@ static void _constraint_create(struct wl_client *client, struct wl_resource *res
 }
 
 static void _constraint_lock(struct wl_client *client, struct wl_resource *res,
-                              uint32_t id, struct wl_resource *surface,
-                              struct wl_resource *pointer,
-                              struct wl_resource *region, uint32_t lifetime) {
+                             uint32_t id, struct wl_resource *surface,
+                             struct wl_resource *pointer,
+                             struct wl_resource *region, uint32_t lifetime) {
   _constraint_create(client, res, id, surface, pointer, region, lifetime, true);
 }
 
-static void _constraint_confine(struct wl_client *client, struct wl_resource *res,
-                                 uint32_t id, struct wl_resource *surface,
-                                 struct wl_resource *pointer,
-                                 struct wl_resource *region, uint32_t lifetime) {
-  _constraint_create(client, res, id, surface, pointer, region, lifetime, false);
+static void _constraint_confine(struct wl_client   *client,
+                                struct wl_resource *res, uint32_t id,
+                                struct wl_resource *surface,
+                                struct wl_resource *pointer,
+                                struct wl_resource *region, uint32_t lifetime) {
+  _constraint_create(client, res, id, surface, pointer, region, lifetime,
+                     false);
 }
 
 static void _constraint_bind(struct wl_client *client, void *data,
@@ -309,6 +343,7 @@ static void _constraint_bind(struct wl_client *client, void *data,
   (void)data;
   struct wl_resource *res = wl_resource_create(
       client, &zwp_pointer_constraints_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -318,7 +353,8 @@ static void _constraint_bind(struct wl_client *client, void *data,
 }
 
 static bool _constraint_axis_interval(double value, double delta, int32_t low,
-                                       int32_t high, double *enter, double *exit) {
+                                      int32_t high, double *enter,
+                                      double *exit) {
   if (delta == 0)
     return value >= low && value < high;
 
@@ -329,22 +365,25 @@ static bool _constraint_axis_interval(double value, double delta, int32_t low,
   return *enter <= *exit;
 }
 
-static void _constraint_confine_motion(pixman_region32_t *region,
-                                        double from_x, double from_y,
-                                        double *to_x, double *to_y) {
+static void _constraint_confine_motion(pixman_region32_t *region, double from_x,
+                                       double from_y, double *to_x,
+                                       double *to_y) {
   double dx = *to_x - from_x;
   double dy = *to_y - from_y;
+
   if (dx == 0 && dy == 0)
     return;
 
-  int count;
+  int             count;
   pixman_box32_t *rects = pixman_region32_rectangles(region, &count);
   /* pixman sorts the rectangles into horizontal bands */
   double covered = 0;
-  int row = dy < 0 ? -1 : 1;
+  int    row = dy < 0 ? -1 : 1;
+
   for (int first = row > 0 ? 0 : count - 1;
        first >= 0 && first < count && covered < 1;) {
     int last = first;
+
     while (last + row >= 0 && last + row < count &&
            rects[last + row].y1 == rects[first].y1) {
       last += row;
@@ -352,8 +391,11 @@ static void _constraint_confine_motion(pixman_region32_t *region,
 
     int start = VT_MIN(first, last), end = VT_MAX(first, last);
     int column = dx < 0 ? -1 : 1;
-    for (int i = column > 0 ? start : end; i >= start && i <= end; i += column) {
+
+    for (int i = column > 0 ? start : end; i >= start && i <= end;
+         i += column) {
       double enter = 0, exit = 1;
+
       if (_constraint_axis_interval(from_x, dx, rects[i].x1, rects[i].x2,
                                     &enter, &exit) &&
           _constraint_axis_interval(from_y, dy, rects[i].y1, rects[i].y2,
@@ -382,10 +424,12 @@ bool vt_proto_pointer_constraints_init(struct vt_compositor_t *comp) {
 
 bool vt_proto_pointer_constraints_commit(struct vt_content_update_t *cu) {
   struct vt_pointer_constraint_t *constraint = cu->surf->pointer_constraint;
+
   if (!constraint || (!constraint->region_pending && !constraint->hint_pending))
     return true;
 
   struct vt_pointer_constraint_state_t *snapshot = calloc(1, sizeof(*snapshot));
+
   if (!snapshot) {
     wl_resource_post_no_memory(cu->surf->res);
     return false;
@@ -395,6 +439,7 @@ bool vt_proto_pointer_constraints_commit(struct vt_content_update_t *cu) {
   snapshot->region_changed = constraint->region_pending;
   snapshot->region_set = constraint->pending_region_set;
   pixman_region32_init(&snapshot->region);
+
   if (snapshot->region_changed && snapshot->region_set)
     pixman_region32_copy(&snapshot->region, &constraint->pending_region);
 
@@ -412,13 +457,15 @@ bool vt_proto_pointer_constraints_commit(struct vt_content_update_t *cu) {
 
 void vt_proto_pointer_constraints_apply(struct vt_content_update_t *cu) {
   struct vt_pointer_constraint_t *constraint = cu->surf->pointer_constraint;
+
   if (!constraint)
     return;
 
   struct vt_pointer_constraint_state_t *snapshot = cu->pointer_constraint;
   bool changed = cu->state.input_region_changed || cu->state.buffer_attached ||
-                 cu->state.buffer_scale_changed || cu->state.buffer_transform_changed ||
-                 cu->viewport_changed;
+                 cu->state.buffer_scale_changed ||
+                 cu->state.buffer_transform_changed || cu->viewport_changed;
+
   if (snapshot && snapshot->constraint == constraint) {
     if (snapshot->region_changed) {
       constraint->region_set = snapshot->region_set;
@@ -441,6 +488,7 @@ void vt_proto_pointer_constraints_apply(struct vt_content_update_t *cu) {
 
 void vt_proto_pointer_constraints_discard(struct vt_content_update_t *cu) {
   struct vt_pointer_constraint_state_t *snapshot = cu->pointer_constraint;
+
   if (!snapshot)
     return;
 
@@ -455,12 +503,16 @@ void vt_proto_pointer_constraints_surface_destroy(struct vt_surface_t *surf) {
 }
 
 void vt_proto_pointer_constraints_update(struct vt_seat_t *seat) {
-  struct vt_surface_t *surf = seat->ptr_focus.surf;
-  struct vt_pointer_constraint_t *constraint = surf ? surf->pointer_constraint : NULL;
-  const struct vt_box_t *box = surf ? vt_scene_node_get_global_bounds(surf->scene_node) : NULL;
+  struct vt_surface_t            *surf = seat->ptr_focus.surf;
+  struct vt_pointer_constraint_t *constraint =
+      surf ? surf->pointer_constraint : NULL;
+  const struct vt_box_t *box =
+      surf ? vt_scene_node_get_global_bounds(surf->scene_node) : NULL;
+
   if (constraint &&
       (!seat->pointer_inside || !box || !vt_surface_effectively_mapped(surf) ||
-       !_constraint_contains(&constraint->effective_region, seat->pointer_x - box->x,
+       !_constraint_contains(&constraint->effective_region,
+                             seat->pointer_x - box->x,
                              seat->pointer_y - box->y)))
     constraint = NULL;
 
@@ -474,15 +526,17 @@ void vt_proto_pointer_constraints_update(struct vt_seat_t *seat) {
     return;
 
   seat->pointer_constraint = constraint;
+
   if (constraint->lock)
     zwp_locked_pointer_v1_send_locked(constraint->res);
   else
     zwp_confined_pointer_v1_send_confined(constraint->res);
 }
 
-bool vt_proto_pointer_constraints_motion(struct vt_seat_t *seat,
-                                         double *x, double *y) {
+bool vt_proto_pointer_constraints_motion(struct vt_seat_t *seat, double *x,
+                                         double *y) {
   struct vt_pointer_constraint_t *constraint = seat->pointer_constraint;
+
   if (!constraint)
     return true;
 

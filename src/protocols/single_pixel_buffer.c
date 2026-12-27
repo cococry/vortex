@@ -27,17 +27,18 @@
 
 #include <wayland-server.h>
 
-static void _single_pixel_destroy(struct wl_client *client,
+static void _single_pixel_destroy(struct wl_client   *client,
                                   struct wl_resource *res);
 
 static void _single_pixel_buffer_unbind(struct wl_resource *res);
 
-static void _single_pixel_create(struct wl_client *client,
-                                  struct wl_resource *res, uint32_t id,
-                                  uint32_t r, uint32_t g, uint32_t b, uint32_t a);
+static void _single_pixel_create(struct wl_client   *client,
+                                 struct wl_resource *res, uint32_t id,
+                                 uint32_t r, uint32_t g, uint32_t b,
+                                 uint32_t a);
 
 static void _single_pixel_bind(struct wl_client *client, void *data,
-                                uint32_t version, uint32_t id);
+                               uint32_t version, uint32_t id);
 
 static const struct wl_buffer_interface pixel_impl = {
     .destroy = _single_pixel_destroy,
@@ -48,7 +49,7 @@ static const struct wp_single_pixel_buffer_manager_v1_interface manager_impl = {
     .create_u32_rgba_buffer = _single_pixel_create,
 };
 
-static void _single_pixel_destroy(struct wl_client *client,
+static void _single_pixel_destroy(struct wl_client   *client,
                                   struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
@@ -59,24 +60,29 @@ static void _single_pixel_buffer_unbind(struct wl_resource *res) {
   vt_buffer_unref(&buf);
 }
 
-static void _single_pixel_create(struct wl_client *client,
-                                  struct wl_resource *res, uint32_t id,
-                                  uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+static void _single_pixel_create(struct wl_client   *client,
+                                 struct wl_resource *res, uint32_t id,
+                                 uint32_t r, uint32_t g, uint32_t b,
+                                 uint32_t a) {
   struct vt_compositor_t *comp = wl_resource_get_user_data(res);
-  /* the renderers use 8-bit premultiplied SHM, so round once when we get the color */
+  /* the renderers use 8-bit premultiplied SHM, so round once when we get the
+   * color */
   const uint32_t step = UINT32_MAX / UINT8_MAX;
-  uint32_t argb = (((uint64_t)a + step / 2) / step << 24) |
+  uint32_t       argb = (((uint64_t)a + step / 2) / step << 24) |
                   (((uint64_t)r + step / 2) / step << 16) |
                   (((uint64_t)g + step / 2) / step << 8) |
                   (((uint64_t)b + step / 2) / step);
   struct vt_buffer_t *buf =
       vt_buffer_create_single_pixel(comp, argb, a == UINT32_MAX);
+
   if (!buf) {
     wl_resource_post_no_memory(res);
     return;
   }
 
-  struct wl_resource *buffer = wl_resource_create(client, &wl_buffer_interface, 1, id);
+  struct wl_resource *buffer =
+      wl_resource_create(client, &wl_buffer_interface, 1, id);
+
   if (!buffer) {
     vt_buffer_unref(&buf);
     wl_resource_post_no_memory(res);
@@ -88,9 +94,10 @@ static void _single_pixel_create(struct wl_client *client,
 }
 
 static void _single_pixel_bind(struct wl_client *client, void *data,
-                                uint32_t version, uint32_t id) {
+                               uint32_t version, uint32_t id) {
   struct wl_resource *res = wl_resource_create(
       client, &wp_single_pixel_buffer_manager_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -100,8 +107,9 @@ static void _single_pixel_bind(struct wl_client *client, void *data,
 }
 
 bool vt_proto_single_pixel_buffer_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &wp_single_pixel_buffer_manager_v1_interface,
-                          1, comp, _single_pixel_bind) != NULL;
+  return wl_global_create(comp->wl.dsp,
+                          &wp_single_pixel_buffer_manager_v1_interface, 1, comp,
+                          _single_pixel_bind) != NULL;
 }
 
 struct vt_buffer_t *vt_proto_single_pixel_buffer_get(struct wl_resource *res) {

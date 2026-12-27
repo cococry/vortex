@@ -22,9 +22,9 @@
 
 #define _GNU_SOURCE
 
+#include <linux/input-event-codes.h>
 #include <vortex-client/vortex.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
-#include <linux/input-event-codes.h>
 
 #include <errno.h>
 #include <limits.h>
@@ -44,13 +44,14 @@ struct shell_t {
 
 static volatile sig_atomic_t stopping;
 
-static void _focus(struct shell_t *shell, struct vt_window_t *window, bool raise);
+static void _focus(struct shell_t *shell, struct vt_window_t *window,
+                   bool raise);
 static void _restore_focus(struct shell_t *shell, struct vt_window_t *skip);
 static void _added(struct vt_window_t *window, void *data);
 static void _closed(struct vt_window_t *window, void *data);
 static void _hover(struct vt_window_t *window, void *data);
-static void _button(struct vt_window_t *window, uint32_t serial, uint32_t button,
-                    bool pressed, void *data);
+static void _button(struct vt_window_t *window, uint32_t serial,
+                    uint32_t button, bool pressed, void *data);
 static void _activate(struct vt_window_t *window, void *data);
 static void _mode(struct vt_window_t *window, enum vt_window_mode_t mode,
                   struct wl_output *output, void *data);
@@ -58,9 +59,9 @@ static void _minimize(struct vt_window_t *window, void *data);
 static void _interact(struct vt_window_t *window, uint32_t serial,
                       uint32_t edges, void *data);
 static void _done(uint32_t serial, void *data);
-static void _drag(enum vt_binding_event_t event,
+static void _drag(enum vt_binding_event_t          event,
                   const struct vt_pointer_event_t *pointer, void *data);
-static void _resize(enum vt_binding_event_t event,
+static void _resize(enum vt_binding_event_t          event,
                     const struct vt_pointer_event_t *pointer, void *data);
 static void _close(enum vt_binding_event_t event, void *data);
 static void _terminal(enum vt_binding_event_t event, void *data);
@@ -70,7 +71,8 @@ static void _signal(int sig);
 static bool _run(struct shell_t *shell);
 static const char *_server_path(char *path, size_t size);
 
-static void _focus(struct shell_t *shell, struct vt_window_t *window, bool raise) {
+static void _focus(struct shell_t *shell, struct vt_window_t *window,
+                   bool raise) {
   if (raise)
     vt_window_raise(window);
 
@@ -80,8 +82,10 @@ static void _focus(struct shell_t *shell, struct vt_window_t *window, bool raise
 }
 
 static void _restore_focus(struct shell_t *shell, struct vt_window_t *skip) {
-  /* the window we're minimizing is still in the history until the next commit */
+  /* the window we're minimizing is still in the history until the next commit
+   */
   struct vt_window_t *recent = NULL;
+
   while ((recent = vt_get_recent_window(shell->state, recent))) {
     if (recent != skip && !vt_window_is_minimized(recent)) {
       _focus(shell, recent, false);
@@ -99,20 +103,23 @@ static void _added(struct vt_window_t *window, void *data) {
 
 static void _closed(struct vt_window_t *window, void *data) {
   struct shell_t *shell = data;
+
   if (shell->target == window || !shell->target)
     _restore_focus(shell, window);
 }
 
 static void _hover(struct vt_window_t *window, void *data) {
   struct shell_t *shell = data;
+
   if (window && window != shell->target)
     _focus(shell, window, false);
 }
 
-static void _button(struct vt_window_t *window, uint32_t serial, uint32_t button,
-                    bool pressed, void *data) {
+static void _button(struct vt_window_t *window, uint32_t serial,
+                    uint32_t button, bool pressed, void *data) {
   (void)serial;
   (void)button;
+
   if (pressed)
     _focus(data, window, true);
 }
@@ -135,6 +142,7 @@ static void _minimize(struct vt_window_t *window, void *data) {
   struct shell_t *shell = data;
   vt_window_set_minimized(window, true);
   shell->dirty = true;
+
   if (shell->target == window)
     _restore_focus(shell, window);
 }
@@ -151,30 +159,33 @@ static void _interact(struct vt_window_t *window, uint32_t serial,
 
 static void _done(uint32_t serial, void *data) {
   struct shell_t *shell = data;
+
   if (!serial)
     return;
 
   shell->pending = false;
   /* a newer focus request may already be waiting for this ack */
+
   if (!shell->dirty)
     shell->target = vt_get_focused_window(shell->state);
 }
 
-static void _drag(enum vt_binding_event_t event,
+static void _drag(enum vt_binding_event_t          event,
                   const struct vt_pointer_event_t *pointer, void *data) {
   if (event == VT_BINDING_PRESSED)
     _interact(pointer->window, pointer->serial, 0, data);
 }
 
-static void _resize(enum vt_binding_event_t event,
+static void _resize(enum vt_binding_event_t          event,
                     const struct vt_pointer_event_t *pointer, void *data) {
   if (event == VT_BINDING_PRESSED)
-    _interact(pointer->window, pointer->serial, VT_RESIZE_BOTTOM | VT_RESIZE_RIGHT,
-              data);
+    _interact(pointer->window, pointer->serial,
+              VT_RESIZE_BOTTOM | VT_RESIZE_RIGHT, data);
 }
 
 static void _close(enum vt_binding_event_t event, void *data) {
   struct shell_t *shell = data;
+
   if (event == VT_BINDING_PRESSED && shell->target) {
     vt_window_close(shell->target);
     shell->dirty = true;
@@ -183,10 +194,12 @@ static void _close(enum vt_binding_event_t event, void *data) {
 
 static void _terminal(enum vt_binding_event_t event, void *data) {
   struct shell_t *shell = data;
+
   if (event != VT_BINDING_PRESSED)
     return;
 
   pid_t pid = fork();
+
   if (pid < 0) {
     perror("vortex: fork");
     return;
@@ -200,6 +213,7 @@ static void _terminal(enum vt_binding_event_t event, void *data) {
   sigemptyset(&mask);
   sigprocmask(SIG_SETMASK, &mask, NULL);
   unsetenv("WAYLAND_SOCKET");
+
   if (setenv("WAYLAND_DISPLAY", vt_get_socket_name(shell->state), 1) == 0)
     execlp("sh", "sh", "-c", "exec ${TERMINAL:-weston-terminal}", (char *)NULL);
 
@@ -209,6 +223,7 @@ static void _terminal(enum vt_binding_event_t event, void *data) {
 
 static void _quit(enum vt_binding_event_t event, void *data) {
   struct shell_t *shell = data;
+
   if (event == VT_BINDING_PRESSED)
     shell->quit = true;
 }
@@ -239,6 +254,7 @@ static bool _setup(struct shell_t *shell) {
 static void _signal(int sig) {
   if (sig == SIGCHLD) {
     int saved = errno;
+
     while (waitpid(-1, NULL, WNOHANG) > 0) {
     }
 
@@ -251,6 +267,7 @@ static void _signal(int sig) {
 
 static bool _run(struct shell_t *shell) {
   struct sigaction action = {.sa_handler = _signal};
+
   if (sigaction(SIGINT, &action, NULL) < 0 ||
       sigaction(SIGTERM, &action, NULL) < 0 ||
       sigaction(SIGCHLD, &action, NULL) < 0)
@@ -261,6 +278,7 @@ static bool _run(struct shell_t *shell) {
   sigemptyset(&mask);
   sigaddset(&mask, SIGINT);
   sigaddset(&mask, SIGTERM);
+
   if (sigprocmask(SIG_BLOCK, &mask, &previous) < 0)
     return false;
 
@@ -271,7 +289,8 @@ static bool _run(struct shell_t *shell) {
     if (shell->quit)
       break;
 
-    /* bundle everything from this dispatch and keep just one commit in flight */
+    /* bundle everything from this dispatch and keep just one commit in flight
+     */
     if (shell->dirty && !shell->pending) {
       if (!vt_commit(shell->state))
         return false;
@@ -283,6 +302,7 @@ static bool _run(struct shell_t *shell) {
 
     struct pollfd fd = {.fd = vt_get_fd(shell->state),
                         .events = vt_get_poll_events(shell->state)};
+
     if (ppoll(&fd, 1, NULL, &previous) < 0 && errno != EINTR)
       return false;
   }
@@ -292,11 +312,14 @@ static bool _run(struct shell_t *shell) {
 
 static const char *_server_path(char *path, size_t size) {
   ssize_t len = readlink("/proc/self/exe", path, size - 1);
+
   if (len > 0 && (size_t)len < size - 1) {
     path[len] = '\0';
     char *name = strrchr(path, '/') + 1;
+
     if (size - (name - path) >= sizeof("vortex-server")) {
       strcpy(name, "vortex-server");
+
       if (access(path, X_OK) == 0)
         return path;
     }
@@ -308,6 +331,7 @@ static const char *_server_path(char *path, size_t size) {
 int main(int argc, char **argv) {
   char        path[PATH_MAX];
   const char *server = _server_path(path, sizeof(path));
+
   for (int i = 1; i < argc; i++) {
     /* help and version exit before the server can send its socket name */
     if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help") ||
@@ -323,12 +347,14 @@ int main(int argc, char **argv) {
       .server_args = (const char *const *)(argv + 1),
   };
   struct shell_t shell = {.state = vt_state_init(&options)};
+
   if (!shell.state) {
     perror("vortex: server");
     return 1;
   }
 
   bool ok = _setup(&shell) && _run(&shell);
+
   if (!ok)
     perror("vortex: shell");
 

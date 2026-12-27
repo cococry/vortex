@@ -28,7 +28,7 @@
 #ifdef WL_FIXES_DESTROY_REGISTRY_SINCE_VERSION
 static void _fixes_destroy(struct wl_client *client, struct wl_resource *res);
 
-static void _fixes_destroy_registry(struct wl_client *client,
+static void _fixes_destroy_registry(struct wl_client   *client,
                                     struct wl_resource *res,
                                     struct wl_resource *registry);
 
@@ -36,10 +36,10 @@ static void _fixes_bind(struct wl_client *client, void *data, uint32_t version,
                         uint32_t id);
 
 #ifdef WL_FIXES_ACK_GLOBAL_REMOVE_SINCE_VERSION
-static void _fixes_ack_global_remove(struct wl_client *client,
+static void _fixes_ack_global_remove(struct wl_client   *client,
                                      struct wl_resource *res,
                                      struct wl_resource *registry,
-                                     uint32_t name);
+                                     uint32_t            name);
 #endif
 
 static const struct wl_fixes_interface fixes_impl = {
@@ -55,7 +55,7 @@ static void _fixes_destroy(struct wl_client *client, struct wl_resource *res) {
   wl_resource_destroy(res);
 }
 
-static void _fixes_destroy_registry(struct wl_client *client,
+static void _fixes_destroy_registry(struct wl_client   *client,
                                     struct wl_resource *res,
                                     struct wl_resource *registry) {
   (void)client;
@@ -68,6 +68,7 @@ static void _fixes_bind(struct wl_client *client, void *data, uint32_t version,
   (void)data;
   struct wl_resource *res =
       wl_resource_create(client, &wl_fixes_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -77,10 +78,10 @@ static void _fixes_bind(struct wl_client *client, void *data, uint32_t version,
 }
 
 #ifdef WL_FIXES_ACK_GLOBAL_REMOVE_SINCE_VERSION
-static void _fixes_ack_global_remove(struct wl_client *client,
+static void _fixes_ack_global_remove(struct wl_client   *client,
                                      struct wl_resource *res,
                                      struct wl_resource *registry,
-                                     uint32_t name) {
+                                     uint32_t            name) {
   (void)client;
   wl_fixes_handle_ack_global_remove(res, registry, name);
 }

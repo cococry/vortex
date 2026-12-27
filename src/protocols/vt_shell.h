@@ -22,9 +22,9 @@
 
 #pragma once
 
+#include <pixman.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <pixman.h>
 
 struct vt_compositor_t;
 struct vt_window_manager_t;
@@ -44,7 +44,7 @@ struct wl_resource;
 
 bool vt_proto_vt_shell_init(struct vt_compositor_t *comp);
 bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
-                                   struct wl_client *client);
+                                   struct wl_client           *client);
 
 void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped);
 void vt_proto_vt_shell_state(struct vt_xdg_toplevel_t *top);

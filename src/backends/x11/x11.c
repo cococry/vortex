@@ -187,15 +187,19 @@ static bool _x11_update_cursor_image(struct vt_output_t     *output,
                              (size_t)shm.width * 4 &&
              cursor.hotspot_x >= 0 && cursor.hotspot_x < shm.width &&
              cursor.hotspot_y >= 0 && cursor.hotspot_y < shm.height;
+
     if (native) {
       XcursorImage *image = XcursorImageCreate(shm.width, shm.height);
+
       if (image) {
         image->xhot = cursor.hotspot_x;
         image->yhot = cursor.hotspot_y;
+
         for (int32_t y = 0; y < shm.height; y++) {
           memcpy(image->pixels + y * shm.width,
                  (uint8_t *)shm.data + (size_t)y * shm.stride,
                  (size_t)shm.width * 4);
+
           if (shm.format == DRM_FORMAT_XRGB8888 ||
               shm.format == WL_SHM_FORMAT_XRGB8888)
             for (int32_t col = 0; col < shm.width; col++)
@@ -209,6 +213,7 @@ static bool _x11_update_cursor_image(struct vt_output_t     *output,
   }
 
   XDefineCursor(x->display, xo->window, next ? next : x->hidden_cursor);
+
   if (xo->cursor)
     XFreeCursor(x->display, xo->cursor);
   xo->cursor = next;
@@ -216,6 +221,7 @@ static bool _x11_update_cursor_image(struct vt_output_t     *output,
 
   enum vt_cursor_mode_t mode =
       native ? VT_CURSOR_MODE_HARDWARE : VT_CURSOR_MODE_SOFTWARE;
+
   if (output->cursor_mode != mode) {
     output->cursor_mode = mode;
     VT_INFO(output->backend->comp->log, "X11 cursor: %s",
@@ -223,8 +229,10 @@ static bool _x11_update_cursor_image(struct vt_output_t     *output,
     /* Erase a previously composited cursor, or introduce the fallback. */
     vt_output_damage_whole(output);
   }
+
   if (native && cursor.surf && !wl_list_empty(&cursor.surf->frame_callbacks)) {
     vt_output_track_presented_surface(output, cursor.surf);
+
     if (!xo->frame_pending && xo->mapped)
       backend_handle_frame_x11(output->backend, output);
   }
@@ -265,6 +273,7 @@ static bool _x11_buffer_attachment_get_shm(struct vt_buffer_t   *buf,
                                            struct vt_shm_attr_t *attr) {
   VT_PROFILE_SCOPE();
   struct vt_x11_buffer_attachment_t *data = _x11_buffer_attachment_data(buf);
+
   if (!data || !attr)
     return false;
   /* this just returns allocated, compositor owned pixel memory created by
@@ -287,6 +296,7 @@ static bool _x11_buffer_attachment_get_shm(struct vt_buffer_t   *buf,
 static bool _x11_buffer_check_size(uint32_t width, uint32_t height,
                                    size_t *size) {
   VT_PROFILE_SCOPE();
+
   if (!width || !height || width > INT32_MAX / 4 || height > INT32_MAX ||
       height > SIZE_MAX / ((size_t)width * 4))
     return false;
@@ -321,13 +331,17 @@ static void _x11_release_keys(struct vt_compositor_t *c,
 static void _x11_parent_dispatch_event(struct x11_backend *x, XEvent *event) {
   VT_PROFILE_SCOPE();
   struct vt_compositor_t *c = x->backend->comp;
+
   if (input_backend_handle_event_x11(c->input_backend, event))
     return;
   struct vt_output_t *output;
+
   wl_list_for_each(output, &c->outputs, link_global) {
     struct x11_output *xo = output->user_data;
+
     if (xo->window != event->xany.window)
       continue;
+
     switch (event->type) {
     case ClientMessage:
       if (event->xclient.message_type == x->wm_protocols &&
@@ -358,25 +372,27 @@ static void _x11_parent_dispatch_event(struct x11_backend *x, XEvent *event) {
       vt_comp_schedule_repaint(c, output);
       break;
     case EnterNotify:
-      vt_seat_handle_pointer_motion(c->seat,
-                                    output->x + event->xcrossing.x / output->pixels_per_logical_x,
-                                    output->y + event->xcrossing.y / output->pixels_per_logical_y,
-                                    event->xcrossing.time);
+      vt_seat_handle_pointer_motion(
+          c->seat,
+          output->x + event->xcrossing.x / output->pixels_per_logical_x,
+          output->y + event->xcrossing.y / output->pixels_per_logical_y,
+          event->xcrossing.time);
       break;
     case LeaveNotify:
       if (event->xcrossing.mode == NotifyNormal)
         vt_seat_handle_pointer_leave(c->seat);
       break;
     case MotionNotify:
-      vt_seat_handle_pointer_motion(c->seat,
-                                    output->x + event->xmotion.x / output->pixels_per_logical_x,
-                                    output->y + event->xmotion.y / output->pixels_per_logical_y,
-                                    event->xmotion.time);
+      vt_seat_handle_pointer_motion(
+          c->seat, output->x + event->xmotion.x / output->pixels_per_logical_x,
+          output->y + event->xmotion.y / output->pixels_per_logical_y,
+          event->xmotion.time);
       break;
     case ButtonPress:
     case ButtonRelease: {
       unsigned button = event->xbutton.button;
       bool     pressed = event->type == ButtonPress;
+
       if (button >= 4 && button <= 7) {
         if (!pressed)
           break;
@@ -401,6 +417,7 @@ static void _x11_parent_dispatch_event(struct x11_backend *x, XEvent *event) {
                         : button == 3 ? BTN_RIGHT
                         : button >= 8 ? BTN_SIDE + button - 8
                                       : 0;
+
         if (code)
           vt_seat_handle_pointer_button(c->seat, code, pressed,
                                         event->xbutton.time);
@@ -410,11 +427,13 @@ static void _x11_parent_dispatch_event(struct x11_backend *x, XEvent *event) {
     case KeyPress:
     case KeyRelease: {
       unsigned key = event->xkey.keycode;
+
       if (key >= sizeof(xo->pressed_keys))
         break;
       bool pressed = event->type == KeyPress;
       /* Detectable autorepeat generates extra presses; Wayland clients repeat.
        */
+
       if (xo->pressed_keys[key] == pressed)
         break;
       xo->pressed_keys[key] = pressed;
@@ -442,14 +461,17 @@ static int _x11_parent_dispatch(int fd, uint32_t mask, void *data) {
   VT_PROFILE_SCOPE();
   (void)fd;
   struct x11_backend *x = data;
+
   if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
     x->backend->comp->running = false;
     return 0;
   }
+
   while (XPending(x->display)) {
     XEvent event;
     XNextEvent(x->display, &event);
     _x11_parent_dispatch_event(x, &event);
+
     if (!x->backend->comp->running)
       return 0;
   }
@@ -457,12 +479,15 @@ static int _x11_parent_dispatch(int fd, uint32_t mask, void *data) {
   /* check present queue event streams for NotifyMSC from Present, so we can do
    * frame pacing*/
   struct vt_output_t *output;
+
   wl_list_for_each(output, &x->backend->comp->outputs, link_global) {
     struct x11_output *xo = output->user_data;
+
     if (!xo->present_queue)
       continue;
     xcb_generic_event_t *event;
     /* poll for special events (from Present) */
+
     while ((event =
                 xcb_poll_for_special_event(x->connection, xo->present_queue))) {
       xcb_present_complete_notify_event_t *complete = (void *)event;
@@ -473,6 +498,7 @@ static int _x11_parent_dispatch(int fd, uint32_t mask, void *data) {
         /* event is NotifyMSC: call frame_done and unarm the watchdog timer
          * watching if no NotifyMSC arrived. */
         xo->msc = complete->msc;
+
         if (xo->frame_pending && complete->serial == xo->present_serial) {
           wl_event_source_timer_update(xo->frame_timer, 0);
           _x11_parent_frame_done(output);
@@ -488,25 +514,32 @@ static void _x11_backend_destroy_output(struct vt_backend_t *backend,
                                         struct vt_output_t  *output) {
   struct x11_backend *x = backend->user_data;
   struct x11_output  *xo = output->user_data;
+
   if (output->commit_source) {
     wl_event_source_remove(output->commit_source);
     output->commit_source = NULL;
   }
+
   if (xo->frame_timer)
     wl_event_source_remove(xo->frame_timer);
+
   if (xo->present_queue) {
     if (xo->window)
       xcb_present_select_input(x->connection, xo->present_event, xo->window,
                                XCB_PRESENT_EVENT_MASK_NO_EVENT);
     xcb_unregister_for_special_event(x->connection, xo->present_queue);
   }
+
   if (output->render_surface)
     backend->comp->renderer->impl.destroy_renderable_output(
         backend->comp->renderer, output);
+
   if (xo->cursor)
     XFreeCursor(x->display, xo->cursor);
+
   if (xo->window)
     XDestroyWindow(x->display, xo->window);
+
   if (xo->colormap)
     XFreeColormap(x->display, xo->colormap);
   output->native_window = NULL;
@@ -521,10 +554,12 @@ static bool _x11_backend_create_output(struct vt_backend_t *backend,
   struct x11_backend     *x = backend->user_data;
   struct vt_compositor_t *c = backend->comp;
   struct vt_output_t     *output = vt_output_init(backend, &output_impl);
+
   if (!output)
     return false;
 
   struct x11_output *xo = VT_ALLOC(c, sizeof(*xo));
+
   if (!xo)
     return false;
   output->user_data = xo;
@@ -542,8 +577,10 @@ static bool _x11_backend_create_output(struct vt_backend_t *backend,
   snprintf(name, sizeof(name), "VORTEX-X11-%u", id);
   output->physical.name = strdup(name);
   struct vt_output_mode_t *mode = calloc(1, sizeof(*mode));
+
   if (!mode)
     goto fail;
+
   if (!output->physical.make || !output->physical.model ||
       !output->physical.name) {
     free(mode);
@@ -573,6 +610,7 @@ static bool _x11_backend_create_output(struct vt_backend_t *backend,
                     _X11_DEFAULT_OUTPUT_WIDTH, _X11_DEFAULT_OUTPUT_HEIGHT, 0,
                     visual->depth, InputOutput, visual->visual,
                     CWColormap | CWBorderPixel | CWEventMask, &attrs);
+
   if (!xo->window)
     goto fail;
 
@@ -584,6 +622,7 @@ static bool _x11_backend_create_output(struct vt_backend_t *backend,
     /* registert present queue */
     xo->present_queue = xcb_register_for_special_xge(
         x->connection, &xcb_present_id, xo->present_event, NULL);
+
     if (!xo->present_queue)
       goto fail;
 
@@ -592,6 +631,7 @@ static bool _x11_backend_create_output(struct vt_backend_t *backend,
         x->connection, xcb_present_select_input_checked(
                            x->connection, xo->present_event, xo->window,
                            XCB_PRESENT_EVENT_MASK_COMPLETE_NOTIFY));
+
     if (error) {
       free(error);
       goto fail;
@@ -636,11 +676,13 @@ fail:
 
 static bool _x11_init_dmabuf_feedback(struct vt_compositor_t *c) {
   struct vt_dmabuf_feedback_t *fb = vt_dmabuf_feedback_create(c, NULL);
+
   if (!fb)
     return false;
   bool               ok = false;
   struct vt_device_t device = {.fd = -1};
   struct stat        st;
+
   if (stat("/dev/dri/renderD128", &st) == 0 || stat("/dev/dri/card0", &st) == 0)
     device.dev = st.st_rdev;
   else {
@@ -652,6 +694,7 @@ static bool _x11_init_dmabuf_feedback(struct vt_compositor_t *c) {
   fb->dev_main = &device;
   struct vt_dmabuf_tranche_t *tranche =
       vt_dmabuf_feedback_add_tranche(fb, fb->dev_main, 0);
+
   if (!tranche)
     goto done;
 
@@ -677,11 +720,13 @@ backend_allocate_buffer_x11(struct vt_backend_t *backend, uint32_t width,
   (void)modifier;
 
   size_t size;
+
   if (!_x11_buffer_check_size(width, height, &size) ||
       (format != DRM_FORMAT_XRGB8888 && format != DRM_FORMAT_ARGB8888))
     return NULL;
 
   struct vt_x11_buffer_attachment_t *data = calloc(1, sizeof(*data));
+
   if (!data)
     return NULL;
   data->pixels = calloc(1, size);
@@ -711,14 +756,17 @@ static bool backend_clear_buffer_x11(struct vt_backend_t *backend,
   (void)backend;
   struct vt_x11_buffer_attachment_t *data =
       buf ? _x11_buffer_attachment_data(buf) : NULL;
+
   if (!data || buf->uses)
     return false;
   uint32_t *pixels = data->pixels;
   size_t    count = data->capacity / sizeof(*pixels);
   /* RGBA */
   uint32_t pixel = 0xff000000u | (color & 0xffffffu);
+
   if (data->solid && data->clear_pixel == pixel)
     return true;
+
   for (size_t i = 0; i < count; i++)
     pixels[i] = pixel;
   data->solid = true;
@@ -730,6 +778,7 @@ static bool backend_prepare_output_frame_x11(struct vt_backend_t *backend,
                                              struct vt_output_t  *output) {
   VT_PROFILE_SCOPE();
   struct x11_output *xo = output->user_data;
+
   if (xo->frame_pending || !xo->mapped)
     return false;
 
@@ -745,6 +794,7 @@ static bool backend_prepare_output_frame_x11(struct vt_backend_t *backend,
 
       struct vt_renderer_t *r = backend->comp->renderer;
       /* resize the render output backed by a framebuffer */
+
       if (!r->impl.resize_renderable_output(r, output, w, h))
         return false;
 
@@ -759,6 +809,7 @@ static bool backend_prepare_output_frame_x11(struct vt_backend_t *backend,
 
       int32_t             x = 0;
       struct vt_output_t *other;
+
       wl_list_for_each(other, &backend->comp->outputs, link_global) {
         /* update x of other outputs according to new width of this output
          * (outputs are logically ordered like the linked list is) */
@@ -767,6 +818,7 @@ static bool backend_prepare_output_frame_x11(struct vt_backend_t *backend,
 
         /* damage the output, call the change callback */
         vt_output_damage_whole(other);
+
         if (backend->on_output_change)
           backend->on_output_change(backend, other);
 
@@ -787,6 +839,7 @@ static bool backend_handle_frame_x11(struct vt_backend_t *backend,
 
   /* fallback timeout for when X11 Present is not available */
   int timeout_ms = 17;
+
   if (xo->present_queue) {
     /* XCB takes the shared socket from Xlib, flushing its pending requests.
      * Avoid XFlush here: it also proactively reads events and adds a second
@@ -804,15 +857,20 @@ static bool backend_handle_frame_x11(struct vt_backend_t *backend,
 
 static bool backend_terminate_x11(struct vt_backend_t *backend) {
   struct x11_backend *x = backend->user_data;
+
   if (!x)
     return true;
+
   if (x->events)
     wl_event_source_remove(x->events);
   struct vt_output_t *output, *tmp;
+
   wl_list_for_each_safe(output, tmp, &backend->comp->outputs, link_global)
       _x11_backend_destroy_output(backend, output);
+
   if (backend->comp->renderer->user_data)
     backend->comp->renderer->impl.destroy(backend->comp->renderer);
+
   if (x->display) {
     if (x->hidden_cursor)
       XFreeCursor(x->display, x->hidden_cursor);
@@ -826,11 +884,13 @@ static bool backend_terminate_x11(struct vt_backend_t *backend) {
 static bool backend_init_x11(struct vt_backend_t *backend) {
   struct vt_compositor_t *c = backend->comp;
   struct x11_backend     *x = VT_ALLOC(c, sizeof(*x));
+
   if (!x)
     return false;
   backend->user_data = x;
   x->backend = backend;
   x->display = XOpenDisplay(NULL);
+
   if (!x->display) {
     VT_ERROR(c->log, "Cannot open X11 display.");
     goto fail;
@@ -862,6 +922,7 @@ static bool backend_init_x11(struct vt_backend_t *backend) {
   x->wm_protocols = XInternAtom(x->display, "WM_PROTOCOLS", False);
   x->wm_delete = XInternAtom(x->display, "WM_DELETE_WINDOW", False);
   Bool detectable = False;
+
   if (!XkbSetDetectableAutoRepeat(x->display, True, &detectable) ||
       !detectable) {
     VT_ERROR(c->log,
@@ -889,6 +950,7 @@ static bool backend_init_x11(struct vt_backend_t *backend) {
                               c->renderer->_desired_render_buffer_format};
   int count;
   visual = XGetVisualInfo(x->display, VisualIDMask, &template, &count);
+
   if (!visual || !count) {
     if (visual)
       XFree(visual);
@@ -897,6 +959,7 @@ static bool backend_init_x11(struct vt_backend_t *backend) {
 
   bool outputs_ok = true;
   /* create virtual outputs */
+
   for (uint32_t i = 0; i < c->n_virtual_outputs; i++) {
     if (!_x11_backend_create_output(backend, visual, i)) {
       outputs_ok = false;
@@ -904,6 +967,7 @@ static bool backend_init_x11(struct vt_backend_t *backend) {
     }
   }
   XFree(visual);
+
   if (!outputs_ok)
     goto fail;
 
@@ -923,6 +987,7 @@ static bool backend_init_x11(struct vt_backend_t *backend) {
 
   x->events = wl_event_loop_add_fd(c->wl.evloop, ConnectionNumber(x->display),
                                    WL_EVENT_READABLE, _x11_parent_dispatch, x);
+
   if (!x->events)
     goto fail;
 

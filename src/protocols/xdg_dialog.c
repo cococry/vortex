@@ -31,15 +31,17 @@ static void _dialog_destroy(struct wl_client *client, struct wl_resource *res);
 
 static void _dialog_unbind(struct wl_resource *res);
 
-static void _dialog_set_modal(struct wl_client *client, struct wl_resource *res);
+static void _dialog_set_modal(struct wl_client   *client,
+                              struct wl_resource *res);
 
-static void _dialog_unset_modal(struct wl_client *client, struct wl_resource *res);
+static void _dialog_unset_modal(struct wl_client   *client,
+                                struct wl_resource *res);
 
 static void _dialog_get(struct wl_client *client, struct wl_resource *res,
-                         uint32_t id, struct wl_resource *toplevel);
+                        uint32_t id, struct wl_resource *toplevel);
 
 static void _dialog_bind(struct wl_client *client, void *data, uint32_t version,
-                          uint32_t id);
+                         uint32_t id);
 
 static const struct xdg_dialog_v1_interface dialog_impl = {
     .destroy = _dialog_destroy,
@@ -59,6 +61,7 @@ static void _dialog_destroy(struct wl_client *client, struct wl_resource *res) {
 
 static void _dialog_unbind(struct wl_resource *res) {
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(res);
+
   if (!top)
     return;
 
@@ -66,25 +69,30 @@ static void _dialog_unbind(struct wl_resource *res) {
   top->modal = false;
 }
 
-static void _dialog_set_modal(struct wl_client *client, struct wl_resource *res) {
+static void _dialog_set_modal(struct wl_client   *client,
+                              struct wl_resource *res) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(res);
+
   if (!top || top->modal)
     return;
 
   top->modal = true;
 }
 
-static void _dialog_unset_modal(struct wl_client *client, struct wl_resource *res) {
+static void _dialog_unset_modal(struct wl_client   *client,
+                                struct wl_resource *res) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(res);
+
   if (top)
     top->modal = false;
 }
 
 static void _dialog_get(struct wl_client *client, struct wl_resource *res,
-                         uint32_t id, struct wl_resource *toplevel) {
+                        uint32_t id, struct wl_resource *toplevel) {
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(toplevel);
+
   if (top && top->dialog) {
     wl_resource_post_error(res, XDG_WM_DIALOG_V1_ERROR_ALREADY_USED,
                            "the xdg_toplevel already has a dialog object");
@@ -93,6 +101,7 @@ static void _dialog_get(struct wl_client *client, struct wl_resource *res,
 
   struct wl_resource *dialog = wl_resource_create(
       client, &xdg_dialog_v1_interface, wl_resource_get_version(res), id);
+
   if (!dialog) {
     wl_resource_post_no_memory(res);
     return;
@@ -105,10 +114,11 @@ static void _dialog_get(struct wl_client *client, struct wl_resource *res,
 }
 
 static void _dialog_bind(struct wl_client *client, void *data, uint32_t version,
-                          uint32_t id) {
+                         uint32_t id) {
   (void)data;
   struct wl_resource *res =
       wl_resource_create(client, &xdg_wm_dialog_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;

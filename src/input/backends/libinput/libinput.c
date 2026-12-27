@@ -28,9 +28,9 @@
 #include "src/core/util.h"
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
-#include "src/protocols/relative_pointer.h"
 #include "src/protocols/idle_notify.h"
 #include "src/protocols/pointer_gestures.h"
+#include "src/protocols/relative_pointer.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <libinput.h>
@@ -49,8 +49,8 @@ struct vt_input_backend_li_t {
 };
 
 static void _vt_li_handle_gesture(struct vt_input_backend_li_t *li,
-                                   struct libinput_event *event,
-                                   enum libinput_event_type type);
+                                  struct libinput_event        *event,
+                                  enum libinput_event_type      type);
 
 static int32_t _vt_li_open_restricted(const char *path, int32_t flags,
                                       void *user_data);
@@ -76,12 +76,13 @@ static const struct libinput_interface input_interface = {
     .open_restricted = _vt_li_open_restricted};
 
 static void _vt_li_handle_gesture(struct vt_input_backend_li_t *li,
-                                   struct libinput_event *event,
-                                   enum libinput_event_type type) {
-  struct vt_seat_t *seat = li->comp->seat;
-  struct libinput_event_gesture *gesture = libinput_event_get_gesture_event(event);
+                                  struct libinput_event        *event,
+                                  enum libinput_event_type      type) {
+  struct vt_seat_t              *seat = li->comp->seat;
+  struct libinput_event_gesture *gesture =
+      libinput_event_get_gesture_event(event);
   struct libinput_device *device = libinput_event_get_device(event);
-  uint32_t time = libinput_event_gesture_get_time(gesture);
+  uint32_t                time = libinput_event_gesture_get_time(gesture);
   vt_proto_idle_notify_activity(seat);
 
   if (type == LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN ||
@@ -92,13 +93,14 @@ static void _vt_li_handle_gesture(struct vt_input_backend_li_t *li,
 
     li->gesture_device = device;
     enum vt_pointer_gesture_t kind = VT_POINTER_GESTURE_SWIPE;
+
     if (type == LIBINPUT_EVENT_GESTURE_PINCH_BEGIN)
       kind = VT_POINTER_GESTURE_PINCH;
     else if (type == LIBINPUT_EVENT_GESTURE_HOLD_BEGIN)
       kind = VT_POINTER_GESTURE_HOLD;
 
-    vt_proto_pointer_gestures_begin(seat, kind, time,
-                                    libinput_event_gesture_get_finger_count(gesture));
+    vt_proto_pointer_gestures_begin(
+        seat, kind, time, libinput_event_gesture_get_finger_count(gesture));
     return;
   }
 
@@ -114,8 +116,8 @@ static void _vt_li_handle_gesture(struct vt_input_backend_li_t *li,
         pinch ? libinput_event_gesture_get_scale(gesture) : 1,
         pinch ? libinput_event_gesture_get_angle_delta(gesture) : 0);
   } else {
-    vt_proto_pointer_gestures_end(seat, time,
-                                  libinput_event_gesture_get_cancelled(gesture));
+    vt_proto_pointer_gestures_end(
+        seat, time, libinput_event_gesture_get_cancelled(gesture));
     li->gesture_device = NULL;
   }
 }
@@ -126,6 +128,7 @@ int32_t _vt_li_open_restricted(const char *path, int32_t flags,
   struct vt_session_t *session = (struct vt_session_t *)user_data;
 
   struct vt_device_t *dev = VT_ALLOC(session->comp, sizeof(*dev));
+
   if (!session->impl.open_device(session, dev, path)) {
     VT_ERROR(session->comp->log, "Failed to open input device on path '%s'.",
              path);
@@ -142,6 +145,7 @@ int32_t _vt_li_open_restricted(const char *path, int32_t flags,
 void _vt_li_close_restricted(int32_t fd, void *user_data) {
   struct vt_session_t *session = (struct vt_session_t *)user_data;
   struct vt_device_t  *dev = session->impl.device_from_fd(session, fd);
+
   if (dev) {
     session->impl.close_device(session, dev);
     session->impl.unmanage_device(session, dev);
@@ -157,8 +161,10 @@ int32_t _vt_li_input_dispatch(int fd, uint32_t mask, void *data) {
   libinput_dispatch(li->input);
 
   struct libinput_event *event;
+
   while ((event = libinput_get_event(li->input)) != NULL) {
     enum libinput_event_type type = libinput_event_get_type(event);
+
     if (type == LIBINPUT_EVENT_KEYBOARD_KEY) {
       if (!_vt_li_input_handle_key_event(
               li, libinput_event_get_keyboard_event(event))) {
@@ -199,6 +205,7 @@ int32_t _vt_li_input_dispatch(int fd, uint32_t mask, void *data) {
 bool _vt_li_input_handle_key_event(struct vt_input_backend_li_t   *li,
                                    struct libinput_event_keyboard *kbev) {
   VT_PROFILE_SCOPE();
+
   if (!li || !kbev) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return false;
@@ -218,6 +225,7 @@ bool _vt_li_input_handle_key_event(struct vt_input_backend_li_t   *li,
 bool _vt_li_input_handle_pointer_motion_event(
     struct vt_input_backend_li_t *li, struct libinput_event_pointer *ptrev) {
   VT_PROFILE_SCOPE();
+
   if (!li || !li->comp || !ptrev) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return false;
@@ -227,17 +235,21 @@ bool _vt_li_input_handle_pointer_motion_event(
   double                   posx, posy;
   enum libinput_event_type type =
       libinput_event_get_type(libinput_event_pointer_get_base_event(ptrev));
+
   if (type == LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE) {
     struct vt_output_t  *target = NULL;
     struct vt_surface_t *ptr_focus = li->comp->seat->ptr_focus.surf;
+
     if (ptr_focus)
       target = vt_scene_node_primary_output(li->comp, ptr_focus->scene_node);
 
     if (!target) {
       struct vt_output_t *output;
+
       wl_list_for_each(output, &li->comp->outputs, link_global) {
         if (!target)
           target = output;
+
         if (li->comp->seat->pointer_x >= output->x &&
             li->comp->seat->pointer_x < output->x + output->logical_width &&
             li->comp->seat->pointer_y >= output->y &&
@@ -247,6 +259,7 @@ bool _vt_li_input_handle_pointer_motion_event(
         }
       }
     }
+
     if (!target || !target->logical_width || !target->logical_height) {
       VT_WARN(li->comp->log, "Cannot retrieve output dimensions.");
       return false;
@@ -256,8 +269,8 @@ bool _vt_li_input_handle_pointer_motion_event(
     posy = target->y + libinput_event_pointer_get_absolute_y_transformed(
                            ptrev, target->logical_height);
   } else { // relative motion
-    double dx = libinput_event_pointer_get_dx(ptrev);
-    double dy = libinput_event_pointer_get_dy(ptrev);
+    double            dx = libinput_event_pointer_get_dx(ptrev);
+    double            dy = libinput_event_pointer_get_dy(ptrev);
     struct vt_seat_t *seat = li->comp->seat;
     posx = seat->pointer_x + dx;
     posy = seat->pointer_y + dy;
@@ -266,8 +279,10 @@ bool _vt_li_input_handle_pointer_motion_event(
       vt_proto_relative_pointer_motion(
           seat, libinput_event_pointer_get_time_usec(ptrev),
           wl_fixed_from_double(dx), wl_fixed_from_double(dy),
-          wl_fixed_from_double(libinput_event_pointer_get_dx_unaccelerated(ptrev)),
-          wl_fixed_from_double(libinput_event_pointer_get_dy_unaccelerated(ptrev)));
+          wl_fixed_from_double(
+              libinput_event_pointer_get_dx_unaccelerated(ptrev)),
+          wl_fixed_from_double(
+              libinput_event_pointer_get_dy_unaccelerated(ptrev)));
     }
   }
 
@@ -280,6 +295,7 @@ bool _vt_li_input_handle_pointer_motion_event(
 bool _vt_li_input_handle_pointer_button_event(
     struct vt_input_backend_li_t *li, struct libinput_event_pointer *ptrev) {
   VT_PROFILE_SCOPE();
+
   if (!li || !li->comp || !ptrev) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return false;
@@ -299,6 +315,7 @@ bool _vt_li_input_handle_pointer_button_event(
 bool _vt_li_input_handle_pointer_scroll_event(
     struct vt_input_backend_li_t *li, struct libinput_event_pointer *ptrev) {
   VT_PROFILE_SCOPE();
+
   if (!li || !li->comp || !ptrev) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return false;
@@ -328,12 +345,14 @@ bool _vt_li_input_handle_pointer_scroll_event(
         axis == WL_POINTER_AXIS_VERTICAL_SCROLL
             ? LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL
             : LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL;
+
     if (!libinput_event_pointer_has_axis(ptrev, li_axis))
       continue;
 
     struct vt_pointer_axis_t *a = &event.axes[axis];
     a->time = time;
     a->value = libinput_event_pointer_get_scroll_value(ptrev, li_axis);
+
     if (a->value == 0.0 && type != LIBINPUT_EVENT_POINTER_SCROLL_WHEEL) {
       /* Finger and continuous sources end their sequence with a zero delta. */
       a->stopped = true;
@@ -361,6 +380,7 @@ bool _vt_li_init_xkb(struct vt_input_backend_li_t *li) {
   struct vt_input_backend_t *backend = li->comp->input_backend;
 
   backend->kb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+
   if (!backend->kb_context) {
     VT_ERROR(li->comp->log, "XKB: failed to create context");
     return false;
@@ -368,12 +388,14 @@ bool _vt_li_init_xkb(struct vt_input_backend_li_t *li) {
 
   backend->keymap = xkb_keymap_new_from_names(backend->kb_context, &rules,
                                               XKB_KEYMAP_COMPILE_NO_FLAGS);
+
   if (!backend->keymap) {
     VT_ERROR(li->comp->log, "XKB: failed to create keymap");
     return false;
   }
 
   backend->kb_state = xkb_state_new(backend->keymap);
+
   if (!backend->kb_state) {
     VT_ERROR(li->comp->log, "XKB: failed to create state");
     return false;
@@ -396,6 +418,7 @@ bool _vt_li_init_xkb(struct vt_input_backend_li_t *li) {
 enum vt_input_key_state_t
 _vt_li_key_state_to_vt_key_state(enum libinput_key_state state) {
   VT_PROFILE_SCOPE();
+
   switch (state) {
   case LIBINPUT_KEY_STATE_PRESSED:
     return VT_KEY_STATE_PRESSED;
@@ -410,6 +433,7 @@ static void _vt_li_log_devices(struct vt_input_backend_li_t *li) {
   struct libinput_event *event;
 
   bool printed = false;
+
   while ((event = libinput_get_event(li->input)) != NULL) {
     enum libinput_event_type type = libinput_event_get_type(event);
 
@@ -437,6 +461,7 @@ static void _vt_li_log_devices(struct vt_input_backend_li_t *li) {
 
     libinput_event_destroy(event);
   }
+
   if (!printed) {
     VT_TRACE(li->comp->log, "No devices were discovered.\n");
   }
@@ -446,11 +471,13 @@ bool input_backend_init_li(struct vt_input_backend_t *backend,
                            void                      *native_handle) {
   if (!backend || !native_handle)
     return false;
+
   if (backend->comp->backend->platform != VT_BACKEND_DRM_GBM) {
     VT_ERROR(backend->comp->log,
              "libinput is currently only supported by the DRM sink backend.");
     return false;
   }
+
   if (!(backend->user_data =
             VT_ALLOC(backend->comp, sizeof(struct vt_input_backend_li_t))))
     return false;
@@ -461,6 +488,7 @@ bool input_backend_init_li(struct vt_input_backend_t *backend,
 
   // context creation with the udev handle we got from the session subsystem
   struct udev *udev = (struct udev *)native_handle;
+
   if (!(li->input = libinput_udev_create_context(
             &input_interface, backend->comp->session, udev))) {
     VT_ERROR(backend->comp->log, "Failed to create libinput context.");
@@ -516,6 +544,7 @@ bool input_backend_terminate_li(struct vt_input_backend_t *backend) {
     return false;
   struct vt_input_backend_li_t *li =
       BACKEND_DATA(backend, struct vt_input_backend_li_t);
+
   if (libinput_unref(li->input) != NULL) {
     VT_ERROR(backend->comp->log, "Failed to unref libinput context: %s",
              strerror(errno));
@@ -539,6 +568,7 @@ bool input_backend_resume_li(struct vt_input_backend_t *backend) {
     return false;
   struct vt_input_backend_li_t *li =
       BACKEND_DATA(backend, struct vt_input_backend_li_t);
+
   if (libinput_resume(li->input) != 0) {
     VT_ERROR(backend->comp->log, "Failed to resume libinput.");
     return false;

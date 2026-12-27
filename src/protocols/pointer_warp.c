@@ -32,11 +32,12 @@
 static void _warp_destroy(struct wl_client *client, struct wl_resource *res);
 
 static void _warp_pointer(struct wl_client *client, struct wl_resource *res,
-                          struct wl_resource *surface, struct wl_resource *pointer,
-                          wl_fixed_t x, wl_fixed_t y, uint32_t serial);
+                          struct wl_resource *surface,
+                          struct wl_resource *pointer, wl_fixed_t x,
+                          wl_fixed_t y, uint32_t serial);
 
 static void _warp_bind(struct wl_client *client, void *data, uint32_t version,
-                        uint32_t id);
+                       uint32_t id);
 
 static const struct wp_pointer_warp_v1_interface warp_impl = {
     .destroy = _warp_destroy,
@@ -49,36 +50,45 @@ static void _warp_destroy(struct wl_client *client, struct wl_resource *res) {
 }
 
 static void _warp_pointer(struct wl_client *client, struct wl_resource *res,
-                          struct wl_resource *surface, struct wl_resource *pointer,
-                          wl_fixed_t x, wl_fixed_t y, uint32_t serial) {
+                          struct wl_resource *surface,
+                          struct wl_resource *pointer, wl_fixed_t x,
+                          wl_fixed_t y, uint32_t serial) {
   (void)res;
   struct vt_pointer_t *ptr = wl_resource_get_user_data(pointer);
   struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+
   if (!ptr || !surf || !vt_seat_pointer_cursor_allowed(ptr, client, serial))
     return;
 
   struct vt_seat_t *seat = ptr->seat;
-  if (seat->ptr_focus.surf != surf || seat->pointer_constraint || seat->drag.origin ||
-      !vt_surface_effectively_mapped(surf) || !surf->scene_node)
+
+  if (seat->ptr_focus.surf != surf || seat->pointer_constraint ||
+      seat->drag.origin || !vt_surface_effectively_mapped(surf) ||
+      !surf->scene_node)
     return;
 
   double sx = wl_fixed_to_double(x), sy = wl_fixed_to_double(y);
-  if (sx < 0 || sy < 0 || sx >= surf->applied.width || sy >= surf->applied.height)
+
+  if (sx < 0 || sy < 0 || sx >= surf->applied.width ||
+      sy >= surf->applied.height)
     return;
 
   if (!surf->applied.input_region_infinite &&
-      !pixman_region32_contains_point(&surf->applied.input_region, sx, sy, NULL))
+      !pixman_region32_contains_point(&surf->applied.input_region, sx, sy,
+                                      NULL))
     return;
 
-  const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
+  const struct vt_box_t *box =
+      vt_scene_node_get_global_bounds(surf->scene_node);
   vt_seat_pointer_warp(seat, box->x + sx, box->y + sy);
 }
 
 static void _warp_bind(struct wl_client *client, void *data, uint32_t version,
-                        uint32_t id) {
+                       uint32_t id) {
   (void)data;
   struct wl_resource *res =
       wl_resource_create(client, &wp_pointer_warp_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;

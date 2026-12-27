@@ -104,6 +104,7 @@ struct vt_proto_linux_explicit_sync_v1_t {
 static bool _linux_explicit_sync_addon_commit(struct vt_surface_t        *surf,
                                               struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
+
   if (!surf || !cu)
     return false;
   struct vt_linux_explicit_sync_v1_surface_state_t *sync =
@@ -134,6 +135,7 @@ static struct vt_proto_linux_explicit_sync_v1_t _proto;
 struct vt_linux_explicit_sync_v1_surface_state_t *
 _linux_explicit_sync_v1_from_surf(struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
+
   if (!surf) {
     VT_PARAM_CHECK_FAIL(_proto.comp);
     return NULL;
@@ -251,6 +253,7 @@ void _linux_surface_sync_v1_set_acquire_fence(struct wl_client   *client,
   (void)client;
   struct vt_linux_explicit_sync_v1_surface_state_t *state =
       resource ? wl_resource_get_user_data(resource) : NULL;
+
   if (!state) {
     wl_resource_post_error(
         resource, ZWP_LINUX_SURFACE_SYNCHRONIZATION_V1_ERROR_NO_SURFACE,
@@ -287,6 +290,7 @@ static struct vt_wayland_buffer_release_t *
 _get_or_create_buffer_release(struct vt_compositor_t            *comp,
                               struct vt_surface_state_pending_t *state) {
   VT_PROFILE_SCOPE();
+
   if (!state || !comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
     return NULL;

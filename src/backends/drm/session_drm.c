@@ -62,6 +62,7 @@ static int  _vt_session_drm_ioctl(int fd, unsigned long request, void *arg);
 // line 174
 int _vt_session_drm_ioctl(int fd, unsigned long request, void *arg) {
   int ret;
+
   do {
     ret = ioctl(fd, request, arg);
   } while (ret == -1 && (errno == EINTR || errno == EAGAIN));
@@ -71,6 +72,7 @@ int _vt_session_drm_ioctl(int fd, unsigned long request, void *arg) {
 bool _vt_session_drm_card_is_kms(int32_t fd) {
   struct drm_mode_card_res res = {0};
   // If we can get DRM resoruces from the FD, it's a DRM card
+
   if (_vt_session_drm_ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) == 0)
     return true;
 
@@ -114,6 +116,7 @@ void _vt_session_seat_log_func(enum libseat_log_level level, const char *format,
 
 void _vt_session_seat_enable(struct libseat *seat, void *userdata) {
   (void)seat;
+
   if (!userdata)
     return;
   struct vt_session_t     *session = (struct vt_session_t *)userdata;
@@ -149,6 +152,7 @@ void _vt_session_seat_disable(struct libseat *seat, void *userdata) {
 int32_t _vt_session_seat_dispatch(int fd, uint32_t mask, void *data) {
   (void)fd;
   (void)mask;
+
   if (!data)
     return 0;
   struct vt_session_t     *session = data;
@@ -156,6 +160,7 @@ int32_t _vt_session_seat_dispatch(int fd, uint32_t mask, void *data) {
       BACKEND_DATA(session, struct vt_session_drm_t);
 
   int ret = libseat_dispatch(session_drm->seat, 0);
+
   if (ret < 0) {
     VT_ERROR(session->comp->log, "libseat_dispatch() failed: %s\n",
              strerror(errno));
@@ -167,10 +172,12 @@ int32_t _vt_session_seat_dispatch(int fd, uint32_t mask, void *data) {
 bool _vt_session_drm_card_valid(const char *sysname) {
   const char prefix[] = _VT_DRM_PRIMARY_MINOR_NAME;
   // Check if the sysname starts with "card" (_VT_DRM_PRIMARY_MINOR_NAME)
+
   if (strncmp(sysname, prefix, strlen(prefix)) != 0) {
     return false;
   }
   // Check if it's a primary card (card0-9)
+
   for (size_t i = strlen(prefix); sysname[i] != '\0'; i++) {
     if (sysname[i] < '0' || sysname[i] > '9') {
       return false;
@@ -185,6 +192,7 @@ _vt_session_drm_udev_enumerate_cards(struct vt_session_t *session) {
       BACKEND_DATA(session, struct vt_session_drm_t);
 
   struct udev_enumerate *enumerate = udev_enumerate_new(session_drm->udev);
+
   if (!enumerate) {
     VT_ERROR(session->comp->log, "Cannot enumerate DRM devices with udev.");
     return NULL;
@@ -216,6 +224,7 @@ _vt_session_drm_open_device_if_kms(struct vt_session_t *session,
       BACKEND_DATA(session, struct vt_session_drm_t);
 
   struct vt_device_t *dev = VT_ALLOC(session->comp, sizeof(*dev));
+
   if (!vt_session_open_device_drm(session, dev, path) ||
       !_vt_session_drm_card_is_kms(dev->fd)) {
     VT_TRACE(session->comp->log, "Not using non-KMS device '%s'.\n", path);
@@ -229,6 +238,7 @@ _vt_session_drm_open_device_if_kms(struct vt_session_t *session,
 int32_t _vt_session_drm_udev_dispatch(int fd, uint32_t mask, void *data) {
   (void)fd;
   (void)mask;
+
   if (!data)
     return 1;
   struct vt_session_t     *session = data;
@@ -237,6 +247,7 @@ int32_t _vt_session_drm_udev_dispatch(int fd, uint32_t mask, void *data) {
 
   struct udev_device *udev_dev =
       udev_monitor_receive_device(session_drm->udev_mon);
+
   if (!udev_dev)
     return 1;
 
@@ -252,9 +263,11 @@ int32_t _vt_session_drm_udev_dispatch(int fd, uint32_t mask, void *data) {
   }
 
   const char *seat = udev_device_get_property_value(udev_dev, "ID_SEAT");
+
   if (!seat) {
     seat = "seat0";
   }
+
   if (session_drm->seat_name[0] != '\0' &&
       strcmp(session_drm->seat_name, seat) != 0) {
     udev_device_unref(udev_dev);
@@ -268,6 +281,7 @@ int32_t _vt_session_drm_udev_dispatch(int fd, uint32_t mask, void *data) {
   } else if (strcmp(action, "change") == 0 || strcmp(action, "remove") == 0) {
     dev_t               devnum = udev_device_get_devnum(udev_dev);
     struct vt_device_t *dev;
+
     wl_list_for_each(dev, &session_drm->devices, link) {
       if (dev->dev != devnum) {
         continue;
@@ -336,11 +350,13 @@ bool vt_session_init_drm(struct vt_session_t *session) {
   wl_signal_init(&session_drm->ev_seat_disable);
 
   session_drm->seat = libseat_open_seat(&_seat_listener, session);
+
   if (!session_drm->seat) {
     VT_ERROR(session->comp->log, "Cannot open seat.");
     return false;
   }
   const char *seat_name = libseat_seat_name(session_drm->seat);
+
   if (seat_name == NULL) {
     VT_ERROR(session->comp->log, "Unable to get seat name");
     vt_session_terminate_drm(session);
@@ -367,6 +383,7 @@ bool vt_session_init_drm(struct vt_session_t *session) {
            session_drm->seat_name);
 
   session_drm->udev = udev_new();
+
   if (!session_drm->udev) {
     VT_ERROR(session->comp->log, "Cannot initialize udev.");
     vt_session_terminate_drm(session);
@@ -381,6 +398,7 @@ bool vt_session_init_drm(struct vt_session_t *session) {
   // drinking seed oils to this (edgy comment)
   session_drm->udev_mon =
       udev_monitor_new_from_netlink(session_drm->udev, "udev");
+
   if (!session_drm->udev_mon) {
     VT_ERROR(session->comp->log, "Cannot get udev monitor from netlink.");
     vt_session_terminate_drm(session);
@@ -416,10 +434,12 @@ bool vt_session_terminate_drm(struct vt_session_t *session) {
     }
     session_drm->seat = NULL;
   }
+
   if (session_drm->udev) {
     udev_unref(session_drm->udev);
     session_drm->udev = NULL;
   }
+
   if (session_drm->udev_mon) {
     udev_monitor_unref(session_drm->udev_mon);
     session_drm->udev_mon = NULL;
@@ -439,6 +459,7 @@ bool vt_session_open_device_drm(struct vt_session_t *session,
   snprintf(dev->path, sizeof(dev->path), "%s", path);
 
   int32_t device_fd, device_id;
+
   if ((device_id =
            libseat_open_device(session_drm->seat, dev->path, &device_fd)) < 0) {
     VT_ERROR(session->comp->log, "Cannot open device '%s'.\n", dev->path);
@@ -446,6 +467,7 @@ bool vt_session_open_device_drm(struct vt_session_t *session,
   }
 
   struct stat st;
+
   if (fstat(device_fd, &st) < 0) {
     VT_ERROR(session->comp->log, "Failed to stat device (FD: %i): %s'.\n",
              device_fd, strerror(errno));
@@ -506,6 +528,7 @@ void *vt_session_get_native_handle_drm(struct vt_session_t *session,
   if (!session || !dev)
     return NULL;
   drmDevice *device = NULL;
+
   if (drmGetDeviceFromDevId(dev->dev, 0, &device) != 0) {
     VT_ERROR(session->comp->log,
              "Failed to get native handle of device '%s': "
@@ -530,6 +553,7 @@ vt_session_get_native_handle_render_node(struct vt_session_t *session,
   if (!session || !handle)
     return NULL;
   drmDevice *native = (drmDevice *)handle;
+
   if (!(native->available_nodes & (1 << DRM_NODE_RENDER))) {
     return NULL;
   }
@@ -544,6 +568,7 @@ struct vt_device_t *vt_session_device_from_fd_drm(struct vt_session_t *session,
   struct vt_session_drm_t *session_drm =
       BACKEND_DATA(session, struct vt_session_drm_t);
   struct vt_device_t *dev;
+
   wl_list_for_each(dev, &session_drm->devices, link) {
     if (dev->fd != fd)
       continue;
@@ -570,6 +595,7 @@ uint32_t vt_session_enumerate_cards_drm(struct vt_session_t *session,
       BACKEND_DATA(session, struct vt_session_drm_t);
 
   struct udev_enumerate *enumerate;
+
   if (!(enumerate = _vt_session_drm_udev_enumerate_cards(session)))
     return false;
 
@@ -588,12 +614,14 @@ uint32_t vt_session_enumerate_cards_drm(struct vt_session_t *session,
 
     uint64_t start_time = vt_util_get_time_msec();
     int32_t  max_wait_time = 10000; // ms
+
     while (!handler.found) {
       if (wl_event_loop_dispatch(session->comp->wl.evloop, max_wait_time) < 0) {
         VT_ERROR(session->comp->log, "Failed to wait for a DRM card device.");
         return false;
       }
       uint64_t now = vt_util_get_time_msec();
+
       if (now >= start_time + max_wait_time)
         break;
       max_wait_time = (int32_t)(start_time + max_wait_time - now);
@@ -619,10 +647,12 @@ uint32_t vt_session_enumerate_cards_drm(struct vt_session_t *session,
     const char         *path = udev_list_entry_get_name(entry);
     struct udev_device *udev_dev =
         udev_device_new_from_syspath(session_drm->udev, path);
+
     if (!udev_dev)
       continue;
 
     const char *seat = udev_device_get_property_value(udev_dev, "ID_SEAT");
+
     if (!seat)
       seat = "seat0";
 
@@ -638,8 +668,10 @@ uint32_t vt_session_enumerate_cards_drm(struct vt_session_t *session,
     // when the system started). So we should prioritise it.
     struct udev_device *udev_dev_pci =
         udev_device_get_parent_with_subsystem_devtype(udev_dev, "pci", NULL);
+
     if (udev_dev_pci) {
       const char *id = udev_device_get_sysattr_value(udev_dev_pci, "boot_vga");
+
       if (id && strcmp(id, "1") == 0) {
         is_boot_vga = true;
       }
@@ -648,6 +680,7 @@ uint32_t vt_session_enumerate_cards_drm(struct vt_session_t *session,
     // Check if the device supports KMS and open it
     struct vt_device_t *dev = _vt_session_drm_open_device_if_kms(
         session, udev_device_get_devnode(udev_dev));
+
     if (!dev) {
       udev_device_unref(udev_dev);
       continue;

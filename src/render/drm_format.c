@@ -37,11 +37,13 @@ struct vt_drm_format_modifier_t *
 vt_drm_format_get_mod(struct vt_drm_format_t *fmt, uint64_t mod) {
   VT_PROFILE_SCOPE();
   /* 1. Validate input */
+
   if (!fmt)
     return NULL;
 
   /* 2. Search for matching modifier */
   struct vt_drm_format_modifier_t *it;
+
   wl_array_for_each(it, &fmt->mods) {
     if (it->mod == mod)
       return it;
@@ -55,10 +57,12 @@ vt_drm_format_add_mod(struct vt_drm_format_t *fmt, uint64_t mod) {
   assert(fmt);
 
   struct vt_drm_format_modifier_t *present = vt_drm_format_get_mod(fmt, mod);
+
   if (present)
     return present;
 
   struct vt_drm_format_modifier_t *add = wl_array_add(&fmt->mods, sizeof(*add));
+
   if (!add)
     return NULL;
 
@@ -81,8 +85,10 @@ bool vt_drm_format_add_mods(struct vt_drm_format_t *fmt,
   assert(fmt && mods);
 
   struct vt_drm_format_modifier_t *it;
+
   wl_array_for_each(it, mods) {
     struct vt_drm_format_modifier_t *mod = vt_drm_format_add_mod(fmt, it->mod);
+
     if (!mod)
       return false;
     mod->_egl_ext_only = it->_egl_ext_only;
@@ -122,6 +128,7 @@ vt_drm_format_array_push(struct wl_array              *formats,
   }
 
   struct vt_drm_format_t *candidate = wl_array_add(formats, sizeof(*candidate));
+
   if (!candidate)
     return NULL;
 
@@ -168,6 +175,7 @@ vt_drm_format_array_get_format(struct wl_array              *formats,
     return false;
 
   struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, formats) {
     if (fmt->format != find->format)
       continue;
@@ -180,11 +188,13 @@ vt_drm_format_array_get_format(struct wl_array              *formats,
 void vt_drm_format_array_free(struct wl_array *formats) {
   VT_PROFILE_SCOPE();
   /* 1. Validate input parameter */
+
   if (!formats)
     return;
 
   /* 2. Free modifiers in each stored format */
   struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, formats) { wl_array_release(&fmt->mods); }
 
   /* 3. Release the formats array */
@@ -197,6 +207,7 @@ static const struct vt_drm_format_t *
 _drm_format_array_find(const struct wl_array *formats, uint32_t format) {
   VT_PROFILE_SCOPE();
   const struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, formats) {
     if (fmt->format == format)
       return fmt;
@@ -208,6 +219,7 @@ static const struct vt_drm_format_modifier_t *
 _drm_format_find_mod(const struct vt_drm_format_t *fmt, uint64_t mod) {
   VT_PROFILE_SCOPE();
   const struct vt_drm_format_modifier_t *it;
+
   wl_array_for_each(it, &fmt->mods) {
     if (it->mod == mod)
       return it;
@@ -223,13 +235,16 @@ bool vt_drm_format_array_intersect(struct wl_array       *dst,
   wl_array_init(&out);
 
   const struct vt_drm_format_t *afmt;
+
   wl_array_for_each(afmt, a) {
     const struct vt_drm_format_t *bfmt =
         _drm_format_array_find(b, afmt->format);
+
     if (!bfmt)
       continue;
 
     struct vt_drm_format_t *ofmt = wl_array_add(&out, sizeof(*ofmt));
+
     if (ofmt == NULL) {
       vt_drm_format_array_free(&out);
       return false;
@@ -238,14 +253,17 @@ bool vt_drm_format_array_intersect(struct wl_array       *dst,
     vt_drm_format_init(ofmt, afmt->format);
 
     const struct vt_drm_format_modifier_t *amod;
+
     wl_array_for_each(amod, &afmt->mods) {
       const struct vt_drm_format_modifier_t *bmod =
           _drm_format_find_mod(bfmt, amod->mod);
+
       if (!bmod)
         continue;
 
       struct vt_drm_format_modifier_t *omod =
           vt_drm_format_add_mod(ofmt, amod->mod);
+
       if (omod == NULL) {
         vt_drm_format_array_free(&out);
         return false;
@@ -283,6 +301,7 @@ bool vt_drm_format_array_copy(struct wl_array       *dst,
   wl_array_init(&out);
 
   const struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, src) {
     if (!vt_drm_format_array_push(&out, fmt)) {
       vt_drm_format_array_free(&out);
@@ -326,6 +345,7 @@ bool vt_drm_format_array_union(struct wl_array *dst, const struct wl_array *a,
     }
 
     const struct vt_drm_format_modifier_t *mod;
+
     wl_array_for_each(mod, &fmt->mods) {
       struct vt_drm_format_modifier_t *omod =
           vt_drm_format_get_mod(ofmt, mod->mod);
@@ -340,6 +360,7 @@ bool vt_drm_format_array_union(struct wl_array *dst, const struct wl_array *a,
       }
 
       omod = vt_drm_format_add_mod(ofmt, mod->mod);
+
       if (!omod) {
         vt_drm_format_array_free(&out);
         return false;

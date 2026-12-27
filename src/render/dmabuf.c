@@ -54,6 +54,7 @@ void vt_dmabuf_feedback_fini(struct vt_dmabuf_feedback_t *feedback) {
 
   if (feedback->tranches.size > 0) {
     struct vt_dmabuf_tranche_t *tranche;
+
     wl_array_for_each(tranche, &feedback->tranches) {
       vt_drm_format_array_free(&tranche->formats);
     }
@@ -72,6 +73,7 @@ vt_dmabuf_feedback_add_tranche(struct vt_dmabuf_feedback_t   *feedback,
   assert(feedback && target_device);
   struct vt_dmabuf_tranche_t *tranche =
       wl_array_add(&feedback->tranches, sizeof(*tranche));
+
   if (!tranche)
     return NULL;
 

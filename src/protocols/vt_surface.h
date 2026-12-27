@@ -22,9 +22,9 @@
 
 #pragma once
 
+#include <pixman.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <pixman.h>
 
 struct vt_surface_t;
 struct vt_output_t;
@@ -32,11 +32,12 @@ struct vt_window_t;
 struct wl_resource;
 
 void vt_proto_vt_surface_subscribe(struct wl_resource *owner, uint32_t id,
-                                  struct vt_window_t *window);
+                                   int version, struct vt_window_t *window);
 void vt_proto_vt_surface_close(struct vt_window_t *window,
-                              struct wl_resource *owner);
+                               struct wl_resource *owner);
 void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels,
                                 bool refresh, pixman_region32_t *damage);
 /* A null region resumes unfiltered delivery when an output leaves tracking. */
-bool vt_proto_vt_surface_flush(struct vt_output_t *output, pixman_region32_t *damage);
+bool vt_proto_vt_surface_flush(struct vt_output_t *output,
+                               pixman_region32_t  *damage);
 void vt_proto_vt_surface_frame(struct vt_output_t *output, uint32_t time);

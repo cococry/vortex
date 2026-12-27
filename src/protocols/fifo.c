@@ -37,15 +37,17 @@ static void _fifo_unbind(struct wl_resource *res);
 
 static struct vt_surface_t *_fifo_get_surface(struct wl_resource *res);
 
-static void _fifo_set_barrier(struct wl_client *client, struct wl_resource *res);
+static void _fifo_set_barrier(struct wl_client   *client,
+                              struct wl_resource *res);
 
-static void _fifo_wait_barrier(struct wl_client *client, struct wl_resource *res);
+static void _fifo_wait_barrier(struct wl_client   *client,
+                               struct wl_resource *res);
 
 static void _fifo_get(struct wl_client *client, struct wl_resource *res,
-                       uint32_t id, struct wl_resource *surface);
+                      uint32_t id, struct wl_resource *surface);
 
 static void _fifo_bind(struct wl_client *client, void *data, uint32_t version,
-                        uint32_t id);
+                       uint32_t id);
 
 static void _fifo_clear_barrier(struct vt_surface_t *surf);
 
@@ -69,12 +71,14 @@ static void _fifo_destroy(struct wl_client *client, struct wl_resource *res) {
 
 static void _fifo_unbind(struct wl_resource *res) {
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (surf)
     surf->fifo.res = NULL;
 }
 
 static struct vt_surface_t *_fifo_get_surface(struct wl_resource *res) {
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (!surf)
     wl_resource_post_error(res, WP_FIFO_V1_ERROR_SURFACE_DESTROYED,
                            "fifo surface has been destroyed");
@@ -82,31 +86,37 @@ static struct vt_surface_t *_fifo_get_surface(struct wl_resource *res) {
   return surf;
 }
 
-static void _fifo_set_barrier(struct wl_client *client, struct wl_resource *res) {
+static void _fifo_set_barrier(struct wl_client   *client,
+                              struct wl_resource *res) {
   (void)client;
   struct vt_surface_t *surf = _fifo_get_surface(res);
+
   if (surf)
     surf->pending.fifo_set_barrier = true;
 }
 
-static void _fifo_wait_barrier(struct wl_client *client, struct wl_resource *res) {
+static void _fifo_wait_barrier(struct wl_client   *client,
+                               struct wl_resource *res) {
   (void)client;
   struct vt_surface_t *surf = _fifo_get_surface(res);
+
   if (surf)
     surf->pending.fifo_wait_barrier = true;
 }
 
 static void _fifo_get(struct wl_client *client, struct wl_resource *res,
-                       uint32_t id, struct wl_resource *surface) {
+                      uint32_t id, struct wl_resource *surface) {
   struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+
   if (surf && surf->fifo.res) {
     wl_resource_post_error(res, WP_FIFO_MANAGER_V1_ERROR_ALREADY_EXISTS,
                            "surface already has a fifo object");
     return;
   }
 
-  struct wl_resource *fifo =
-      wl_resource_create(client, &wp_fifo_v1_interface, wl_resource_get_version(res), id);
+  struct wl_resource *fifo = wl_resource_create(
+      client, &wp_fifo_v1_interface, wl_resource_get_version(res), id);
+
   if (!fifo) {
     wl_resource_post_no_memory(res);
     return;
@@ -119,10 +129,11 @@ static void _fifo_get(struct wl_client *client, struct wl_resource *res,
 }
 
 static void _fifo_bind(struct wl_client *client, void *data, uint32_t version,
-                        uint32_t id) {
+                       uint32_t id) {
   (void)data;
-  struct wl_resource *res = wl_resource_create(
-      client, &wp_fifo_manager_v1_interface, version, id);
+  struct wl_resource *res =
+      wl_resource_create(client, &wp_fifo_manager_v1_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -157,18 +168,22 @@ void vt_proto_fifo_apply(struct vt_surface_t *surf) {
   if (!surf->scene_node || !vt_surface_effectively_mapped(surf))
     return;
 
-  struct vt_output_t *output = vt_scene_node_primary_output(surf->comp, surf->scene_node);
+  struct vt_output_t *output =
+      vt_scene_node_primary_output(surf->comp, surf->scene_node);
+
   if (!output || !output->proto.global)
     return;
 
   if (!surf->fifo.fallback) {
     surf->fifo.fallback =
         wl_event_loop_add_timer(surf->comp->wl.evloop, _fifo_fallback, surf);
+
     if (!surf->fifo.fallback)
       return;
   }
 
-  if (wl_event_source_timer_update(surf->fifo.fallback, FIFO_FALLBACK_DELAY_MS) < 0) {
+  if (wl_event_source_timer_update(surf->fifo.fallback,
+                                   FIFO_FALLBACK_DELAY_MS) < 0) {
     _fifo_clear_barrier(surf);
     return;
   }
@@ -176,8 +191,10 @@ void vt_proto_fifo_apply(struct vt_surface_t *surf) {
   wl_list_remove(&surf->fifo.link);
   wl_list_insert(&output->fifo_pending, &surf->fifo.link);
 
-  if (!output->needs_repaint && !vt_scene_surface_occluded_on_output(surf, output)) {
-    const struct vt_box_t *box = vt_scene_node_get_global_bounds(surf->scene_node);
+  if (!output->needs_repaint &&
+      !vt_scene_surface_occluded_on_output(surf, output)) {
+    const struct vt_box_t *box =
+        vt_scene_node_get_global_bounds(surf->scene_node);
     int32_t x = VT_MAX(box->x, output->x) - output->x;
     int32_t y = VT_MAX(box->y, output->y) - output->y;
     vt_output_damage_logical(output, (struct vt_box_t){x, y, 1, 1});

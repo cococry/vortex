@@ -31,9 +31,9 @@
 #include "src/protocols/presentation.h"
 #include "src/protocols/surface_outputs.h"
 #include "src/protocols/surface_release.h"
+#include "src/protocols/vt_surface.h"
 #include "src/protocols/wl_data_device.h"
 #include "src/protocols/wl_subcompositor.h"
-#include "src/protocols/vt_surface.h"
 #include <string.h>
 #include <wayland-server-protocol.h>
 #include <wayland-util.h>
@@ -76,13 +76,15 @@ bool vt_surface_init(struct vt_surface_t *surf) {
 
 void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
   VT_PROFILE_SCOPE();
+
   if (!surf || !surf->comp || surf->mapped == mapped)
     return;
 
-  bool damage_scene = surf->scene_node &&
-                      !vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR) &&
-                      !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_BACKGROUND) &&
-                      !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_SHELL_OUTPUT);
+  bool damage_scene =
+      surf->scene_node && !vt_surface_has_role(surf, VT_SURFACE_ROLE_CURSOR) &&
+      !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_BACKGROUND) &&
+      !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_SHELL_OUTPUT);
+
   if (damage_scene && vt_surface_effectively_mapped(surf))
     vt_scene_node_damage_whole(surf->comp, surf->scene_node);
   surf->mapped = mapped;
@@ -91,6 +93,7 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
 
   struct vt_window_manager_t *wm = &surf->comp->wm;
   /* clear references while the surface still has its role */
+
   if (!mapped) {
     if (surf->comp->seat)
       vt_proto_wl_data_device_surface_unavailable(surf->comp->seat, surf);
@@ -105,6 +108,7 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
   if (!mapped)
     vt_proto_vt_surface_update(surf, false, true, NULL);
   vt_window_manager_repick_pointer(wm);
+
   if (damage_scene && vt_surface_effectively_mapped(surf))
     vt_scene_node_damage_whole(surf->comp, surf->scene_node);
 }
@@ -112,11 +116,12 @@ void vt_surface_set_mapped(struct vt_surface_t *surf, bool mapped) {
 bool vt_surface_apply_buffer_use(struct vt_surface_t    *surf,
                                  struct vt_buffer_use_t *new_use) {
   VT_PROFILE_SCOPE();
+
   if (!surf)
     return false;
 
   struct vt_buffer_use_t *old = surf->current_buf_use;
-  bool visibility_changed =
+  bool                    visibility_changed =
       !vt_buffer_scanout_layout_equal(old ? old->buf : NULL,
                                       new_use ? new_use->buf : NULL) ||
       (old && old->release && vt_buffer_release_needs_fence(old->release)) !=
@@ -124,6 +129,7 @@ bool vt_surface_apply_buffer_use(struct vt_surface_t    *surf,
            vt_buffer_release_needs_fence(new_use->release));
 
   surf->current_buf_use = new_use;
+
   if (visibility_changed)
     vt_scene_invalidate_visibility(surf->comp);
 
@@ -137,6 +143,7 @@ bool vt_surface_apply_buffer_use(struct vt_surface_t    *surf,
 void vt_surface_apply_pending_frame_callbacks(
     struct vt_surface_t *surf, struct vt_surface_state_pending_t *state) {
   VT_PROFILE_SCOPE();
+
   if (wl_list_empty(&state->frame_callbacks))
     return;
 
@@ -147,6 +154,7 @@ void vt_surface_apply_pending_frame_callbacks(
 
 void vt_surface_pending_state_init(struct vt_surface_state_pending_t *state) {
   VT_PROFILE_SCOPE();
+
   if (!state)
     return;
 
@@ -166,6 +174,7 @@ void vt_surface_pending_state_init(struct vt_surface_state_pending_t *state) {
 void vt_surface_pending_state_defaults(
     struct vt_surface_state_pending_t *state) {
   VT_PROFILE_SCOPE();
+
   if (!state)
     return;
 
@@ -178,6 +187,7 @@ void vt_surface_pending_state_defaults(
 
 void vt_surface_applied_state_init(struct vt_surface_state_applied_t *state) {
   VT_PROFILE_SCOPE();
+
   if (!state)
     return;
 
@@ -204,6 +214,7 @@ void vt_surface_applied_state_defaults(
 void vt_surface_pending_state_move(struct vt_surface_state_pending_t *dst,
                                    struct vt_surface_state_pending_t *src) {
   VT_PROFILE_SCOPE();
+
   if (!dst || !src || dst == src)
     return;
 
@@ -254,7 +265,8 @@ void vt_surface_pending_state_move(struct vt_surface_state_pending_t *dst,
   wl_list_init(&src->frame_callbacks);
   wl_list_insert_list(&dst->release_callbacks, &src->release_callbacks);
   wl_list_init(&src->release_callbacks);
-  wl_list_insert_list(&dst->presentation_feedbacks, &src->presentation_feedbacks);
+  wl_list_insert_list(&dst->presentation_feedbacks,
+                      &src->presentation_feedbacks);
   wl_list_init(&src->presentation_feedbacks);
 
   src->input_region_changed = false;
@@ -281,11 +293,13 @@ void vt_surface_pending_state_move(struct vt_surface_state_pending_t *dst,
 
 void vt_surface_pending_state_fini(struct vt_surface_state_pending_t *state) {
   VT_PROFILE_SCOPE();
+
   if (!state)
     return;
 
   if (state->buf)
     vt_buffer_unref(&state->buf);
+
   if (state->buffer_release)
     vt_buffer_release_unref(&state->buffer_release);
 
@@ -293,6 +307,7 @@ void vt_surface_pending_state_fini(struct vt_surface_state_pending_t *state) {
   vt_proto_presentation_discard(&state->presentation_feedbacks);
 
   struct vt_surface_frame_callback_t *frame_cb, *frame_tmp;
+
   wl_list_for_each_safe(frame_cb, frame_tmp, &state->frame_callbacks, link) {
 
     if (frame_cb->res)
@@ -318,6 +333,7 @@ void vt_surface_applied_state_fini(struct vt_surface_state_applied_t *state) {
 
 bool vt_surface_validate_commit(struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
+
   if (!surf)
     return false;
 
@@ -327,6 +343,7 @@ bool vt_surface_validate_commit(struct vt_surface_t *surf) {
   }
 
   const struct vt_surface_addon_t *it;
+
   wl_list_for_each(it, &surf->addons, link) {
     if (it->impl.validate_commit) {
       if (!it->impl.validate_commit(surf)) {
@@ -340,6 +357,7 @@ bool vt_surface_validate_commit(struct vt_surface_t *surf) {
 
 bool vt_surface_effectively_synchronized(struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
+
   if (!surf)
     return false;
 
@@ -363,6 +381,7 @@ bool vt_surface_effectively_synchronized(struct vt_surface_t *surf) {
 
 bool vt_surface_effectively_mapped(struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
+
   if (!surf || !surf->mapped)
     return false;
 
@@ -381,15 +400,18 @@ bool vt_surface_effectively_mapped(struct vt_surface_t *surf) {
   if (surf->scene_node && surf->scene_node->hidden)
     return false;
 
-  return !vt_surface_has_role(surf, VT_SURFACE_ROLE_DRAG_ICON) || surf->role.data;
+  return !vt_surface_has_role(surf, VT_SURFACE_ROLE_DRAG_ICON) ||
+         surf->role.data;
 }
 
 static bool _content_update_enqueue(struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
+
   if (!cu || !cu->surf || cu->queued)
     return false;
 
   struct vt_surface_t *surf = cu->surf;
+
   if (!wl_list_empty(&surf->content_updates)) {
     struct vt_content_update_t *prev =
         wl_container_of(surf->content_updates.prev, prev, queue_link);
@@ -408,6 +430,7 @@ static bool _content_update_enqueue(struct vt_content_update_t *cu) {
 static bool
 _content_update_add_child_dependencies(struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
+
   if (!cu || !cu->surf)
     return false;
 
@@ -437,11 +460,13 @@ _content_update_add_child_dependencies(struct vt_content_update_t *cu) {
 
 bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
+
   if (!surf)
     return false;
 
   uint32_t buffer_width = surf->committed_buffer_width;
   uint32_t buffer_height = surf->committed_buffer_height;
+
   if (surf->pending.buffer_attached) {
     struct vt_buffer_t *buffer = surf->pending.buf;
     buffer_width = buffer ? buffer->width : 0;
@@ -449,6 +474,7 @@ bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
   }
 
   int32_t width, height;
+
   if (!vt_proto_viewporter_compute_size(surf, buffer_width, buffer_height,
                                         &width, &height))
     return false;
@@ -477,6 +503,7 @@ bool vt_surface_emit_content_update(struct vt_surface_t *surf) {
 
   /* Addons capture */
   struct vt_surface_addon_t *it;
+
   wl_list_for_each(it, &surf->addons, link) {
     if (it->impl.commit && !it->impl.commit(surf, cu)) {
       VT_ERROR(surf->comp->log,
@@ -544,10 +571,12 @@ fail:
 
 struct vt_content_update_t *vt_surface_last_scu(struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
+
   if (!surf)
     return NULL;
 
   struct vt_content_update_t *cu;
+
   wl_list_for_each_reverse(cu, &surf->content_updates, queue_link) {
     if (cu->type == VT_CU_SYNC) {
       return cu;
@@ -559,6 +588,7 @@ struct vt_content_update_t *vt_surface_last_scu(struct vt_surface_t *surf) {
 void vt_surface_set_pending_buffer_release(
     struct vt_surface_t *surf, struct vt_buffer_release_t *release) {
   VT_PROFILE_SCOPE();
+
   if (!surf)
     return;
 
@@ -568,10 +598,12 @@ void vt_surface_set_pending_buffer_release(
 void vt_surface_frame_done(struct vt_surface_t *surf,
                            uint32_t             frame_time_msec) {
   VT_PROFILE_SCOPE();
+
   if (!surf)
     return;
 
   struct vt_surface_frame_callback_t *cb, *tmp;
+
   wl_list_for_each_safe(cb, tmp, &surf->frame_callbacks, link) {
     wl_callback_send_done(cb->res, frame_time_msec);
 
@@ -588,9 +620,10 @@ bool vt_surface_has_buffer_mapping(const struct vt_surface_t *surf) {
          surf->applied.buffer_transform != WL_OUTPUT_TRANSFORM_NORMAL;
 }
 
-void vt_surface_source_pixels(const struct vt_surface_t *surf,
-                              double *x, double *y, double *width, double *height) {
+void vt_surface_source_pixels(const struct vt_surface_t *surf, double *x,
+                              double *y, double *width, double *height) {
   const struct vt_viewport_t *viewport = &surf->applied.viewport;
+
   if (viewport->width) {
     double scale = surf->applied.buffer_scale / 256.0;
     *x = viewport->x * scale;
@@ -599,7 +632,7 @@ void vt_surface_source_pixels(const struct vt_surface_t *surf,
     *height = viewport->height * scale;
   } else {
     const struct vt_buffer_t *buffer = vt_surface_get_buffer(surf);
-    bool swapped = surf->applied.buffer_transform & 1;
+    bool                      swapped = surf->applied.buffer_transform & 1;
     *x = *y = 0;
     *width = swapped ? buffer->height : buffer->width;
     *height = swapped ? buffer->width : buffer->height;
@@ -607,11 +640,11 @@ void vt_surface_source_pixels(const struct vt_surface_t *surf,
 }
 
 void vt_surface_buffer_rect(const struct vt_surface_t *surf,
-                             const struct vt_box_t *src, double coords[4]) {
+                            const struct vt_box_t *src, double coords[4]) {
   const int32_t width = surf->applied.width, height = surf->applied.height;
-  uint32_t transform = surf->applied.buffer_transform;
+  uint32_t      transform = surf->applied.buffer_transform;
   const struct vt_buffer_t *buffer = vt_surface_get_buffer(surf);
-  double vx, vy, vw, vh;
+  double                    vx, vy, vw, vh;
   vt_surface_source_pixels(surf, &vx, &vy, &vw, &vh);
   double x[2] = {vx + src->x * (vw / width),
                  vx + (src->x + src->width) * (vw / width)};
@@ -620,6 +653,7 @@ void vt_surface_buffer_rect(const struct vt_surface_t *surf,
 
   for (int i = 0; i < 2; i++) {
     double bx = x[i], by = y[i];
+
     if (transform & WL_OUTPUT_TRANSFORM_FLIPPED)
       bx = ((transform & 1) ? buffer->height : buffer->width) - bx;
 
@@ -645,10 +679,12 @@ void vt_surface_buffer_rect(const struct vt_surface_t *surf,
 }
 
 bool vt_surface_texture_uv(const struct vt_surface_t *surf,
-                            const struct vt_box_t *src, float uv[4]) {
+                           const struct vt_box_t *src, float uv[4]) {
   const int32_t width = surf->applied.width, height = surf->applied.height;
-  uint32_t transform = surf->applied.buffer_transform;
-  if (!surf->applied.viewport.width && transform == WL_OUTPUT_TRANSFORM_NORMAL) {
+  uint32_t      transform = surf->applied.buffer_transform;
+
+  if (!surf->applied.viewport.width &&
+      transform == WL_OUTPUT_TRANSFORM_NORMAL) {
     uv[0] = (float)src->x / width;
     uv[1] = (float)src->y / height;
     uv[2] = (float)(src->x + src->width) / width;
@@ -657,7 +693,7 @@ bool vt_surface_texture_uv(const struct vt_surface_t *surf,
   }
 
   const struct vt_buffer_t *buffer = vt_surface_get_buffer(surf);
-  double coords[4];
+  double                    coords[4];
   vt_surface_buffer_rect(surf, src, coords);
   uv[0] = coords[0] / buffer->width;
   uv[1] = coords[1] / buffer->height;
@@ -703,6 +739,7 @@ bool vt_surface_has_role(struct vt_surface_t        *surf,
 
 struct vt_buffer_t *vt_surface_get_buffer(const struct vt_surface_t *surf) {
   VT_PROFILE_SCOPE();
+
   if (!surf)
     return NULL;
   return surf->current_buf_use ? surf->current_buf_use->buf : NULL;

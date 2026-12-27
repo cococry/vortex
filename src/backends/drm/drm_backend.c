@@ -62,10 +62,6 @@
 #include "core/util.h"
 #include "input/wl_seat.h"
 #include "protocols/linux_dmabuf.h"
-#include "src/protocols/content_type.h"
-#include "src/protocols/presentation.h"
-#include "src/protocols/fifo.h"
-#include "src/protocols/session_lock.h"
 #include "protocols/linux_drm_syncobj.h"
 #include "protocols/linux_explicit_sync.h"
 #include "protocols/wl_output.h"
@@ -74,6 +70,10 @@
 #include "render/dmabuf.h"
 #include "render/dmabuf_attr.h"
 #include "render/drm_format.h"
+#include "src/protocols/content_type.h"
+#include "src/protocols/fifo.h"
+#include "src/protocols/presentation.h"
+#include "src/protocols/session_lock.h"
 
 #include "atomic.h"
 #include "cursor.h"
@@ -108,8 +108,8 @@ _drm_invalidate_device_layer_plans(struct vt_drm_backend_state_t *drm);
 static void
 _drm_update_layer_plan_output(struct vt_drm_output_state_t *drm_output);
 static bool
-_drm_layer_scanout_blocked(struct vt_drm_output_state_t          *output,
-                           const struct vt_output_layer_state_t *layer);
+            _drm_layer_scanout_blocked(struct vt_drm_output_state_t         *output,
+                                       const struct vt_output_layer_state_t *layer);
 static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
                                      struct vt_output_t             *output,
                                      struct vt_output_layer_state_t *layers,
@@ -172,9 +172,11 @@ _drm_handle_cursor_commit_for_device(struct vt_drm_backend_state_t *drm,
 
 static uint32_t _drm_mode_refresh_ns(const drmModeModeInfo *mode);
 
-static const drmModeModeInfo *_drm_pick_output_mode(const drmModeConnector *conn);
+static const drmModeModeInfo *
+_drm_pick_output_mode(const drmModeConnector *conn);
 
-static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output);
+static uint32_t
+_drm_frame_content_type(struct vt_drm_output_state_t *drm_output);
 
 static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output);
 
@@ -221,6 +223,7 @@ static uint32_t _drm_mode_refresh_ns(const drmModeModeInfo *mode) {
     return 0;
 
   double interval = 1000000.0 * mode->htotal * mode->vtotal / mode->clock;
+
   if (mode->flags & DRM_MODE_FLAG_INTERLACE)
     interval *= 0.5;
 
@@ -233,11 +236,13 @@ static uint32_t _drm_mode_refresh_ns(const drmModeModeInfo *mode) {
   return interval < UINT32_MAX - 0.5 ? (uint32_t)(interval + 0.5) : 0;
 }
 
-static const drmModeModeInfo *_drm_pick_output_mode(const drmModeConnector *conn) {
+static const drmModeModeInfo *
+_drm_pick_output_mode(const drmModeConnector *conn) {
   if (conn->count_modes <= 0)
     return NULL;
 
   const drmModeModeInfo *preferred = &conn->modes[0];
+
   for (int i = 0; i < conn->count_modes; i++) {
     if (conn->modes[i].type & DRM_MODE_TYPE_PREFERRED) {
       preferred = &conn->modes[i];
@@ -250,14 +255,17 @@ static const drmModeModeInfo *_drm_pick_output_mode(const drmModeConnector *conn
 
   /* keep the preferred resolution and look for the fastest timing */
   const drmModeModeInfo *selected = preferred;
-  uint32_t              interval = _drm_mode_refresh_ns(selected);
+  uint32_t               interval = _drm_mode_refresh_ns(selected);
+
   for (int i = 0; i < conn->count_modes; i++) {
     const drmModeModeInfo *mode = &conn->modes[i];
+
     if (mode->hdisplay != preferred->hdisplay ||
         mode->vdisplay != preferred->vdisplay)
       continue;
 
     uint32_t candidate_interval = _drm_mode_refresh_ns(mode);
+
     if (candidate_interval && (!interval || candidate_interval < interval)) {
       selected = mode;
       interval = candidate_interval;
@@ -267,15 +275,18 @@ static const drmModeModeInfo *_drm_pick_output_mode(const drmModeConnector *conn
   return selected;
 }
 
-static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output) {
+static uint32_t
+_drm_frame_content_type(struct vt_drm_output_state_t *drm_output) {
   struct vt_output_t *output = drm_output->base;
-  struct vt_scene_t *scene = output->backend->comp->scene;
+  struct vt_scene_t  *scene = output->backend->comp->scene;
+
   if (!scene || !scene->n_layers)
     return DRM_MODE_CONTENT_TYPE_NO_DATA;
 
   /* the connector hint applies to the whole display */
   struct vt_output_layer_state_t *layer = &scene->layers[scene->n_layers - 1];
-  struct vt_surface_t *surf = layer->surface;
+  struct vt_surface_t            *surf = layer->surface;
+
   if (!surf || layer->dst.x || layer->dst.y ||
       layer->dst.width != (int32_t)output->width ||
       layer->dst.height != (int32_t)output->height ||
@@ -284,6 +295,7 @@ static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output
     return DRM_MODE_CONTENT_TYPE_NO_DATA;
 
   const struct vt_xdg_surface_t *xdg = surf->role.data;
+
   if (!xdg || !xdg->toplevel || !xdg->toplevel->applied_fullscreen)
     return DRM_MODE_CONTENT_TYPE_NO_DATA;
 
@@ -299,8 +311,10 @@ static uint32_t _drm_frame_content_type(struct vt_drm_output_state_t *drm_output
   }
 }
 
-static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output) {
+static bool
+_drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output) {
   struct vt_output_t *output = drm_output->base;
+
   if (!drm_output->drm_backend->caps[VT_DRM_CAP_TEARING_PAGE_FLIPS] ||
       drm_output->needs_modeset || output->cursor_dirty ||
       !wl_list_empty(&output->fifo_pending) ||
@@ -309,6 +323,7 @@ static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output) 
 
   /* keep async flips to a single fullscreen client buffer */
   struct vt_drm_layer_state_t *layer = drm_output->pending_layers.data;
+
   if (layer->role != VT_DRM_LAYER_DIRECT || !layer->surface ||
       !layer->surface->applied.tearing_async || layer->dst.x || layer->dst.y ||
       layer->dst.width != (int32_t)output->width ||
@@ -323,6 +338,7 @@ static bool _drm_frame_allows_tearing(struct vt_drm_output_state_t *drm_output) 
 static const char *_drm_probe_fence_state(int fd, struct sync_file_info *info) {
   if (fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, info) != 0)
     return "unavailable";
+
   if (info->status < 0)
     return "error";
   return info->status > 0 ? "ready" : "pending";
@@ -330,6 +346,7 @@ static const char *_drm_probe_fence_state(int fd, struct sync_file_info *info) {
 
 static void _drm_finish_flip_probe(struct vt_drm_output_state_t *output) {
   wl_event_source_timer_update(output->flip_probe_timer, 0);
+
   if (output->flip_probe_writer_fd >= 0) {
     close(output->flip_probe_writer_fd);
     output->flip_probe_writer_fd = -1;
@@ -345,6 +362,7 @@ static int _drm_probe_pending_flip(void *data) {
 
   wl_array_for_each(layer, &output->pending_layers) {
     struct gbm_bo *bo = layer->fb._gbm_bo;
+
     if (!layer->fb._gbm_surface || !bo)
       continue;
 
@@ -352,8 +370,10 @@ static int _drm_probe_pending_flip(void *data) {
      * even after the DMA-BUF reservation stops reporting that fence. */
     if (output->flip_probe_writer_fd < 0) {
       int fd = gbm_bo_get_fd_for_plane(bo, 0);
+
       if (fd >= 0) {
         struct dma_buf_export_sync_file snapshot = {.flags = DMA_BUF_SYNC_READ};
+
         if (ioctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &snapshot) == 0)
           output->flip_probe_writer_fd = snapshot.fd;
 
@@ -386,6 +406,7 @@ static int _drm_probe_pending_flip(void *data) {
 static void
 _drm_invalidate_device_layer_plans(struct vt_drm_backend_state_t *drm) {
   struct vt_output_t *output;
+
   wl_list_for_each(output, &drm->outputs, link_local) {
     vt_output_invalidate_layer_plan(output);
   }
@@ -394,6 +415,7 @@ _drm_invalidate_device_layer_plans(struct vt_drm_backend_state_t *drm) {
 static void
 _drm_invalidate_device_scanout_formats(struct vt_drm_backend_state_t *drm) {
   struct vt_output_t *output;
+
   wl_list_for_each(output, &drm->outputs, link_local) {
     if (output->user_data)
       _drm_invalidate_scanout_formats(
@@ -428,13 +450,13 @@ _drm_update_layer_plan_output(struct vt_drm_output_state_t *drm_output) {
 }
 
 static bool
-_drm_layer_scanout_blocked(struct vt_drm_output_state_t          *output,
+_drm_layer_scanout_blocked(struct vt_drm_output_state_t         *output,
                            const struct vt_output_layer_state_t *layer) {
   struct vt_surface_t    *surface = layer->surface;
   struct vt_buffer_use_t *use = layer->use;
-  const struct vt_box_t *src = &layer->src;
-  return !use->buf->impl->get_dmabuf ||
-         src->x < 0 || src->y < 0 || src->width <= 0 || src->height <= 0 ||
+  const struct vt_box_t  *src = &layer->src;
+  return !use->buf->impl->get_dmabuf || src->x < 0 || src->y < 0 ||
+         src->width <= 0 || src->height <= 0 ||
          (int64_t)src->x + src->width > use->buf->width ||
          (int64_t)src->y + src->height > use->buf->height ||
          output->force_composition || output->drm_backend->no_direct_scanout ||
@@ -445,13 +467,14 @@ _drm_layer_scanout_blocked(struct vt_drm_output_state_t          *output,
           !output->crtc->props[VT_DRM_CRTC_OUT_FENCE_PTR]);
 }
 
-static bool _drm_boxes_overlap(const struct vt_box_t *a, const struct vt_box_t *b) {
+static bool _drm_boxes_overlap(const struct vt_box_t *a,
+                               const struct vt_box_t *b) {
   return a->x < (int64_t)b->x + b->width && b->x < (int64_t)a->x + a->width &&
          a->y < (int64_t)b->y + b->height && b->y < (int64_t)a->y + a->height;
 }
 
 static bool _drm_fits_output(const struct vt_output_t *output,
-                             const struct vt_box_t *dst) {
+                             const struct vt_box_t    *dst) {
   return dst->x >= 0 && dst->y >= 0 && dst->width > 0 && dst->height > 0 &&
          (int64_t)dst->x + dst->width <= output->width &&
          (int64_t)dst->y + dst->height <= output->height;
@@ -460,19 +483,22 @@ static bool _drm_fits_output(const struct vt_output_t *output,
 /* GPU-only layers share one plane. Only a new stacking constraint between
  * that plane and a direct layer can make a different allocation necessary. */
 static bool _drm_stack_compatible(const struct vt_drm_layer_plan_t *plan,
-                                  struct wl_array *frames) {
+                                  struct wl_array                  *frames) {
   struct vt_drm_layer_state_t *frame;
+
   wl_array_for_each(frame, frames) {
     if (frame->role != VT_DRM_LAYER_DIRECT)
       continue;
 
     const struct vt_drm_layer_plan_t *previous = &plan[frame->plan_index];
-    struct vt_drm_layer_state_t *other;
+    struct vt_drm_layer_state_t      *other;
+
     wl_array_for_each(other, frames) {
       if (other->role == VT_DRM_LAYER_COMPOSITED) {
         bool already_overlapped = other->zpos < frame->zpos
                                       ? previous->composition_below
                                       : previous->composition_above;
+
         if (!already_overlapped && _drm_boxes_overlap(&frame->dst, &other->dst))
           return false;
         continue;
@@ -519,7 +545,8 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
   struct vt_drm_layer_plan_t *plan = drm_output->layer_plan.data;
   size_t plan_count = drm_output->layer_plan.size / sizeof(*plan);
   size_t next = 0;
-  bool needs_compositing = layer_count == 0;
+  bool   needs_compositing = layer_count == 0;
+
   for (size_t i = 0; i < layer_count; i++) {
     struct vt_output_layer_state_t *layer = &layers[i];
     struct vt_buffer_use_t         *use = layer->use;
@@ -527,6 +554,7 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
                          use == output->background.node->use;
 
     layer->accepted = false;
+
     if (!use || !use->buf ||
         vt_surface_has_role(layer->surface, VT_SURFACE_ROLE_CURSOR)) {
       needs_compositing = true;
@@ -535,6 +563,7 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
 
     struct vt_drm_layer_state_t *frame =
         wl_array_add(&drm_output->frame_layers, sizeof(*frame));
+
     if (!frame)
       goto miss;
 
@@ -551,6 +580,7 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
     /* Match only framebuffer candidates. SHM can move, appear or disappear
      * between them without changing the set of available planes. */
     bool changed = false;
+
     if (_drm_layer_scanout_blocked(drm_output, layer) ||
         !_drm_layer_format_eligible(drm_output, use->buf, i, &changed) ||
         !_drm_scanout_fence_ready(layer->surface, use)) {
@@ -562,17 +592,18 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
       goto miss;
     frame->plan_index = next;
     const struct vt_drm_layer_plan_t *entry = &plan[next++];
+
     if (entry->is_background != is_background ||
         memcmp(&entry->src, &layer->src, sizeof(layer->src)) != 0 ||
         entry->dst.width != layer->dst.width ||
         entry->dst.height != layer->dst.height)
       goto miss;
 
-    frame->position_changed = entry->dst.x != layer->dst.x ||
-                              entry->dst.y != layer->dst.y;
-    if (frame->position_changed &&
-        (!_drm_fits_output(output, &entry->dst) ||
-         !_drm_fits_output(output, &layer->dst)))
+    frame->position_changed =
+        entry->dst.x != layer->dst.x || entry->dst.y != layer->dst.y;
+
+    if (frame->position_changed && (!_drm_fits_output(output, &entry->dst) ||
+                                    !_drm_fits_output(output, &layer->dst)))
       goto miss;
 
     frame->liftoff_layer = entry->liftoff_layer;
@@ -599,24 +630,28 @@ static bool _drm_reuse_output_layers(struct vt_backend_t            *backend,
     }
 
     frame->has_fb = true;
-    if (frame->fb.id == 0 ||
-        memcmp(&frame->fb.layout, &entry->fb_layout,
-               sizeof(frame->fb.layout)) != 0)
+
+    if (frame->fb.id == 0 || memcmp(&frame->fb.layout, &entry->fb_layout,
+                                    sizeof(frame->fb.layout)) != 0)
       goto miss;
 
     frame->acquire_fence_fd = vt_buffer_use_acquire_fence(use);
+
     if (frame->role == VT_DRM_LAYER_DIRECT) {
       frame->use = vt_buffer_use_ref(use);
+
       if (!frame->use)
         goto miss;
 
       direct_layers++;
+
       if (frame->acquire_fence_fd >= 0)
         direct_fenced++;
     }
   }
 
-  if (next != plan_count || needs_compositing != drm_output->needs_compositing ||
+  if (next != plan_count ||
+      needs_compositing != drm_output->needs_compositing ||
       !_drm_stack_compatible(plan, &drm_output->frame_layers))
     goto miss;
 
@@ -629,6 +664,7 @@ miss:
   drm_output->layer_plan_valid = false;
   vt_output_invalidate_layer_plan(output);
   _drm_layers_finish(drm_output, &drm_output->frame_layers, -1);
+
   for (size_t i = 0; i < layer_count; i++)
     layers[i].accepted = false;
 
@@ -639,6 +675,7 @@ static struct liftoff_layer *
 _drm_output_get_liftoff_layer(struct vt_drm_output_state_t *drm_output,
                               size_t                        index) {
   VT_PROFILE_SCOPE();
+
   if (!drm_output || !drm_output->liftoff_output)
     return NULL;
 
@@ -667,6 +704,7 @@ _drm_output_get_liftoff_layer(struct vt_drm_output_state_t *drm_output,
 static void _drm_output_disable_unused_liftoff_layers(
     struct vt_drm_output_state_t *drm_output, size_t used_count) {
   VT_PROFILE_SCOPE();
+
   if (!drm_output)
     return;
 
@@ -681,15 +719,17 @@ static void _drm_output_disable_unused_liftoff_layers(
 }
 
 static bool _drm_save_layer_plan(struct vt_drm_output_state_t *output,
-                                 struct wl_array *frames) {
+                                 struct wl_array              *frames) {
   output->layer_plan.size = 0;
   struct vt_drm_layer_state_t *frame;
+
   wl_array_for_each(frame, frames) {
     if (!frame->has_fb || frame->role == VT_DRM_LAYER_COMPOSITED_SCENE)
       continue;
 
     struct vt_drm_layer_plan_t *entry =
         wl_array_add(&output->layer_plan, sizeof(*entry));
+
     if (!entry)
       return false;
     *entry = (struct vt_drm_layer_plan_t){
@@ -706,10 +746,12 @@ static bool _drm_save_layer_plan(struct vt_drm_output_state_t *output,
 
     /* Keep only the ordering constraints, never the SHM layers themselves. */
     struct vt_drm_layer_state_t *other;
+
     wl_array_for_each(other, frames) {
       if (other->role != VT_DRM_LAYER_COMPOSITED ||
           !_drm_boxes_overlap(&frame->dst, &other->dst))
         continue;
+
       if (other->zpos < frame->zpos)
         entry->composition_below = true;
       else
@@ -723,17 +765,21 @@ static bool _drm_save_layer_plan(struct vt_drm_output_state_t *output,
  * again, restore the complete current stack, including GPU-only blockers. */
 bool drm_refresh_liftoff_layers(struct vt_drm_kms_commit_t *commit) {
   struct vt_drm_output_state_t *output = commit->output;
-  size_t used = 0;
-  struct vt_drm_layer_state_t *frame;
+  size_t                        used = 0;
+  struct vt_drm_layer_state_t  *frame;
+
   wl_array_for_each(frame, &commit->layers) {
     if (frame->role == VT_DRM_LAYER_COMPOSITED_SCENE)
       continue;
 
     frame->liftoff_layer = _drm_output_get_liftoff_layer(output, used++);
+
     if (!frame->liftoff_layer)
       return false;
 
-    struct vt_output_layer_state_t layer = {.src = frame->src, .dst = frame->dst};
+    struct vt_output_layer_state_t layer = {.src = frame->src,
+                                            .dst = frame->dst};
+
     if (!frame->has_fb) {
       if (!drm_liftoff_set_layer_props_composited(frame->liftoff_layer, &layer,
                                                   frame->zpos))
@@ -742,7 +788,8 @@ bool drm_refresh_liftoff_layers(struct vt_drm_kms_commit_t *commit) {
     }
 
     if (!drm_liftoff_set_layer_props(frame->liftoff_layer, &layer, frame->fb.id,
-                                     frame->acquire_fence_fd, frame->zpos, false))
+                                     frame->acquire_fence_fd, frame->zpos,
+                                     false))
       return false;
   }
   _drm_output_disable_unused_liftoff_layers(output, used);
@@ -752,10 +799,12 @@ bool drm_refresh_liftoff_layers(struct vt_drm_kms_commit_t *commit) {
 static void
 _drm_output_finish_liftoff_layers(struct vt_drm_output_state_t *drm_output) {
   VT_PROFILE_SCOPE();
+
   if (!drm_output)
     return;
 
   struct liftoff_layer **layer;
+
   wl_array_for_each(layer, &drm_output->liftoff_layers) {
     if (*layer)
       liftoff_layer_destroy(*layer);
@@ -769,6 +818,7 @@ static void _drm_layer_finish(struct vt_drm_output_state_t *drm_output,
                               struct vt_drm_layer_state_t  *layer,
                               int                           release_fence_fd) {
   VT_PROFILE_SCOPE();
+
   if (!drm_output || !drm_output->drm_backend || !layer)
     return;
 
@@ -796,10 +846,12 @@ static void _drm_layer_finish(struct vt_drm_output_state_t *drm_output,
 static void _drm_layers_finish(struct vt_drm_output_state_t *drm_output,
                                struct wl_array *layers, int release_fence_fd) {
   VT_PROFILE_SCOPE();
+
   if (!drm_output || !layers)
     return;
 
   struct vt_drm_layer_state_t *layer;
+
   wl_array_for_each(layer, layers) {
     _drm_layer_finish(drm_output, layer, release_fence_fd);
   }
@@ -809,6 +861,7 @@ static void _drm_layers_finish(struct vt_drm_output_state_t *drm_output,
 }
 static void _drm_complete_pending(struct vt_drm_output_state_t *drm_output) {
   VT_PROFILE_SCOPE();
+
   if (!drm_output || !drm_output->base || !drm_output->pending_valid)
     return;
 
@@ -855,8 +908,10 @@ static void _drm_frame_stats_record(struct vt_drm_output_state_t *drm_output,
   if (drm_output->frame_stats.busy && drm_output->frame_stats.last_us && hz) {
     uint64_t interval = now - drm_output->frame_stats.last_us;
     uint64_t expected = 1000000 / hz;
+
     if (interval > expected + expected / 2)
       drm_output->frame_stats.missed++;
+
     if (interval > drm_output->frame_stats.worst_us)
       drm_output->frame_stats.worst_us = interval;
   }
@@ -888,6 +943,7 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
   (void)fd;
 
   struct vt_output_t *output = (struct vt_output_t *)data;
+
   if (!output || !output->user_data || !output->backend ||
       !output->backend->comp) {
     VT_PARAM_CHECK_FAIL_HEADLESS();
@@ -896,6 +952,7 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
 
   struct vt_drm_output_state_t *drm_output =
       BACKEND_DATA(output, struct vt_drm_output_state_t);
+
   if (!drm_output || !drm_output->flip_inflight || !drm_output->pending_valid) {
     VT_WARN(output->backend->comp->log,
             "Ignoring page flip without pending scanout state.");
@@ -908,6 +965,7 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
       drm_output->needs_compositing) {
     uint32_t elapsed =
         (uint32_t)vt_util_get_time_msec() - drm_output->flip_probe_start_ms;
+
     if (elapsed >= VT_DRM_FLIP_PROBE_DELAY_MS) {
       struct sync_file_info writer_info = {0}, kms_info = {0};
       const char           *writer = _drm_probe_fence_state(
@@ -928,18 +986,22 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
 
   uint64_t previous = drm_output->presentation_sequence;
   uint64_t sequence = (previous & UINT64_C(0xffffffff00000000)) | frame;
+
   if ((uint32_t)previous > frame && (uint32_t)previous - frame > INT32_MAX)
     sequence += UINT64_C(1) << 32;
 
   drm_output->presentation_sequence = sequence;
+
   if (frame_commit && !wl_list_empty(&output->presentation_feedbacks)) {
     struct timespec shown = {.tv_sec = sec, .tv_nsec = usec * 1000u};
+
     if (!drm_output->drm_backend->caps[VT_DRM_CAP_MONOTONIC_TIMESTAMP] ||
         (!sec && !usec) || usec >= 1000000)
       clock_gettime(CLOCK_MONOTONIC, &shown);
 
-    vt_proto_presentation_presented(output, shown.tv_sec, shown.tv_nsec, sequence,
-                                    drm_output->presentation_vsync, true);
+    vt_proto_presentation_presented(output, shown.tv_sec, shown.tv_nsec,
+                                    sequence, drm_output->presentation_vsync,
+                                    true);
   }
 
   if (!drm_output->connector_seen) {
@@ -972,6 +1034,7 @@ static void _drm_release_all_layers(struct vt_output_t *output) {
 
   struct vt_drm_output_state_t *drm_output =
       BACKEND_DATA(output, struct vt_drm_output_state_t);
+
   if (!drm_output)
     return;
 
@@ -1025,8 +1088,10 @@ static bool _drm_can_share_dmabuf(struct vt_device_t *main_dev,
   if (drmGetDevice(main_dev->fd, &main_dev_drm) != 0 ||
       drmGetDevice(dev->fd, &dev_drm) != 0) {
     fprintf(stderr, "drmGetDevice() failed\n");
+
     if (main_dev_drm)
       drmFreeDevice(&main_dev_drm);
+
     if (dev_drm)
       drmFreeDevice(&dev_drm);
     return false;
@@ -1061,6 +1126,7 @@ static bool _drm_can_share_dmabuf(struct vt_device_t *main_dev,
     // the card paths are '/dev/dri/cardX', we need to get only 'cardX':
     const char *base_main = strrchr(main_dev->path, '/');
     const char *base_other = strrchr(dev->path, '/');
+
     if (!base_main || !base_other) {
       compatible = false;
     } else {
@@ -1076,6 +1142,7 @@ static bool _drm_can_share_dmabuf(struct vt_device_t *main_dev,
       char    link_a[256], link_b[256];
       ssize_t len_a = readlink(path_a, link_a, sizeof(link_a) - 1);
       ssize_t len_b = readlink(path_b, link_b, sizeof(link_b) - 1);
+
       if (len_a < 0 || len_b < 0) {
         compatible = false;
       } else {
@@ -1152,6 +1219,7 @@ static void _log_dmabuf_tranche(struct vt_compositor_t           *comp,
   VT_TRACE(comp->log, "      formats: %zu total", n_formats);
 
   struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, &tranche->formats) {
     const char *format_name = drmGetFormatName(fmt->format);
 
@@ -1160,6 +1228,7 @@ static void _log_dmabuf_tranche(struct vt_compositor_t           *comp,
              vt_drm_format_mod_count(fmt));
 
     struct vt_drm_format_modifier_t *mod;
+
     wl_array_for_each(mod, &fmt->mods) {
       char mod_str[256];
       _modifier_to_str(mod->mod, mod_str, sizeof(mod_str));
@@ -1180,6 +1249,7 @@ _drm_build_dmabuf_feedback(struct vt_drm_backend_master_state_t *master,
     return false;
 
   drmDevicePtr dev_main_drm = NULL;
+
   if (drmGetDevice(master->main_drm->dev->fd, &dev_main_drm) != 0 ||
       !dev_main_drm) {
     VT_ERROR(master->comp->log,
@@ -1192,14 +1262,17 @@ _drm_build_dmabuf_feedback(struct vt_drm_backend_master_state_t *master,
 
   uint32_t      n_devs = 0;
   drmDevicePtr *devs = calloc(master->n_drm, sizeof(*devs));
+
   if (master->n_drm > 0 && !devs) {
     drmFreeDevice(&dev_main_drm);
     return false;
   }
 
   struct vt_drm_backend_state_t *drm;
+
   wl_list_for_each(drm, &master->backends, link) {
     struct vt_device_t *dev = drm->dev;
+
     if (!dev) {
       VT_TRACE(master->comp->log,
                "Skipping possible tranche device: No device associated.");
@@ -1211,11 +1284,13 @@ _drm_build_dmabuf_feedback(struct vt_drm_backend_master_state_t *master,
              dev->path, dev->fd);
 
     drmDevicePtr dev_drm = NULL;
+
     if (drmGetDevice(dev->fd, &dev_drm) != 0) {
       VT_WARN(
           master->comp->log,
           "Failed to retrieve DRM device pointer from internal DRM device '%s'",
           dev->path);
+
       if (dev_drm)
         drmFreeDevice(&dev_drm);
       continue;
@@ -1243,6 +1318,7 @@ _drm_build_dmabuf_feedback(struct vt_drm_backend_master_state_t *master,
         feedback, dev, VT_DMABUF_TRANCHE_FLAG_COMPOSITE);
 
     struct vt_renderer_t *r = master->comp->renderer;
+
     if (dev == master->main_drm->dev) {
       if (r->impl.query_dmabuf_formats_with_renderer) {
         if (!r->impl.query_dmabuf_formats_with_renderer(
@@ -1303,6 +1379,7 @@ formats_done:
   /* Renderer sampling capabilities feed every output's scanout intersection. */
   {
     struct vt_drm_backend_state_t *drm;
+
     wl_list_for_each(drm, &master->backends, link)
         _drm_invalidate_device_scanout_formats(drm);
   }
@@ -1331,6 +1408,7 @@ formats_done:
 
 fail:
   drmFreeDevice(&dev_main_drm);
+
   for (uint32_t i = 0; i < n_devs; i++)
     drmFreeDevice(&devs[i]);
   free(devs);
@@ -1343,6 +1421,7 @@ static bool _drm_scanout_fence_ready(struct vt_surface_t    *surface,
                                      struct vt_buffer_use_t *use) {
   VT_PROFILE_SCOPE();
   int fd = vt_buffer_use_acquire_fence(use);
+
   if (fd >= 0 && !use->acquire_fence_signaled) {
 
     struct pollfd pfd = {.fd = fd, .events = POLLIN};
@@ -1367,6 +1446,7 @@ static bool _drm_scanout_fence_ready(struct vt_surface_t    *surface,
 static bool _drm_any_flip_inflight(struct vt_drm_backend_state_t *drm) {
   VT_PROFILE_SCOPE();
   struct vt_output_t *output;
+
   wl_list_for_each(output, &drm->outputs, link_local) {
     if (output->user_data &&
         BACKEND_DATA(output, struct vt_drm_output_state_t)->flip_inflight)
@@ -1381,13 +1461,16 @@ static bool _drm_drain_flips(struct vt_drm_backend_state_t *drm) {
   while (_drm_any_flip_inflight(drm)) {
     struct pollfd pfd = {.fd = drm->drm_fd, .events = POLLIN};
     int           ret = poll(&pfd, 1, 1000);
+
     if (ret < 0 && errno == EINTR)
       continue;
+
     if (ret <= 0) {
       VT_WARN(drm->comp->log, "Waiting for DRM flips failed: %s",
               ret == 0 ? "timed out" : strerror(errno));
       return false;
     }
+
     if (drmHandleEvent(drm->drm_fd, &drm->evctx) != 0 && errno != EAGAIN) {
       VT_WARN(drm->comp->log, "Failed to drain DRM events: %s",
               strerror(errno));
@@ -1406,6 +1489,7 @@ static bool _drm_suspend(struct vt_drm_backend_state_t *backend) {
   VT_TRACE(backend->comp->log, "Suspending seat session (VT switch away)...");
 
   struct vt_output_t *output;
+
   wl_list_for_each(output, &backend->outputs, link_local) {
     output->needs_repaint = false;
   }
@@ -1463,6 +1547,7 @@ static bool _drm_resume(struct vt_drm_backend_state_t *backend) {
     backend->event_source =
         wl_event_loop_add_fd(backend->comp->wl.evloop, backend->drm_fd,
                              WL_EVENT_READABLE, _drm_dispatch, backend);
+
     if (!backend->event_source) {
       VT_ERROR(backend->comp->log, "Failed to restore DRM event source.");
       return false;
@@ -1470,6 +1555,7 @@ static bool _drm_resume(struct vt_drm_backend_state_t *backend) {
   }
 
   struct vt_output_t *output;
+
   wl_list_for_each(output, &backend->outputs, link_local) {
     if (!output->user_data)
       continue;
@@ -1496,14 +1582,17 @@ static bool _drm_resume(struct vt_drm_backend_state_t *backend) {
 
 static int _drm_dispatch(int fd, uint32_t mask, void *data) {
   VT_PROFILE_SCOPE();
+
   if (!data || fd < 0)
     return 0;
   struct vt_drm_backend_state_t *drm = (struct vt_drm_backend_state_t *)data;
+
   if (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) {
     VT_ERROR(drm->comp->log, "DRM event source failed.");
     return -1;
   }
   // the libseat fd is non-blocking: EAGAIN only means nothing to read yet
+
   if ((mask & WL_EVENT_READABLE) && drmHandleEvent(fd, &drm->evctx) != 0 &&
       errno != EAGAIN) {
     VT_ERROR(drm->comp->log, "Failed to handle DRM event: %s", strerror(errno));
@@ -1514,6 +1603,7 @@ static int _drm_dispatch(int fd, uint32_t mask, void *data) {
 
 static void _drm_create_render_gbm(struct vt_drm_backend_state_t *drm) {
   char *node = drmGetRenderDeviceNameFromFd(drm->drm_fd);
+
   if (!node)
     node = drmGetPrimaryDeviceNameFromFd(drm->drm_fd);
 
@@ -1524,6 +1614,7 @@ static void _drm_create_render_gbm(struct vt_drm_backend_state_t *drm) {
    * need to open a separate file for EGL so closing KMS handles cannot
    * invalidate Mesa's handles. */
   int fd = open(node, O_RDWR | O_CLOEXEC);
+
   if (fd >= 0) {
     struct gbm_device *gbm = gbm_create_device(fd);
 
@@ -1592,6 +1683,7 @@ static bool _drm_init_for_device(struct vt_compositor_t        *comp,
 
   drm->event_source = wl_event_loop_add_fd(
       comp->wl.evloop, drm->drm_fd, WL_EVENT_READABLE, _drm_dispatch, drm);
+
   if (!drm->event_source) {
     VT_ERROR(comp->log, "Failed to add DRM event source for FD %i.",
              drm->drm_fd);
@@ -1601,8 +1693,10 @@ static bool _drm_init_for_device(struct vt_compositor_t        *comp,
 
   if (!drm->native_handle) {
     drm->native_handle = drm->gbm_dev;
+
     if (!drm_master->main_drm && !comp->renderer->impl.query_render_formats)
-      VT_WARN(comp->log, "Unable to open a separate GBM rendering device for %s.",
+      VT_WARN(comp->log,
+              "Unable to open a separate GBM rendering device for %s.",
               dev->path);
   }
 
@@ -1661,6 +1755,7 @@ _drm_plane_init_cursor_sizes(struct vt_drm_plane_t            *plane,
   assert(plane && hints && hints_len > 0);
 
   plane->cursor_sizes = calloc(hints_len, sizeof(plane->cursor_sizes[0]));
+
   if (plane->cursor_sizes == NULL) {
     return false;
   }
@@ -1710,6 +1805,7 @@ static bool _drm_plane_init(struct vt_drm_backend_state_t *drm,
   }
 
   uint64_t plane_type;
+
   if (!drm_kms_props_get_prop(drm_fd, plane_id, plane->props[VT_DRM_PLANE_TYPE],
                               &plane_type)) {
     VT_ERROR(comp->log,
@@ -1737,6 +1833,7 @@ static bool _drm_plane_init(struct vt_drm_backend_state_t *drm,
     uint32_t format = drm_plane->formats[i];
 
     const char *format_name = drmGetFormatName(format);
+
     if (!in_formats_supported && plane_type == DRM_PLANE_TYPE_CURSOR) {
 
       VT_TRACE(comp->log,
@@ -1792,6 +1889,7 @@ static bool _drm_plane_init(struct vt_drm_backend_state_t *drm,
     size_t modifier_count = 0;
 
     drmModeFormatModifierIterator iter = {0};
+
     while (drmModeFormatModifierBlobIterNext(blob, &iter)) {
       const char *format_name = drmGetFormatName(iter.fmt);
       char        mod_str[256];
@@ -1822,6 +1920,7 @@ static bool _drm_plane_init(struct vt_drm_backend_state_t *drm,
   }
 
   uint64_t size_hints_id = 0;
+
   if (plane->props[VT_DRM_PLANE_SIZE_HINTS] != 0 &&
       !drm_kms_props_get_prop(drm_fd, plane->id,
                               plane->props[VT_DRM_PLANE_SIZE_HINTS],
@@ -1835,6 +1934,7 @@ static bool _drm_plane_init(struct vt_drm_backend_state_t *drm,
   if (size_hints_id != 0) {
     drmModePropertyBlobRes *blob =
         drmModeGetPropertyBlob(drm_fd, size_hints_id);
+
     if (!blob) {
       VT_ERROR(comp->log,
                "Failed to read 'SIZE_HINTS' blob of plane with ID %" PRIu32,
@@ -1844,6 +1944,7 @@ static bool _drm_plane_init(struct vt_drm_backend_state_t *drm,
 
     const struct drm_plane_size_hint *size_hints = blob->data;
     size_t size_hints_len = blob->length / sizeof(size_hints[0]);
+
     if (size_hints_len == 0 ||
         !_drm_plane_init_cursor_sizes(plane, size_hints, size_hints_len)) {
       drmModeFreePropertyBlob(blob);
@@ -1856,6 +1957,7 @@ static bool _drm_plane_init(struct vt_drm_backend_state_t *drm,
         .width = drm->cursor_w,
         .height = drm->cursor_h,
     };
+
     if (!_drm_plane_init_cursor_sizes(plane, &size_hint, 1))
       return false;
   }
@@ -1865,6 +1967,7 @@ static bool _drm_plane_init(struct vt_drm_backend_state_t *drm,
 
 static void _drm_liftoff_finish(struct vt_drm_backend_state_t *drm) {
   struct vt_drm_crtc_t *crtc;
+
   wl_array_for_each(crtc, &drm->crtcs) {
     // also destroys the device's planes
     liftoff_device_destroy(crtc->liftoff_dev);
@@ -1872,14 +1975,17 @@ static void _drm_liftoff_finish(struct vt_drm_backend_state_t *drm) {
   }
 
   struct vt_drm_plane_t *plane;
+
   wl_array_for_each(plane, &drm->planes) { plane->liftoff_plane = NULL; }
 }
 
 static bool _drm_liftoff_init(struct vt_drm_backend_state_t *drm) {
   struct vt_drm_crtc_t *crtc;
+
   wl_array_for_each(crtc, &drm->crtcs) {
     // liftoff dups the fd itself
     crtc->liftoff_dev = liftoff_device_create(drm->drm_fd);
+
     if (!crtc->liftoff_dev) {
       VT_ERROR(drm->comp->log, "Failed to create liftoff device for CRTC %u.",
                crtc->id);
@@ -1887,6 +1993,7 @@ static bool _drm_liftoff_init(struct vt_drm_backend_state_t *drm) {
     }
 
     struct vt_drm_plane_t *plane;
+
     wl_array_for_each(plane, &drm->planes) {
       // a plane shared between CRTCs goes to the first one only
       if (plane->type == DRM_PLANE_TYPE_CURSOR || plane->liftoff_plane ||
@@ -1895,6 +2002,7 @@ static bool _drm_liftoff_init(struct vt_drm_backend_state_t *drm) {
 
       plane->liftoff_crtc = crtc;
       plane->liftoff_plane = liftoff_plane_create(crtc->liftoff_dev, plane->id);
+
       if (!plane->liftoff_plane) {
         VT_ERROR(drm->comp->log,
                  "Failed to create liftoff plane %u for CRTC %u.", plane->id,
@@ -2037,6 +2145,7 @@ static bool _drm_init_crtcs_and_planes(struct vt_drm_backend_state_t *drm) {
 
   if (!_drm_planes_init(drm)) {
     struct vt_drm_plane_t *plane;
+
     wl_array_for_each(plane, &drm->planes) {
       vt_drm_format_array_free(&plane->formats);
       free(plane->cursor_sizes);
@@ -2078,6 +2187,7 @@ _drm_create_output_mode(struct wl_list *list, drmModeModeInfo *mode_info) {
     return NULL;
 
   struct vt_output_mode_t *mode = calloc(1, sizeof(*mode));
+
   if (!mode)
     return NULL;
 
@@ -2183,6 +2293,7 @@ static const char *_drm_connector_type_name(uint32_t type) {
 static bool _drm_plane_is_assigned(struct vt_drm_backend_state_t *drm,
                                    struct vt_drm_plane_t         *plane) {
   struct vt_drm_crtc_t *crtc;
+
   wl_array_for_each(crtc, &drm->crtcs) {
     if (crtc->plane_primary == plane || crtc->plane_cursor == plane)
       return true;
@@ -2196,6 +2307,7 @@ _drm_pick_plane(struct vt_drm_backend_state_t *drm, struct vt_drm_crtc_t *crtc,
                 uint32_t type) {
   struct vt_drm_plane_t *fallback = NULL;
   struct vt_drm_plane_t *plane;
+
   wl_array_for_each(plane, &drm->planes) {
     if (plane->type != type || !(plane->possible_crtcs & (1u << crtc->index)) ||
         _drm_plane_is_assigned(drm, plane)) {
@@ -2214,6 +2326,7 @@ _drm_pick_plane(struct vt_drm_backend_state_t *drm, struct vt_drm_crtc_t *crtc,
 
 static void _drm_assign_crtc_planes(struct vt_drm_backend_state_t *drm) {
   struct vt_drm_crtc_t *crtc;
+
   wl_array_for_each(crtc, &drm->crtcs) {
     crtc->plane_primary = _drm_pick_plane(drm, crtc, DRM_PLANE_TYPE_PRIMARY);
     crtc->plane_cursor = _drm_pick_plane(drm, crtc, DRM_PLANE_TYPE_CURSOR);
@@ -2223,6 +2336,7 @@ static void _drm_assign_crtc_planes(struct vt_drm_backend_state_t *drm) {
 static struct vt_drm_crtc_t *_drm_find_crtc(struct vt_drm_backend_state_t *drm,
                                             uint32_t                       id) {
   struct vt_drm_crtc_t *crtc;
+
   wl_array_for_each(crtc, &drm->crtcs) {
     if (crtc->id == id)
       return crtc;
@@ -2238,6 +2352,7 @@ static struct vt_drm_crtc_t *_drm_pick_crtc(struct vt_drm_backend_state_t *drm,
 
   if (conn->encoder_id) {
     drmModeEncoder *encoder = drmModeGetEncoder(drm->drm_fd, conn->encoder_id);
+
     if (encoder) {
       struct vt_drm_crtc_t *crtc = _drm_find_crtc(drm, encoder->crtc_id);
 
@@ -2259,10 +2374,12 @@ static struct vt_drm_crtc_t *_drm_pick_crtc(struct vt_drm_backend_state_t *drm,
 
   for (int i = 0; i < conn->count_encoders; i++) {
     drmModeEncoder *encoder = drmModeGetEncoder(drm->drm_fd, conn->encoders[i]);
+
     if (!encoder)
       continue;
 
     struct vt_drm_crtc_t *crtc;
+
     wl_array_for_each(crtc, &drm->crtcs) {
       if (!crtc->in_use && (encoder->possible_crtcs & (1u << crtc->index))) {
         VT_TRACE(
@@ -2382,6 +2499,7 @@ static bool _drm_render_pool_create(struct vt_drm_output_state_t *state) {
     goto fail;
 
   struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, &formats) {
     size_t    count = vt_drm_format_mod_count(fmt);
     uint64_t *mods = calloc(count, sizeof(*mods));
@@ -2391,6 +2509,7 @@ static bool _drm_render_pool_create(struct vt_drm_output_state_t *state) {
 
     size_t                           n = 0;
     struct vt_drm_format_modifier_t *mod;
+
     wl_array_for_each(mod, &fmt->mods) {
       if (!drm->caps[VT_DRM_CAP_ADDFB2_MODIFIERS] &&
           mod->mod != DRM_FORMAT_MOD_LINEAR)
@@ -2510,6 +2629,7 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
   wl_list_init(&output->presented_surfaces);
 
   const drmModeModeInfo *selected_drm = _drm_pick_output_mode(conn);
+
   if (!selected_drm) {
     VT_ERROR(comp->log, "Connector %u has no modes", conn->connector_id);
     return false;
@@ -2581,10 +2701,12 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
 
   struct vt_drm_backend_master_state_t *drm_master =
       BACKEND_DATA(output->backend, struct vt_drm_backend_master_state_t);
+
   if (!drm_master || !drm_master->main_drm || !drm_master->main_drm->gbm_dev)
     return false;
 
   uint32_t usage = GBM_BO_USE_RENDERING;
+
   if (drm_master->main_drm == drm)
     usage |= GBM_BO_USE_SCANOUT;
   else
@@ -2621,6 +2743,7 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
   output->needs_repaint = true;
   output->refresh_rate = selected->refresh;
   output->native_window = drm_output->gbm_surf;
+
   if (!output->n_render_buffers)
     output->format = desired_format;
   output->id = drm_output->conn_id;
@@ -2665,6 +2788,7 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
       VT_ERROR(comp->log, "Failed to create liftoff output for output.");
       return false;
     }
+
     if (!(drm_output->liftoff_composition_layer =
               liftoff_layer_create(drm_output->liftoff_output))) {
       VT_ERROR(comp->log,
@@ -2678,6 +2802,7 @@ static bool _drm_create_output_for_device(struct vt_drm_backend_state_t *drm,
   if (drm_output->gbm_surf && getenv("VT_GL_DRM_FLIP_PROBE")) {
     drm_output->flip_probe_timer = wl_event_loop_add_timer(
         comp->wl.evloop, _drm_probe_pending_flip, drm_output);
+
     if (!drm_output->flip_probe_timer)
       VT_WARN(comp->log, "Failed to create GL/DRM flip probe for CRTC %u.",
               drm_output->crtc->id);
@@ -2693,6 +2818,7 @@ static bool _drm_resources_init(struct vt_drm_backend_state_t *drm) {
   struct vt_compositor_t *comp = drm->comp;
 
   drm->res = drmModeGetResources(drm->drm_fd);
+
   if (!drm->res) {
     VT_ERROR(comp->log, "Failed to get DRM resources: %s", strerror(errno));
     return false;
@@ -2707,6 +2833,7 @@ static bool _drm_resources_init(struct vt_drm_backend_state_t *drm) {
     }
 
     struct vt_drm_plane_t *plane;
+
     wl_array_for_each(plane, &drm->planes) {
       vt_drm_format_array_free(&plane->formats);
       free(plane->cursor_sizes);
@@ -2724,12 +2851,14 @@ static bool _drm_resources_init(struct vt_drm_backend_state_t *drm) {
 static struct vt_output_t *_drm_find_output(struct vt_drm_backend_state_t *drm,
                                             uint32_t conn_id) {
   struct vt_output_t *output;
+
   wl_list_for_each(output, &drm->outputs, link_local) {
     if (!output->user_data)
       continue;
 
     struct vt_drm_output_state_t *drm_output =
         BACKEND_DATA(output, struct vt_drm_output_state_t);
+
     if (drm_output->conn_id == conn_id)
       return output;
   }
@@ -2742,6 +2871,7 @@ static bool _drm_scan_connectors(struct vt_drm_backend_state_t *drm) {
     return false;
 
   drmModeRes *res = drmModeGetResources(drm->drm_fd);
+
   if (!res) {
     VT_ERROR(drm->comp->log, "Failed to get DRM resources: %s",
              strerror(errno));
@@ -2753,6 +2883,7 @@ static bool _drm_scan_connectors(struct vt_drm_backend_state_t *drm) {
   drm->res = res;
 
   struct vt_output_t *output;
+
   wl_list_for_each(output, &drm->outputs, link_local) {
     if (!output->user_data)
       continue;
@@ -2762,6 +2893,7 @@ static bool _drm_scan_connectors(struct vt_drm_backend_state_t *drm) {
   for (int i = 0; i < drm->res->count_connectors; i++) {
     uint32_t          connector_id = drm->res->connectors[i];
     drmModeConnector *conn = drmModeGetConnector(drm->drm_fd, connector_id);
+
     if (!conn)
       continue;
 
@@ -2771,6 +2903,7 @@ static bool _drm_scan_connectors(struct vt_drm_backend_state_t *drm) {
     }
 
     output = _drm_find_output(drm, connector_id);
+
     if (output) {
       BACKEND_DATA(output, struct vt_drm_output_state_t)->connector_seen = true;
       drmModeFreeConnector(conn);
@@ -2778,6 +2911,7 @@ static bool _drm_scan_connectors(struct vt_drm_backend_state_t *drm) {
     }
 
     output = vt_output_init(drm->backend, &drm_output_impl);
+
     if (!output) {
       drmModeFreeConnector(conn);
       continue;
@@ -2810,6 +2944,7 @@ static bool _drm_scan_connectors(struct vt_drm_backend_state_t *drm) {
     }
 
     drm_output->renderable_setup = true;
+
     if (!vt_output_init_geom(output, (uint32_t)output->width,
                              (uint32_t)output->height)) {
       drmModeFreeConnector(conn);
@@ -2827,16 +2962,19 @@ static bool _drm_scan_connectors(struct vt_drm_backend_state_t *drm) {
   }
 
   struct vt_output_t *tmp;
+
   wl_list_for_each_safe(output, tmp, &drm->outputs, link_local) {
     if (!output->user_data)
       continue;
 
     struct vt_drm_output_state_t *drm_output =
         BACKEND_DATA(output, struct vt_drm_output_state_t);
+
     if (drm_output->connector_seen)
       continue;
 
     output->needs_repaint = false;
+
     if (drm_output->flip_inflight)
       continue;
 
@@ -2855,12 +2993,14 @@ static void _drm_on_drm_change(struct wl_listener *listener, void *data) {
   struct vt_session_drm_event_t *event = data;
 
   struct vt_drm_backend_state_t *drm;
+
   wl_list_for_each(drm, &master->backends, link) {
     if (!drm->dev || !drm->dev->path[0] || !event->device_node_name)
       continue;
 
     const char *node = strrchr(drm->dev->path, '/');
     node = node ? node + 1 : drm->dev->path;
+
     if (strcmp(node, event->device_node_name) != 0)
       continue;
 
@@ -2872,15 +3012,18 @@ static void _drm_on_drm_change(struct wl_listener *listener, void *data) {
       /* Connector changes need re-evaluation of per-output and per-surface
        * feedback*/
       struct vt_output_t *output;
+
       wl_list_for_each(output, &drm->outputs, link_local) {
         vt_proto_linux_dmabuf_v1_invalidate_output_feedback(output);
       }
       struct vt_surface_t *surface;
+
       wl_list_for_each(surface, &master->comp->surfaces, link) {
         vt_proto_linux_dmabuf_v1_update_surface_feedback(surface);
       }
       /* schedule fucking repaint */
       struct vt_output_t *output_global;
+
       wl_list_for_each(output_global, &drm->outputs, link_global) {
         vt_comp_schedule_repaint(master->comp, output_global);
       }
@@ -2968,6 +3111,7 @@ static bool _drm_output_update_cursor_image(struct vt_output_t     *output,
   }
 
   struct vt_drm_cursor_image_t *next_image = calloc(1, sizeof(*next_image));
+
   if (!next_image)
     return false;
 
@@ -2976,6 +3120,7 @@ static bool _drm_output_update_cursor_image(struct vt_output_t     *output,
   next_image->refcount = 1;
 
   struct vt_surface_t *surf = vt_seat_get_cursor_image(drm->comp->seat).surf;
+
   if ((surf && (vt_surface_has_buffer_mapping(surf) ||
                 surf->applied.alpha_factor != UINT32_MAX)) ||
       !_drm_import_cursor_image(drm_output, use, next_image)) {
@@ -3032,6 +3177,7 @@ static bool _drm_import_cursor_image(struct vt_drm_output_state_t *drm_output,
    * be the fastest import. However, the overwhelming majority of clients use
    * SHM */
   struct vt_dmabuf_attr_t dmabuf = {0};
+
   if (vt_buffer_get_dmabuf(buf, &dmabuf) &&
       dmabuf.format == DRM_FORMAT_ARGB8888 &&
       dmabuf.mod == DRM_FORMAT_MOD_LINEAR &&
@@ -3071,6 +3217,7 @@ static bool _drm_import_cursor_image(struct vt_drm_output_state_t *drm_output,
   }
   /* SHM path. Copy the client pixels into the GBM bo */
   struct vt_shm_attr_t shm = {0};
+
   if (!vt_buffer_get_shm(buf, &shm)) {
     VT_TRACE(drm->comp->log,
              "cursor image buffer=%p is neither directly scanout-capable "
@@ -3085,6 +3232,7 @@ static bool _drm_import_cursor_image(struct vt_drm_output_state_t *drm_output,
   /* Pick viable supported hardware cursor size */
   uint32_t bo_width = 0;
   uint32_t bo_height = 0;
+
   for (size_t i = 0; i < plane->n_cursor_sizes; i++) {
     uint32_t w = plane->cursor_sizes[i].width;
     uint32_t h = plane->cursor_sizes[i].height;
@@ -3222,6 +3370,7 @@ static bool _drm_destroy_output_for_device(struct vt_drm_backend_state_t *drm,
                                            struct vt_output_t *output) {
   if (!drm || !drm->comp)
     return false;
+
   if (!output || !output->user_data)
     return false;
 
@@ -3234,6 +3383,7 @@ static bool _drm_destroy_output_for_device(struct vt_drm_backend_state_t *drm,
     drm->impl->disable(drm, drm_output);
 
   _drm_release_all_layers(output);
+
   if (drm_output->flip_probe_timer) {
     wl_event_source_remove(drm_output->flip_probe_timer);
     drm_output->flip_probe_timer = NULL;
@@ -3241,16 +3391,19 @@ static bool _drm_destroy_output_for_device(struct vt_drm_backend_state_t *drm,
 
   vt_drm_format_array_free(&drm_output->scanout_formats);
   wl_array_release(&drm_output->scanout_eligibility);
+
   if (drm_output->composition_test_fb.id) {
     struct gbm_bo *bo = drm_output->composition_test_fb._gbm_bo;
     drm_fb_finish(drm, &drm_output->composition_test_fb);
     gbm_bo_destroy(bo);
   }
+
   if (drm_output->cursor.image)
     drm_cursor_image_unref(&drm_output->cursor.image);
 
   if (drm->impl->atomic) {
     _drm_output_finish_liftoff_layers(drm_output);
+
     if (drm_output->liftoff_composition_layer) {
       liftoff_layer_destroy(drm_output->liftoff_composition_layer);
       drm_output->liftoff_composition_layer = NULL;
@@ -3306,6 +3459,7 @@ static bool _drm_terminate_for_device(struct vt_drm_backend_state_t *drm) {
   drm->res = NULL;
 
   struct vt_output_t *output, *tmp;
+
   wl_list_for_each_safe(output, tmp, &drm->outputs, link_local) {
     if (output->user_data)
       _drm_frame_stats_log(BACKEND_DATA(output, struct vt_drm_output_state_t));
@@ -3314,6 +3468,7 @@ static bool _drm_terminate_for_device(struct vt_drm_backend_state_t *drm) {
 
   // main thread load next to the vblank stats tells CPU from GPU stalls
   struct rusage ru;
+
   if (getrusage(RUSAGE_SELF, &ru) == 0)
     VT_INFO(comp->log, "CPU time: user %.2fs, sys %.2fs.",
             ru.ru_utime.tv_sec + ru.ru_utime.tv_usec / 1e6,
@@ -3323,6 +3478,7 @@ static bool _drm_terminate_for_device(struct vt_drm_backend_state_t *drm) {
   _drm_liftoff_finish(drm);
 
   struct vt_drm_plane_t *plane;
+
   wl_array_for_each(plane, &drm->planes) {
     vt_drm_format_array_free(&plane->formats);
     free(plane->cursor_sizes);
@@ -3331,6 +3487,7 @@ static bool _drm_terminate_for_device(struct vt_drm_backend_state_t *drm) {
   wl_array_release(&drm->crtcs);
 
   struct vt_drm_backend_master_state_t *drm_master = NULL;
+
   if (drm->backend)
     drm_master =
         BACKEND_DATA(drm->backend, struct vt_drm_backend_master_state_t);
@@ -3379,10 +3536,12 @@ static void _drm_on_session_terminate(struct wl_listener *listener,
   struct vt_session_t     *session = (struct vt_session_t *)data;
   struct vt_session_drm_t *session_drm =
       BACKEND_DATA(session, struct vt_session_drm_t);
+
   if (!session_drm)
     return;
 
   struct vt_device_t *dev, *tmp_dev;
+
   wl_list_for_each_safe(dev, tmp_dev, &session_drm->devices, link) {
     vt_session_close_device_drm(session, dev);
   }
@@ -3399,11 +3558,13 @@ static void _drm_on_seat_disable(struct wl_listener *listener, void *data) {
     return;
 
   struct vt_session_t *session = (struct vt_session_t *)data;
+
   if (!session->comp || !session->comp->backend)
     return;
 
   struct vt_drm_backend_master_state_t *drm_master = BACKEND_DATA(
       session->comp->backend, struct vt_drm_backend_master_state_t);
+
   if (!drm_master || session->comp->suspended)
     return;
 
@@ -3413,9 +3574,11 @@ static void _drm_on_seat_disable(struct wl_listener *listener, void *data) {
   vt_seat_handle_pointer_leave(session->comp->seat);
 
   struct vt_drm_backend_state_t *drm;
+
   wl_list_for_each(drm, &drm_master->backends, link) { _drm_suspend(drm); }
 
   struct vt_input_backend_t *input = session->comp->input_backend;
+
   if (input && input->impl.suspend)
     input->impl.suspend(input);
 
@@ -3438,10 +3601,12 @@ static void _drm_on_seat_enable(struct wl_listener *listener, void *data) {
     return;
 
   struct vt_session_t *session = (struct vt_session_t *)data;
+
   if (!session->comp || !session->comp->backend)
     return;
   struct vt_drm_backend_master_state_t *drm_master = BACKEND_DATA(
       session->comp->backend, struct vt_drm_backend_master_state_t);
+
   if (!drm_master || !session->comp->suspended)
     return;
 
@@ -3450,9 +3615,11 @@ static void _drm_on_seat_enable(struct wl_listener *listener, void *data) {
   session->comp->suspended = false;
 
   struct vt_drm_backend_state_t *drm;
+
   wl_list_for_each(drm, &drm_master->backends, link) { _drm_resume(drm); }
 
   struct vt_input_backend_t *input = session->comp->input_backend;
+
   if (input && input->impl.resume)
     input->impl.resume(input);
 
@@ -3461,6 +3628,7 @@ static void _drm_on_seat_enable(struct wl_listener *listener, void *data) {
 
 static bool _drm_output_sync_refresh(struct vt_drm_output_state_t *drm_output) {
   VT_PROFILE_SCOPE();
+
   if (!drm_output || !drm_output->base || !drm_output->drm_backend)
     return false;
 
@@ -3476,12 +3644,15 @@ static bool _drm_output_sync_refresh(struct vt_drm_output_state_t *drm_output) {
 
   drmModeConnector *conn =
       drmModeGetConnector(drm_output->drm_backend->drm_fd, drm_output->conn_id);
+
   if (!conn)
     return false;
 
   drmModeModeInfo *match = NULL;
+
   for (int i = 0; i < conn->count_modes; i++) {
     drmModeModeInfo *mode = &conn->modes[i];
+
     if (mode->hdisplay == output->width && mode->vdisplay == output->height &&
         mode->vrefresh * 1000 == refresh) {
       match = mode;
@@ -3500,8 +3671,10 @@ static bool _drm_output_sync_refresh(struct vt_drm_output_state_t *drm_output) {
   drm_output->needs_modeset = true;
 
   struct vt_output_mode_t *mode;
+
   wl_list_for_each(mode, &output->physical.modes, link) {
     mode->flags &= ~WL_OUTPUT_MODE_CURRENT;
+
     if ((uint32_t)mode->width == output->width &&
         (uint32_t)mode->height == output->height && mode->refresh == refresh) {
       mode->flags |= WL_OUTPUT_MODE_CURRENT;
@@ -3515,10 +3688,12 @@ static bool _drm_output_sync_refresh(struct vt_drm_output_state_t *drm_output) {
 static bool _drm_plane_has_format(struct vt_drm_plane_t *plane, uint32_t format,
                                   uint64_t modifier) {
   VT_PROFILE_SCOPE();
+
   if (!plane)
     return false;
 
   struct vt_drm_format_t *fmt;
+
   wl_array_for_each(fmt, &plane->formats) {
     if (fmt->format != format)
       continue;
@@ -3535,6 +3710,7 @@ _drm_output_add_composition_layer(struct vt_drm_backend_state_t *drm,
                                   struct vt_drm_output_state_t  *drm_output,
                                   struct vt_output_t            *output) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !drm_output || !output)
     return false;
 
@@ -3658,10 +3834,12 @@ _drm_output_add_composition_layer(struct vt_drm_backend_state_t *drm,
 static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
                                          struct vt_output_t *output) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !drm->comp || !output || !output->user_data || !drm->impl)
     return false;
 
   struct vt_compositor_t *comp = drm->comp;
+
   if (!comp->renderer) {
     VT_ERROR(comp->log,
              "Renderer backend not initialized before handling frame.");
@@ -3670,6 +3848,7 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
 
   struct vt_drm_output_state_t *drm_output =
       BACKEND_DATA(output, struct vt_drm_output_state_t);
+
   if (!drm_output || drm_output->drm_backend != drm ||
       (!drm_output->gbm_surf && !output->n_render_buffers) ||
       drm_output->flip_inflight || drm_output->pending_valid) {
@@ -3702,22 +3881,27 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
       .out_fence_fd = -1,
   };
 
-  if (drm->impl->atomic && drm_output->conn_props[VT_DRM_CONNECTOR_CONTENT_TYPE] &&
+  if (drm->impl->atomic &&
+      drm_output->conn_props[VT_DRM_CONNECTOR_CONTENT_TYPE] &&
       !drm_output->content_type_unsupported) {
     commit.content_type = _drm_frame_content_type(drm_output);
-    commit.content_type_set = commit.modeset || commit.content_type != drm_output->content_type;
+    commit.content_type_set =
+        commit.modeset || commit.content_type != drm_output->content_type;
+
     if (commit.content_type_set)
       commit.async = false;
   }
 
   bool was_bootstrapped = drm_output->modeset_bootstrapped;
   drm_output->force_composition = false;
+
   if (!drm->impl->commit(drm, &commit)) {
     drm_output->layer_plan_valid = false;
     _drm_invalidate_device_layer_plans(drm);
     _drm_layers_finish(drm_output, &drm_output->pending_layers, -1);
     drm_output->pending_valid = false;
     output->needs_repaint = true;
+
     if (commit.plane_plan_rejected) {
       /* the rendered buffer may be missing the layers we tried to scan out */
       drm_output->force_composition = true;
@@ -3732,7 +3916,7 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
   if (cursor_submitted)
     _drm_take_commited_cursor_image(drm_output, &commit);
 
-  bool have_direct = false;
+  bool                         have_direct = false;
   struct vt_drm_layer_state_t *layer;
 
   wl_array_for_each(layer, &drm_output->pending_layers) {
@@ -3740,6 +3924,7 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
       continue;
 
     have_direct = true;
+
     if (!layer->surface || !layer->use)
       continue;
 
@@ -3769,6 +3954,7 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
       drm->impl->atomic || !drm_output->crtc->props[VT_DRM_CRTC_VRR_ENABLED];
   vt_proto_presentation_submit(output);
   vt_proto_session_lock_output_submitted(output);
+
   if (!commit.async)
     vt_proto_fifo_output_latch(output);
 
@@ -3787,11 +3973,14 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
     _drm_complete_pending(drm_output);
 
     if (!wl_list_empty(&output->presentation_feedbacks)) {
-      uint64_t sequence = 0, ns = 0;
+      uint64_t        sequence = 0, ns = 0;
       struct timespec shown;
+
       if (drm->caps[VT_DRM_CAP_MONOTONIC_TIMESTAMP] &&
-          drmCrtcGetSequence(drm->drm_fd, drm_output->crtc->id, &sequence, &ns) == 0) {
-        shown = (struct timespec){.tv_sec = ns / 1000000000, .tv_nsec = ns % 1000000000};
+          drmCrtcGetSequence(drm->drm_fd, drm_output->crtc->id, &sequence,
+                             &ns) == 0) {
+        shown = (struct timespec){.tv_sec = ns / 1000000000,
+                                  .tv_nsec = ns % 1000000000};
         drm_output->presentation_sequence = sequence;
       } else {
         clock_gettime(CLOCK_MONOTONIC, &shown);
@@ -3802,6 +3991,7 @@ static bool _drm_handle_frame_for_device(struct vt_drm_backend_state_t *drm,
     }
 
     uint32_t t = vt_util_get_time_msec();
+
     if (!was_bootstrapped) {
       vt_comp_frame_done_all(comp, t);
       wl_display_flush_clients(comp->wl.dsp);
@@ -3822,6 +4012,7 @@ static bool
 _drm_handle_cursor_commit_for_device(struct vt_drm_backend_state_t *drm,
                                      struct vt_output_t            *output) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !output || !output->user_data || !drm->impl)
     return false;
 
@@ -3883,6 +4074,7 @@ _drm_handle_cursor_commit_for_device(struct vt_drm_backend_state_t *drm,
 
 static void _drm_update_tearing_cap(struct vt_drm_backend_state_t *drm) {
   VT_PROFILE_SCOPE();
+
   if (!drm || !drm->impl)
     return;
 
@@ -3914,10 +4106,12 @@ static bool _drm_verify_caps(struct vt_drm_backend_state_t *drm) {
 
   if (drmGetCap(drm->drm_fd, DRM_CAP_CURSOR_WIDTH, &drm->cursor_w))
     drm->cursor_w = 64;
+
   if (drmGetCap(drm->drm_fd, DRM_CAP_CURSOR_HEIGHT, &drm->cursor_h))
     drm->cursor_h = 64;
 
   uint64_t cap = 0;
+
   if (drmGetCap(drm->drm_fd, DRM_CAP_PRIME, &cap) != 0 ||
       !(cap & DRM_PRIME_CAP_IMPORT)) {
     VT_WARN(drm->comp->log,
@@ -3942,6 +4136,7 @@ static bool _drm_verify_caps(struct vt_drm_backend_state_t *drm) {
 
   drm->caps[VT_DRM_CAP_MONOTONIC_TIMESTAMP] =
       drmGetCap(drm->drm_fd, DRM_CAP_TIMESTAMP_MONOTONIC, &cap) == 0 && cap;
+
   if (!drm->caps[VT_DRM_CAP_MONOTONIC_TIMESTAMP])
     VT_WARN(drm->comp->log, "DRM_CAP_TIMESTAMP_MONOTONIC unsupported");
 
@@ -3986,6 +4181,7 @@ bool backend_init_drm(struct vt_backend_t *backend) {
 
   struct vt_session_drm_t *session_drm =
       BACKEND_DATA(backend->comp->session, struct vt_session_drm_t);
+
   if (!session_drm) {
     VT_ERROR(backend->comp->log, "DRM session is not initialized.");
     goto fail;
@@ -4007,6 +4203,7 @@ bool backend_init_drm(struct vt_backend_t *backend) {
   struct vt_device_t *gpus[max_gpus];
   drm_master->n_drm =
       vt_session_enumerate_cards_drm(backend->comp->session, gpus, max_gpus);
+
   if (drm_master->n_drm == 0) {
     VT_ERROR(backend->comp->log, "No DRM devices were found.");
     goto fail;
@@ -4020,6 +4217,7 @@ bool backend_init_drm(struct vt_backend_t *backend) {
 
     struct vt_drm_backend_state_t *drm_backend =
         VT_ALLOC(backend->comp, sizeof(struct vt_drm_backend_state_t));
+
     if (!drm_backend) {
       VT_ERROR(backend->comp->log,
                "Failed to allocate DRM backend for GPU (%i).", gpus[i]->fd);
@@ -4044,6 +4242,7 @@ bool backend_init_drm(struct vt_backend_t *backend) {
   }
 
   struct vt_drm_backend_state_t *drm;
+
   wl_list_for_each(drm, &drm_master->backends, link) {
     drm->main_drm = drm == drm_master->main_drm ? NULL : drm_master->main_drm;
 
@@ -4074,6 +4273,7 @@ bool backend_init_drm(struct vt_backend_t *backend) {
       VT_ERROR(backend->comp->log, "Failed to build default DMABUF feedback.");
     } else {
       const uint32_t dmabuf_ver = 4;
+
       if (!vt_proto_linux_dmabuf_v1_init(backend->comp, default_feedback,
                                          dmabuf_ver)) {
         VT_ERROR(backend->comp->log,
@@ -4091,6 +4291,7 @@ bool backend_init_drm(struct vt_backend_t *backend) {
 
   // timelines import into the main device, the one the renderer waits on
   struct vt_renderer_t *r = backend->comp->renderer;
+
   if (drm_master->main_drm && r && r->impl.supports_explicit_sync &&
       r->impl.supports_explicit_sync(r)) {
     vt_proto_linux_drm_syncobj_v1_init(backend->comp,
@@ -4099,6 +4300,7 @@ bool backend_init_drm(struct vt_backend_t *backend) {
 
   if (backend->comp->have_proto_dmabuf_explicit_sync) {
     const uint32_t dmabuf_explicit_sync_ver = 2;
+
     if (!vt_proto_linux_explicit_sync_v1_init(backend->comp,
                                               dmabuf_explicit_sync_ver)) {
       VT_ERROR(backend->comp->log,
@@ -4124,6 +4326,7 @@ fail:
 bool backend_handle_frame_drm(struct vt_backend_t *backend,
                               struct vt_output_t  *output) {
   VT_PROFILE_SCOPE();
+
   if (!backend || !backend->comp || !backend->user_data || !output ||
       !output->user_data)
     return false;
@@ -4132,8 +4335,10 @@ bool backend_handle_frame_drm(struct vt_backend_t *backend,
       backend->comp->seat) {
     // Keybinds for VT switching
     struct vt_kb_modifiers_t mods = backend->comp->input_backend->mods;
+
     for (uint32_t i = 0; i < 12; i++) {
       uint32_t *vt = VT_ALLOC(backend->comp, sizeof(*vt));
+
       if (!vt)
         return false;
       *vt = i + 1;
@@ -4146,6 +4351,7 @@ bool backend_handle_frame_drm(struct vt_backend_t *backend,
 
   struct vt_drm_output_state_t *drm_output =
       BACKEND_DATA(output, struct vt_drm_output_state_t);
+
   if (!drm_output || !drm_output->drm_backend) {
     VT_ERROR(backend->comp->log, "No DRM device available for frame handling.");
     return false;
@@ -4156,6 +4362,7 @@ bool backend_handle_frame_drm(struct vt_backend_t *backend,
 bool backend_commit_cursor_only_drm(struct vt_backend_t *backend,
                                     struct vt_output_t  *output) {
   VT_PROFILE_SCOPE();
+
   if (!backend || !backend->comp || !backend->user_data || !output ||
       !output->user_data)
     return false;
@@ -4171,12 +4378,14 @@ bool backend_terminate_drm(struct vt_backend_t *backend) {
 
   struct vt_drm_backend_master_state_t *drm_master =
       BACKEND_DATA(backend, struct vt_drm_backend_master_state_t);
+
   if (!drm_master) {
     VT_PARAM_CHECK_FAIL(backend->comp);
     return false;
   }
   struct vt_drm_backend_state_t *main_drm = drm_master->main_drm;
   struct vt_drm_backend_state_t *drm, *tmp;
+
   wl_list_for_each_safe(drm, tmp, &drm_master->backends, link) {
     if (drm == main_drm)
       continue;
@@ -4191,10 +4400,13 @@ bool backend_terminate_drm(struct vt_backend_t *backend) {
 
   if (!wl_list_empty(&drm_master->seat_enable_listener.link))
     wl_list_remove(&drm_master->seat_enable_listener.link);
+
   if (!wl_list_empty(&drm_master->seat_disable_listener.link))
     wl_list_remove(&drm_master->seat_disable_listener.link);
+
   if (!wl_list_empty(&drm_master->session_terminate_listener.link))
     wl_list_remove(&drm_master->session_terminate_listener.link);
+
   if (!wl_list_empty(&drm_master->drm_change_listener.link))
     wl_list_remove(&drm_master->drm_change_listener.link);
 
@@ -4211,6 +4423,7 @@ bool backend_is_dmabuf_importable_drm(struct vt_backend_t     *backend,
                                       struct vt_dmabuf_attr_t *attr,
                                       int32_t                  device_fd) {
   VT_PROFILE_SCOPE();
+
   if (!backend || !backend->comp || !attr)
     return false;
 
@@ -4222,6 +4435,7 @@ bool backend_is_dmabuf_importable_drm(struct vt_backend_t     *backend,
 
   struct vt_drm_backend_master_state_t *master =
       BACKEND_DATA(backend, struct vt_drm_backend_master_state_t);
+
   if (!master || !master->main_drm)
     return false;
 
@@ -4254,11 +4468,13 @@ bool backend_get_ideal_format_for_output_drm(struct vt_backend_t *backend,
                                              uint32_t            *format,
                                              uint64_t            *modifier) {
   VT_PROFILE_SCOPE();
+
   if (!backend || !output || output->backend != backend || !format || !modifier)
     return false;
 
   struct vt_drm_output_state_t *state = output->user_data;
   struct vt_renderer_t         *renderer = backend->comp->renderer;
+
   if (!state || !state->crtc ||
       !renderer->impl.query_dmabuf_formats_with_renderer)
     return false;
@@ -4269,6 +4485,7 @@ bool backend_get_ideal_format_for_output_drm(struct vt_backend_t *backend,
   wl_array_init(&shared);
 
   bool found = false;
+
   if (!renderer->impl.query_dmabuf_formats_with_renderer(renderer, &sampling) ||
       !_drm_output_scanout_formats(state->drm_backend, state, &planes) ||
       !vt_drm_format_array_intersect(&shared, &sampling, &planes))
@@ -4278,13 +4495,16 @@ bool backend_get_ideal_format_for_output_drm(struct vt_backend_t *backend,
    */
   const uint32_t preferred[] = {DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888};
   unsigned       best_score = 0;
+
   for (size_t i = 0; i < sizeof(preferred) / sizeof(preferred[0]); i++) {
     struct vt_drm_format_t  key = {.format = preferred[i]};
     struct vt_drm_format_t *fmt = vt_drm_format_array_get_format(&shared, &key);
+
     if (!fmt)
       continue;
 
     struct vt_drm_format_modifier_t *mod;
+
     wl_array_for_each(mod, &fmt->mods) {
       if (mod->mod == DRM_FORMAT_MOD_INVALID || mod->_egl_ext_only ||
           (!state->drm_backend->caps[VT_DRM_CAP_ADDFB2_MODIFIERS] &&
@@ -4292,11 +4512,14 @@ bool backend_get_ideal_format_for_output_drm(struct vt_backend_t *backend,
         continue;
 
       unsigned score = 1;
+
       if (_drm_plane_has_format(state->crtc->plane_primary, fmt->format,
                                 mod->mod))
         score += 8;
+
       if (fmt->format == DRM_FORMAT_XRGB8888)
         score += 4;
+
       if (mod->mod == DRM_FORMAT_MOD_LINEAR)
         score += 2;
 
@@ -4348,11 +4571,13 @@ _drm_prepare_test_composition_layer(struct vt_drm_backend_state_t *drm,
   VT_PROFILE_SCOPE();
   struct vt_drm_framebuffer_t *fb = &drm_output->composition_test_fb;
   uint32_t                     format = output->format;
+
   if (output->n_render_buffers)
     return &drm_output->render_fbs[0];
 
   /* prefer the real swapchain layout once a composed frame exists. */
   struct vt_drm_layer_state_t *current;
+
   wl_array_for_each(current, &drm_output->current_layers) {
     if (current->role == VT_DRM_LAYER_COMPOSITED_SCENE && current->has_fb &&
         current->fb.layout.width == output->width &&
@@ -4361,9 +4586,9 @@ _drm_prepare_test_composition_layer(struct vt_drm_backend_state_t *drm,
       return &current->fb;
   }
 
-  if (fb->id && (fb->layout.width != output->width ||
-                 fb->layout.height != output->height ||
-                 fb->layout.format != format)) {
+  if (fb->id &&
+      (fb->layout.width != output->width ||
+       fb->layout.height != output->height || fb->layout.format != format)) {
     struct gbm_bo *bo = fb->_gbm_bo;
     /* throw away the old incompatible composition test fb */
     drm_fb_finish(drm, fb);
@@ -4381,6 +4606,7 @@ _drm_prepare_test_composition_layer(struct vt_drm_backend_state_t *drm,
     struct gbm_bo *bo =
         gbm_bo_create(master->main_drm->native_handle, output->width,
                       output->height, format, usage);
+
     if (!bo)
       return NULL;
 
@@ -4398,6 +4624,7 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
                                     struct vt_output_layer_state_t *layers,
                                     size_t layer_count) {
   VT_PROFILE_SCOPE();
+
   if (!backend || !backend->comp || !output || !output->user_data ||
       (layer_count > 0 && !layers)) {
     return false;
@@ -4448,12 +4675,13 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
   bool ok = false;
   bool have_scanout_candidate = false;
 
-  uint32_t          mode_blob = 0;
-  uint32_t          flags = 0;
-  drmModeAtomicReq *req = NULL;
+  uint32_t                           mode_blob = 0;
+  uint32_t                           flags = 0;
+  drmModeAtomicReq                  *req = NULL;
   const struct vt_drm_framebuffer_t *composition_fb = NULL;
 
   size_t liftoff_layer_count = 0;
+
   if (!_drm_ensure_scanout_formats(backend, drm_output))
     goto done;
 
@@ -4499,6 +4727,7 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
     /* test (cached) if the layer's format/modifier pair is elibable for direct
      * scanout on the output. */
     bool format_changed = false;
+
     if (!_drm_layer_format_eligible(drm_output, buf, i, &format_changed)) {
       if (format_changed && buf->impl->get_dmabuf) {
         struct vt_dmabuf_attr_t dmabuf;
@@ -4526,6 +4755,7 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
     /* This reuses the buffer attachment after its first successful import. */
     if (!drm_fb_init_from_buffer(drm, &test->fb, buf)) {
       struct vt_dmabuf_attr_t attr;
+
       if (vt_buffer_get_dmabuf(buf, &attr))
         drm_output->layer_plan_retry = true;
 
@@ -4539,6 +4769,7 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
     test->has_fb = true;
 
     test->use = use ? vt_buffer_use_ref(use) : NULL;
+
     if (use && !test->use) {
       VT_ERROR(backend->comp->log,
                "failed to reference buffer use for layer %zu "
@@ -4579,17 +4810,19 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
     if (!req)
       goto done_req;
 
-    composition_fb = _drm_prepare_test_composition_layer(drm, drm_output, output);
+    composition_fb =
+        _drm_prepare_test_composition_layer(drm, drm_output, output);
     struct vt_output_layer_state_t composition = {
         .src = {.width = output->width, .height = output->height},
         .dst = {.width = output->width, .height = output->height},
     };
     bool keep_fence =
         drm_output->crtc->plane_primary->props[VT_DRM_PLANE_IN_FENCE_FD] != 0;
+
     if (!composition_fb ||
         !drm_liftoff_set_layer_props(drm_output->liftoff_composition_layer,
-                                    &composition, composition_fb->id, -1, 0,
-                                    keep_fence)) {
+                                     &composition, composition_fb->id, -1, 0,
+                                     keep_fence)) {
       VT_TRACE(backend->comp->log,
                "Failed to prepare base framebuffer for layer test.");
       goto done_req;
@@ -4681,12 +4914,14 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
       /* surface layers retain their client buffer use. Buffer-only layers
        * are kept alive by the framebuffer reference. */
       planned->use = test->use ? vt_buffer_use_ref(test->use) : NULL;
+
       if (test->use && !planned->use)
         goto fail_plan;
 
       planned->acquire_fence_fd = vt_buffer_use_acquire_fence(test->use);
 
       drm_output->frame_stats.direct_layers++;
+
       if (planned->acquire_fence_fd >= 0)
         drm_output->frame_stats.direct_fenced++;
     } else {
@@ -4706,13 +4941,14 @@ static bool _drm_test_output_layers(struct vt_backend_t            *backend,
 
   /* a normal test request contains just the plane properties */
   if (req && !drm_output->needs_modeset && !drm->no_layer_plan_cache &&
-      (liftoff_layer_get_plane(drm_output->liftoff_composition_layer) != NULL) ==
-          drm_output->needs_compositing) {
+      (liftoff_layer_get_plane(drm_output->liftoff_composition_layer) !=
+       NULL) == drm_output->needs_compositing) {
     drm_output->layer_plan_req = req;
     drm_output->layer_plan_req_flags =
         DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT;
-    drm_output->layer_plan_composition_layout = drm_output->needs_compositing
-        ? composition_fb->layout : (struct vt_drm_fb_layout_t){0};
+    drm_output->layer_plan_composition_layout =
+        drm_output->needs_compositing ? composition_fb->layout
+                                      : (struct vt_drm_fb_layout_t){0};
     req = NULL;
   }
 
@@ -4769,6 +5005,7 @@ bool backend_test_output_layers_drm(struct vt_backend_t            *backend,
                                     struct vt_output_layer_state_t *layers,
                                     size_t layer_count) {
   VT_PROFILE_SCOPE();
+
   if (!backend || !backend->comp || !output || !output->user_data ||
       (layer_count && !layers))
     return false;
@@ -4780,6 +5017,7 @@ bool backend_test_output_layers_drm(struct vt_backend_t            *backend,
   drm_output->layer_plan_valid = false;
   drm_output->layer_plan_retry = false;
   drm_output->layer_plan_reused = false;
+
   if (drm_output->frame_layers.size)
     _drm_layers_finish(drm_output, &drm_output->frame_layers, -1);
 
@@ -4898,6 +5136,7 @@ static bool _drm_ensure_scanout_formats(struct vt_backend_t          *backend,
                 &formats, &master->main_drm->sampling_formats, &plane_formats);
 
   vt_drm_format_array_free(&plane_formats);
+
   if (!ok) {
     vt_drm_format_array_free(&formats);
     return false;
@@ -4922,6 +5161,7 @@ static bool _drm_layer_format_eligible(struct vt_drm_output_state_t *output,
   while (count <= index) {
     struct vt_drm_scanout_eligibility_t *entry =
         wl_array_add(cache, sizeof(*entry));
+
     if (!entry) {
       *changed = true;
       return false;
@@ -4937,6 +5177,7 @@ static bool _drm_layer_format_eligible(struct vt_drm_output_state_t *output,
   *changed = !entry->valid || entry->has_dmabuf != has_dmabuf ||
              (has_dmabuf &&
               (entry->format != attr.format || entry->modifier != attr.mod));
+
   if (!*changed)
     return entry->eligible;
 
@@ -4947,6 +5188,7 @@ static bool _drm_layer_format_eligible(struct vt_drm_output_state_t *output,
       .format = attr.format,
       .modifier = attr.mod,
   };
+
   if (has_dmabuf) {
     /* if the layer has a dmabuf, test if the scanout formats of the output
      * still include the layer's format */
@@ -4972,6 +5214,7 @@ _drm_output_scanout_formats(struct vt_drm_backend_state_t *drm,
   uint32_t crtc_mask = 1u << drm_output->crtc->index;
 
   struct vt_drm_plane_t *plane;
+
   wl_array_for_each(plane, &drm->planes) {
     if (!(plane->possible_crtcs & crtc_mask))
       continue;
@@ -5083,16 +5326,20 @@ bool backend_build_surface_feedback_drm(struct vt_backend_t         *backend,
 bool backend_prepare_output_frame_drm(struct vt_backend_t *backend,
                                       struct vt_output_t  *output) {
   VT_PROFILE_SCOPE();
+
   if (!backend || !backend->comp || backend->comp->suspended || !output ||
       !output->user_data)
     return false;
 
   struct vt_drm_output_state_t *drm_output =
       BACKEND_DATA(output, struct vt_drm_output_state_t);
+
   if (!drm_output)
     return false;
+
   if (drm_output->flip_inflight || drm_output->pending_valid)
     return false;
+
   if (!output->needs_repaint && drm_output->modeset_bootstrapped)
     return false;
 

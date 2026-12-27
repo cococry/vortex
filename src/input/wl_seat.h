@@ -96,14 +96,14 @@ struct vt_seat_cursor_image_t {
 #define VT_CURSOR_SHAPE_COUNT 37
 
 struct vt_seat_t {
-  struct wl_global *global;
-  struct wl_list    keyboards;
-  struct wl_list    pointers;
-  struct wl_list    relative_pointers;
-  struct wl_list    gesture_objects, active_gestures;
+  struct wl_global               *global;
+  struct wl_list                  keyboards;
+  struct wl_list                  pointers;
+  struct wl_list                  relative_pointers;
+  struct wl_list                  gesture_objects, active_gestures;
   struct vt_pointer_constraint_t *pointer_constraint;
-  struct wl_list    drag_resources;
-  struct wl_list    data_control_devices;
+  struct wl_list                  drag_resources;
+  struct wl_list                  data_control_devices;
 
   struct {
     struct vt_data_source_t *source;
@@ -125,9 +125,9 @@ struct vt_seat_t {
   } primary_selection;
 
   struct {
-    struct wl_list waiting, idled, inhibited;
+    struct wl_list          waiting, idled, inhibited;
     struct wl_event_source *recheck;
-    uint64_t       last_activity;
+    uint64_t                last_activity;
   } idle;
 
   struct {
@@ -146,11 +146,11 @@ struct vt_seat_t {
   bool drag_escape_pressed;
 
   struct {
-    struct wl_list          objects;
-    struct vt_text_input_t *active;
+    struct wl_list            objects;
+    struct vt_text_input_t   *active;
     struct xkb_compose_state *compose;
-    uint32_t                consumed[(KEY_CNT + 31) / 32];
-    bool                    compose_attempted;
+    uint32_t                  consumed[(KEY_CNT + 31) / 32];
+    bool                      compose_attempted;
   } text_input;
 
   struct vt_seat_focus_t kb_focus, ptr_focus;
@@ -158,18 +158,18 @@ struct vt_seat_t {
   struct vt_compositor_t *comp;
 
   struct wl_list                 keybinds, shell_keybinds;
-  uint32_t consumed_keys[(KEY_CNT + 31) / 32];
+  uint32_t                       consumed_keys[(KEY_CNT + 31) / 32];
   uint32_t                       serial;
   struct vt_kb_modifier_states_t _last_mods;
 
-  double pointer_x, pointer_y;
+  double     pointer_x, pointer_y;
   wl_fixed_t pointer_surface_x, pointer_surface_y;
 
   struct vt_seat_cursor_t       cursor;
   struct vt_surface_t          *cursor_output_surface;
   struct vt_seat_cursor_image_t cursor_shapes[VT_CURSOR_SHAPE_COUNT];
-  struct vt_box_t         cursor_box;
-  bool                    cursor_box_valid;
+  struct vt_box_t               cursor_box;
+  bool                          cursor_box_valid;
 
   struct wl_signal pointer_button;
   /* Carries a vt_seat_pointer_position_event_t. */
@@ -201,7 +201,7 @@ bool vt_seat_validate_input_serial(const struct vt_seat_t *seat,
                                    struct wl_client *client, uint32_t serial);
 
 bool vt_seat_validate_input_serial_age(const struct vt_seat_t *seat,
-                                       struct wl_client *client,
+                                       struct wl_client       *client,
                                        uint32_t serial, uint32_t now,
                                        uint32_t max_age);
 

@@ -26,8 +26,8 @@
 #include "src/core/profiling.h"
 #include "src/core/scene.h"
 #include "src/core/surface.h"
-#include "src/protocols/xdg_shell.h"
 #include "src/protocols/vt_surface.h"
+#include "src/protocols/xdg_shell.h"
 #include <wayland-server-core.h>
 #include <wayland-util.h>
 
@@ -86,6 +86,7 @@ static void _subcompositor_bind(struct wl_client *client, void *data,
 
   struct wl_resource *resource =
       wl_resource_create(client, &wl_subcompositor_interface, 1, id);
+
   if (resource == NULL) {
     wl_client_post_no_memory(client);
     return;
@@ -103,8 +104,10 @@ static void _subcompositor_destroy(struct wl_client   *client,
 static bool _surface_has_ancestor(struct vt_surface_t *surf,
                                   struct vt_surface_t *ancestor) {
   VT_PROFILE_SCOPE();
+
   while (surf && vt_surface_has_role(surf, VT_SURFACE_ROLE_SUBSURFACE)) {
     struct vt_subsurface_t *sub = surf->role.data;
+
     if (!sub)
       return false;
     surf = sub->parent;
@@ -180,6 +183,7 @@ static void _subcompositor_get_subsurface(struct wl_client   *client,
   }
 
   struct vt_subsurface_t *sub = calloc(1, sizeof(*sub));
+
   if (!sub) {
     wl_client_post_no_memory(client);
     return;
@@ -238,6 +242,7 @@ static void _subsurface_set_position(struct wl_client   *client,
   (void)client;
 
   struct vt_subsurface_t *sub = wl_resource_get_user_data(resource);
+
   if (!sub)
     return;
 
@@ -252,18 +257,22 @@ static void _subsurface_place(struct wl_resource *resource,
   VT_PROFILE_SCOPE();
   struct vt_subsurface_t *sub = wl_resource_get_user_data(resource);
   struct vt_surface_t    *sibling = wl_resource_get_user_data(sibling_resource);
+
   if (!sub || !sub->parent)
     return;
 
   struct vt_subsurface_t *reference = NULL;
+
   if (sibling != sub->parent) {
     struct vt_subsurface_t *it;
+
     wl_list_for_each(it, &sub->parent->subsurface.childs, link) {
       if (it != sub && it->surf == sibling) {
         reference = it;
         break;
       }
     }
+
     if (!reference) {
       wl_resource_post_error(resource, WL_SUBSURFACE_ERROR_BAD_SURFACE,
                              "reference surface is not a sibling or parent");
@@ -272,12 +281,14 @@ static void _subsurface_place(struct wl_resource *resource,
   }
 
   wl_list_remove(&sub->link);
+
   if (reference) {
     sub->pending_below_parent = reference->pending_below_parent;
     wl_list_insert(above ? &reference->link : reference->link.prev, &sub->link);
   } else {
     struct wl_list         *position = &sub->parent->subsurface.childs;
     struct vt_subsurface_t *it;
+
     wl_list_for_each(it, &sub->parent->subsurface.childs, link) {
       if (!it->pending_below_parent)
         break;
@@ -307,12 +318,15 @@ static void _subsurface_place_below(struct wl_client   *client,
 bool vt_subsurface_capture_stacking(struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
   size_t count = wl_list_length(&cu->surf->subsurface.childs);
+
   if (!count)
     return true;
   cu->subsurface_stack = calloc(count, sizeof(*cu->subsurface_stack));
+
   if (!cu->subsurface_stack)
     return false;
   struct vt_subsurface_t *sub;
+
   wl_list_for_each(sub, &cu->surf->subsurface.childs, link) {
     cu->subsurface_stack[cu->subsurface_stack_count++] =
         (struct vt_subsurface_stack_entry_t){sub->stacking_id,
@@ -325,11 +339,14 @@ void vt_subsurface_apply_stacking(struct vt_content_update_t *cu) {
   VT_PROFILE_SCOPE();
   /* IDs let queued parent commits safely outlive destroyed subsurfaces. */
   struct wl_list *position = &cu->surf->subsurface.stacking;
+
   for (size_t i = 0; i < cu->subsurface_stack_count; i++) {
     struct vt_subsurface_t *sub;
+
     wl_list_for_each(sub, &cu->surf->subsurface.childs, link) {
       if (sub->stacking_id != cu->subsurface_stack[i].id)
         continue;
+
       if (sub->stacking_link.prev != position ||
           sub->below_parent != cu->subsurface_stack[i].below_parent) {
         vt_scene_invalidate_visibility(cu->surf->comp);
@@ -347,10 +364,12 @@ void vt_subsurface_apply_stacking(struct vt_content_update_t *cu) {
 
 void vt_subsurface_surface_destroy(struct vt_surface_t *surf) {
   struct vt_subsurface_t *sub, *tmp;
+
   wl_list_for_each_safe(sub, tmp, &surf->subsurface.childs, link) {
     wl_resource_set_user_data(sub->resource, NULL);
     _destroy_subsurface(sub);
   }
+
   if (vt_surface_has_role(surf, VT_SURFACE_ROLE_SUBSURFACE) &&
       surf->role.data) {
     sub = surf->role.data;

@@ -28,25 +28,27 @@
 #include <limits.h>
 #include <wayland-server.h>
 
-static void _viewport_destroy(struct wl_client *client, struct wl_resource *res);
+static void _viewport_destroy(struct wl_client   *client,
+                              struct wl_resource *res);
 
 static void _viewport_unbind(struct wl_resource *res);
 
 static struct vt_surface_t *_viewport_get_surface(struct wl_resource *res);
 
-static void _viewport_set_source(struct wl_client *client, struct wl_resource *res,
-                                  wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
-                                  wl_fixed_t height);
+static void _viewport_set_source(struct wl_client   *client,
+                                 struct wl_resource *res, wl_fixed_t x,
+                                 wl_fixed_t y, wl_fixed_t width,
+                                 wl_fixed_t height);
 
-static void _viewport_set_destination(struct wl_client *client,
-                                       struct wl_resource *res, int32_t width,
-                                       int32_t height);
+static void _viewport_set_destination(struct wl_client   *client,
+                                      struct wl_resource *res, int32_t width,
+                                      int32_t height);
 
 static void _viewport_get(struct wl_client *client, struct wl_resource *res,
-                           uint32_t id, struct wl_resource *surface);
+                          uint32_t id, struct wl_resource *surface);
 
-static void _viewport_bind(struct wl_client *client, void *data, uint32_t version,
-                            uint32_t id);
+static void _viewport_bind(struct wl_client *client, void *data,
+                           uint32_t version, uint32_t id);
 
 static const struct wp_viewport_interface viewport_impl = {
     .destroy = _viewport_destroy,
@@ -59,13 +61,15 @@ static const struct wp_viewporter_interface manager_impl = {
     .get_viewport = _viewport_get,
 };
 
-static void _viewport_destroy(struct wl_client *client, struct wl_resource *res) {
+static void _viewport_destroy(struct wl_client   *client,
+                              struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
 }
 
 static void _viewport_unbind(struct wl_resource *res) {
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (!surf)
     return;
 
@@ -75,6 +79,7 @@ static void _viewport_unbind(struct wl_resource *res) {
 
 static struct vt_surface_t *_viewport_get_surface(struct wl_resource *res) {
   struct vt_surface_t *surf = wl_resource_get_user_data(res);
+
   if (!surf)
     wl_resource_post_error(res, WP_VIEWPORT_ERROR_NO_SURFACE,
                            "viewport surface has been destroyed");
@@ -82,16 +87,19 @@ static struct vt_surface_t *_viewport_get_surface(struct wl_resource *res) {
   return surf;
 }
 
-static void _viewport_set_source(struct wl_client *client, struct wl_resource *res,
-                                  wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
-                                  wl_fixed_t height) {
+static void _viewport_set_source(struct wl_client   *client,
+                                 struct wl_resource *res, wl_fixed_t x,
+                                 wl_fixed_t y, wl_fixed_t width,
+                                 wl_fixed_t height) {
   (void)client;
   struct vt_surface_t *surf = _viewport_get_surface(res);
+
   if (!surf)
     return;
 
   struct vt_viewport_t *pending = &surf->pending.viewport;
-  const wl_fixed_t unset = wl_fixed_from_int(-1);
+  const wl_fixed_t      unset = wl_fixed_from_int(-1);
+
   if (x == unset && y == unset && width == unset && height == unset) {
     pending->x = pending->y = pending->width = pending->height = 0;
     return;
@@ -109,15 +117,17 @@ static void _viewport_set_source(struct wl_client *client, struct wl_resource *r
   pending->height = height;
 }
 
-static void _viewport_set_destination(struct wl_client *client,
-                                       struct wl_resource *res, int32_t width,
-                                       int32_t height) {
+static void _viewport_set_destination(struct wl_client   *client,
+                                      struct wl_resource *res, int32_t width,
+                                      int32_t height) {
   (void)client;
   struct vt_surface_t *surf = _viewport_get_surface(res);
+
   if (!surf)
     return;
 
   struct vt_viewport_t *pending = &surf->pending.viewport;
+
   if (width == -1 && height == -1) {
     pending->dst_width = pending->dst_height = 0;
     return;
@@ -134,8 +144,9 @@ static void _viewport_set_destination(struct wl_client *client,
 }
 
 static void _viewport_get(struct wl_client *client, struct wl_resource *res,
-                           uint32_t id, struct wl_resource *surface) {
+                          uint32_t id, struct wl_resource *surface) {
   struct vt_surface_t *surf = wl_resource_get_user_data(surface);
+
   if (surf && surf->viewport) {
     wl_resource_post_error(res, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS,
                            "surface already has a viewport");
@@ -144,6 +155,7 @@ static void _viewport_get(struct wl_client *client, struct wl_resource *res,
 
   struct wl_resource *viewport = wl_resource_create(
       client, &wp_viewport_interface, wl_resource_get_version(res), id);
+
   if (!viewport) {
     wl_resource_post_no_memory(res);
     return;
@@ -152,14 +164,16 @@ static void _viewport_get(struct wl_client *client, struct wl_resource *res,
   if (surf)
     surf->viewport = viewport;
 
-  wl_resource_set_implementation(viewport, &viewport_impl, surf, _viewport_unbind);
+  wl_resource_set_implementation(viewport, &viewport_impl, surf,
+                                 _viewport_unbind);
 }
 
-static void _viewport_bind(struct wl_client *client, void *data, uint32_t version,
-                            uint32_t id) {
+static void _viewport_bind(struct wl_client *client, void *data,
+                           uint32_t version, uint32_t id) {
   (void)data;
   struct wl_resource *res =
       wl_resource_create(client, &wp_viewporter_interface, version, id);
+
   if (!res) {
     wl_client_post_no_memory(client);
     return;
@@ -181,11 +195,12 @@ void vt_proto_viewporter_surface_destroy(struct vt_surface_t *surf) {
 }
 
 bool vt_proto_viewporter_compute_size(struct vt_surface_t *surf,
-                                      uint32_t buffer_width,
-                                      uint32_t buffer_height,
-                                      int32_t *width, int32_t *height) {
+                                      uint32_t             buffer_width,
+                                      uint32_t buffer_height, int32_t *width,
+                                      int32_t *height) {
   const struct vt_viewport_t *viewport = &surf->pending.viewport;
-  int32_t scale = surf->pending.buffer_scale;
+  int32_t                     scale = surf->pending.buffer_scale;
+
   if (surf->pending.buffer_transform & 1) {
     uint32_t swap = buffer_width;
     buffer_width = buffer_height;
@@ -212,9 +227,10 @@ bool vt_proto_viewporter_compute_size(struct vt_surface_t *surf,
     return false;
   }
 
-  if (viewport->width &&
-      (((int64_t)viewport->x + viewport->width) * scale > (int64_t)buffer_width * 256 ||
-       ((int64_t)viewport->y + viewport->height) * scale > (int64_t)buffer_height * 256)) {
+  if (viewport->width && (((int64_t)viewport->x + viewport->width) * scale >
+                              (int64_t)buffer_width * 256 ||
+                          ((int64_t)viewport->y + viewport->height) * scale >
+                              (int64_t)buffer_height * 256)) {
     wl_resource_post_error(surf->viewport, WP_VIEWPORT_ERROR_OUT_OF_BUFFER,
                            "viewport source lies outside the buffer");
     return false;
