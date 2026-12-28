@@ -51,6 +51,7 @@
 #include <wayland-util.h>
 
 #include "core/compositor.h"
+#include "protocols/vt_shell.h"
 #include "core/output.h"
 #include "core/surface.h"
 #include "render/renderer.h"
@@ -4027,6 +4028,9 @@ _drm_handle_cursor_commit_for_device(struct vt_drm_backend_state_t *drm,
 
   if (!output->cursor_dirty)
     return true;
+
+  if (vt_proto_vt_shell_defer_cursor(output))
+    return false;
 
   struct vt_drm_kms_commit_t commit = {
       .output = drm_output,

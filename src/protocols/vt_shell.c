@@ -54,7 +54,8 @@ struct vt_shell_output_t {
   struct wl_listener      destroy;
   bool                    frame_pending, tracking, awaiting_frame;
   pixman_region32_t       pending_damage;
-  struct wl_event_source *damage_idle;
+  struct wl_event_source *damage_idle, *cursor_timer;
+  bool                    cursor_waiting, cursor_expired;
   uint32_t                serial, outstanding, ack;
 };
 
@@ -85,6 +86,7 @@ struct vt_shell_window_t {
 };
 
 static void _shell_destroy(struct wl_client *client, struct wl_resource *res);
+static int  _cursor_timeout(void *data);
 static void _send_damage(void *data);
 static void _track_damage(struct wl_client *client, struct wl_resource *res);
 static void _damage(struct wl_client *client, struct wl_resource *res,
@@ -194,6 +196,19 @@ static const struct vt_shell_window_v1_interface window_impl = {
 static void _shell_destroy(struct wl_client *client, struct wl_resource *res) {
   (void)client;
   wl_resource_destroy(res);
+}
+
+static int _cursor_timeout(void *data) {
+  struct vt_shell_output_t *handle = data;
+  struct vt_output_t       *output = handle->output;
+
+  handle->cursor_waiting = false;
+  handle->cursor_expired = true;
+
+  if (output->cursor_dirty)
+    vt_comp_schedule_cursor_commit(output->backend->comp, output);
+
+  return 0;
 }
 
 static void _send_damage(void *data) {
@@ -323,6 +338,9 @@ static void _output_unbind(struct wl_resource *res) {
   if (handle->damage_idle)
     wl_event_source_remove(handle->damage_idle);
 
+  if (handle->cursor_timer)
+    wl_event_source_remove(handle->cursor_timer);
+
   pixman_region32_fini(&handle->pending_damage);
   handle->output->shell_output = NULL;
   wl_resource_set_user_data(res, NULL);
@@ -348,6 +366,13 @@ static bool _output_apply(struct vt_surface_t        *surf,
 
   if (cu->state.buffer_attached && cu->shell_damage_ack && active &&
       cu->shell_damage_ack == handle->outstanding) {
+    if (handle->cursor_waiting) {
+      /* disarm cursor timer to skip _cursor_timeout and merge the cursor into
+       * the full output commit. */
+      wl_event_source_timer_update(handle->cursor_timer, 0);
+      handle->cursor_waiting = false;
+    }
+
     handle->outstanding = 0;
     /* keep accumulating desktop damage until the backend can present again. */
     handle->awaiting_frame = true;
@@ -1425,6 +1450,32 @@ pixman_region32_t *vt_proto_vt_shell_damage(struct vt_output_t *output) {
   return &handle->pending_damage;
 }
 
+bool vt_proto_vt_shell_defer_cursor(struct vt_output_t *output) {
+  struct vt_shell_output_t *handle = output->shell_output;
+
+  if (!handle || !output->shell_surface || handle->cursor_expired ||
+      (!handle->damage_idle && !handle->outstanding) ||
+      output->backend->comp->session_lock.active)
+    return false;
+
+  if (handle->cursor_waiting)
+    return true;
+
+  /* give this shell frame one refresh to pick up the latest cursor position */
+  if (!handle->cursor_timer)
+    handle->cursor_timer = wl_event_loop_add_timer(
+        output->backend->comp->wl.evloop, _cursor_timeout, handle);
+
+  uint32_t delay = (output->presentation_refresh_ns + 999999ULL) / 1000000;
+
+  /* defers the cursor-only to commit to be merged into the next compositing
+   * shell buffer commit, so that the server cannot schedule cursor-only commits
+   * while disregarding the compositing shell's buffers. */
+  handle->cursor_waiting = handle->cursor_timer &&
+      wl_event_source_timer_update(handle->cursor_timer, delay ? delay : 1) == 0;
+  return handle->cursor_waiting;
+}
+
 void vt_proto_vt_shell_schedule_damage(struct vt_output_t *output) {
   struct vt_shell_output_t *handle = output->shell_output;
 
@@ -1433,6 +1484,8 @@ void vt_proto_vt_shell_schedule_damage(struct vt_output_t *output) {
       handle->outstanding || handle->damage_idle ||
       !pixman_region32_not_empty(&handle->pending_damage))
     return;
+
+  handle->cursor_expired = false;
 
   struct vt_compositor_t *comp = output->backend->comp;
   handle->damage_idle =
