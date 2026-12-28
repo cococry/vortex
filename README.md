@@ -178,7 +178,7 @@ From the repository root, build a release with the comparison runner enabled.
 
 ```sh
 meson setup build-compare --buildtype=release \
-  -Drealtime=true -Dprofiling=false -Dprofiling_comparison=true
+  -Drealtime=false -Dprofiling=false -Dprofiling_comparison=true
 meson compile -C build-compare
 ```
 
