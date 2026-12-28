@@ -215,7 +215,7 @@ while True:
     done
     for i in 1 2 3; do
       sleep 0.15
-      weston-simple-shm &
+      weston-simple-damage &
     done
     wait -n
     exit 1
