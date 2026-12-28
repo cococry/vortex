@@ -8,7 +8,6 @@
 
 **TL;DR:** vortex is a completely standalone implementation of a Wayland-based desktop system. It not only implements hardware control, composition and presentation from scratch but also introduces a novel approach for writing Wayland window managers and compositor shells.
 
---- 
 
 **Read more about the vortex architecture [here](https://vortexcomp.org/architecture/).**
 
