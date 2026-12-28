@@ -1,5 +1,5 @@
 [wrap-git]
 directory = vortex-profiling
 url = https://github.com/cococry/vortex-profiling
-revision = 1.0.4
+revision = 1.1.1
 depth = 1
