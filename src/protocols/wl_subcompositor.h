@@ -36,6 +36,7 @@ struct vt_subsurface_t {
   struct wl_list link;          /* pending bottom to top */
   struct wl_list stacking_link; /* applied bottom to top */
   uint64_t       stacking_id;
+  int32_t        pending_x, pending_y;
   bool           pending_below_parent, below_parent;
 
   struct vt_scene_node_t *scene_node;
@@ -45,6 +46,7 @@ bool vt_proto_wl_subcompositor_init(struct vt_compositor_t *comp);
 
 struct vt_subsurface_stack_entry_t {
   uint64_t id;
+  int32_t  x, y;
   bool     below_parent;
 };
 

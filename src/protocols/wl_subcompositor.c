@@ -246,9 +246,8 @@ static void _subsurface_set_position(struct wl_client   *client,
   if (!sub)
     return;
 
-  if (sub->surf && sub->surf->scene_node) {
-    vt_scene_node_set_position(sub->surf->scene_node, x, y);
-  }
+  sub->pending_x = x;
+  sub->pending_y = y;
 }
 
 static void _subsurface_place(struct wl_resource *resource,
@@ -329,8 +328,11 @@ bool vt_subsurface_capture_stacking(struct vt_content_update_t *cu) {
 
   wl_list_for_each(sub, &cu->surf->subsurface.childs, link) {
     cu->subsurface_stack[cu->subsurface_stack_count++] =
-        (struct vt_subsurface_stack_entry_t){sub->stacking_id,
-                                             sub->pending_below_parent};
+        (struct vt_subsurface_stack_entry_t){.id = sub->stacking_id,
+                                             .x = sub->pending_x,
+                                             .y = sub->pending_y,
+                                             .below_parent =
+                                                 sub->pending_below_parent};
   }
   return true;
 }
@@ -346,6 +348,10 @@ void vt_subsurface_apply_stacking(struct vt_content_update_t *cu) {
     wl_list_for_each(sub, &cu->surf->subsurface.childs, link) {
       if (sub->stacking_id != cu->subsurface_stack[i].id)
         continue;
+
+      /* the parent commit moves the decoration and damages both positions */
+      vt_scene_node_set_position(sub->scene_node, cu->subsurface_stack[i].x,
+                                 cu->subsurface_stack[i].y);
 
       if (sub->stacking_link.prev != position ||
           sub->below_parent != cu->subsurface_stack[i].below_parent) {

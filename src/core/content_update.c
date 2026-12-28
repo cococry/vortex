@@ -319,6 +319,9 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
                                  0, 0, buffer->width, buffer->height);
   }
 
+  /* xdg window geometry includes subsurfaces at their committed positions */
+  vt_subsurface_apply_stacking(cu);
+
   if (vt_surface_role_is_active(surf) && surf->role.impl->apply) {
     bool role_applied = surf->role.impl->apply(surf, cu);
     assert(role_applied);
@@ -331,8 +334,6 @@ static bool _content_update_apply_one(struct vt_content_update_t *cu) {
   wl_list_insert_list(&surf->presentation_feedbacks,
                       &cu->state.presentation_feedbacks);
   wl_list_init(&cu->state.presentation_feedbacks);
-
-  vt_subsurface_apply_stacking(cu);
 
   vt_scene_node_mark_geometry_dirty(surf->scene_node);
 
