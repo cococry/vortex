@@ -1,4 +1,8 @@
-# vortex
+<p align="center">
+  <a href="https://vortexcomp.org">
+    <img src="./assets/logo-banner.png" alt="vortex" width="455">
+  </a>
+</p>
 
 [vortex](https://vortexcomp.org) is an independent wayland compositor written in C.
 
