@@ -1405,7 +1405,10 @@ void vt_proto_vt_shell_frame(struct vt_output_t *output, uint32_t time) {
       output->backend->comp->session_lock.active)
     return;
 
-  vt_proto_vt_shell_schedule_damage(output);
+  /* Flush visible updates before checking which views can get callbacks. */
+  if (handle->damage_idle)
+    wl_event_source_remove(handle->damage_idle);
+  _send_damage(handle);
 
   if (handle->frame_pending) {
     handle->frame_pending = false;

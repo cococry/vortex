@@ -1425,6 +1425,11 @@ fail:
 static bool _drm_scanout_fence_ready(struct vt_surface_t    *surface,
                                      struct vt_buffer_use_t *use) {
   VT_PROFILE_SCOPE();
+  /* the shell already composed the output. let KMS wait on its render
+   * fence just like the built-in renderer's, instead of sampling it again. */
+  if (vt_surface_has_role(surface, VT_SURFACE_ROLE_VT_SHELL_OUTPUT))
+    return true;
+
   int fd = vt_buffer_use_acquire_fence(use);
 
   if (fd >= 0 && !use->acquire_fence_signaled) {
