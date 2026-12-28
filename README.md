@@ -8,23 +8,9 @@
 
 **TL;DR:** vortex is a completely standalone implementation of a Wayland-based desktop system. It not only implements hardware control, composition and presentation from scratch but also introduces a novel approach to writing Wayland window managers and compositor shells.
 
-## Architecture
+--- 
 
-In the vortex architecture, `vortex-server` acts as the compositing server, implementing the upstream Wayland protocols required by regular Wayland clients. Being a compositing server, however, it also handles native presentation and composition by default. Anything outside of this scope is not part of the server in the vortex architecture.
-
-Thus, window management and related aspects are delegated to clients of the [vortex protocols](https://github.com/cococry/vortex-protocols), with the compositor shell itself simply being another client of these protocols.
-
-This architecture makes use of the existing IPC mechanisms of the Wayland protocol while allowing window managers and compositing shells for vortex to be written in **any programming language** with bindings to libwayland-client.
-
-While no client other than the shell can control window management or composition, the vortex protocols are designed with shell periphery in mind. Shell periphery, or shell-adjacent clients, are standalone processes that are deeply integrated into the desktop shell but require separation from it. Examples include a window switcher GUI, a desktop bar or a GUI displaying the window geometry of a workspace.
-
-With the vortex protocols being subscription-based, they can be integrated into existing application event loops with ease. This enables the development of shell-adjacent applications that use the vortex protocols to obtain information such as window lists, window properties, read-only buffers and more.
-
-Furthermore, the vortex shell protocol lets shells disable built-in composition and take full control of rendering. It allows them to describe an off-screen buffer to the server by means of a handle, which the server will then present. A reasonable shell would render its scene into a DMA-BUF-backed buffer that can be directly scanned out by `vortex-server`. 
-
-This, paired with built-in bidirectional damage region communication between the shell and the server, allows custom compositing shells to leverage partial rendering, skipped presentations and direct scanout. Combined, this enables them to retain the performance benefits of native composition.
-
-If no compositing shell overrides the built-in composition, vortex uses [runara](https://github.com/cococry/runara), a high-performance 2D rendering engine, to render through OpenGL or Vulkan, depending on availability. If the scene configuration allows for it, vortex will directly scan out **individual surfaces** through its [hybrid direct scanout system](https://vortexcomp.org/#features).
+**Read more about the vortex architecture [here](https://vortexcomp.org/architecture/).**
 
 ## Build & Run
 
