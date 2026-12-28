@@ -84,8 +84,6 @@ struct vt_window_interaction_t {
   struct vt_window_resize_t resize;
   int32_t                   sent_width, sent_height;
   uint32_t                  applied_resize_revision;
-  uint32_t                  last_resize_msec, resize_interval_msec;
-  bool                      resize_scheduled;
 };
 
 struct vt_window_manager_t {
@@ -102,7 +100,6 @@ struct vt_window_manager_t {
   struct wl_listener pointer_position;
 
   struct vt_window_interaction_t interaction;
-  struct wl_event_source        *resize_timer;
 };
 
 /* initializes the window manager */

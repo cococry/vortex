@@ -1388,6 +1388,17 @@ void vt_proto_vt_shell_frame(struct vt_output_t *output, uint32_t time) {
   if (!handle)
     return;
 
+  if (!handle->outstanding) {
+    if (handle->cursor_waiting) {
+      /* disarm them cursor timer if is still armed. prevents a late timeout
+       * from firing after the frame has already been presented. */
+      wl_event_source_timer_update(handle->cursor_timer, 0);
+      handle->cursor_waiting = false;
+    }
+
+    handle->cursor_expired = false;
+  }
+
   handle->awaiting_frame = false;
 
   if (output->backend->comp->suspended ||
@@ -1453,15 +1464,29 @@ pixman_region32_t *vt_proto_vt_shell_damage(struct vt_output_t *output) {
 bool vt_proto_vt_shell_defer_cursor(struct vt_output_t *output) {
   struct vt_shell_output_t *handle = output->shell_output;
 
-  if (!handle || !output->shell_surface || handle->cursor_expired ||
-      (!handle->damage_idle && !handle->outstanding) ||
-      output->backend->comp->session_lock.active)
+  struct vt_compositor_t *comp = output->backend->comp;
+
+  if (!handle || handle->cursor_expired || comp->session_lock.active)
     return false;
+
+  /* a resize configure can be in flight before there's any shell damage */
+  if (!output->shell_surface || (!handle->damage_idle && !handle->outstanding)) {
+    const struct vt_window_interaction_t *grab = &comp->wm.interaction;
+    const struct vt_seat_t *seat = comp->seat;
+
+    /* let the cursor-only commit proceed when there is no active resize */
+    if (!grab->resize.edges ||
+        grab->resize.revision == grab->applied_resize_revision ||
+        seat->pointer_x < output->x || seat->pointer_y < output->y ||
+        seat->pointer_x >= (double)output->x + output->logical_width ||
+        seat->pointer_y >= (double)output->y + output->logical_height)
+      return false;
+  }
 
   if (handle->cursor_waiting)
     return true;
 
-  /* give this shell frame one refresh to pick up the latest cursor position */
+  /* give the new buffer one refresh to pick up the latest cursor position */
   if (!handle->cursor_timer)
     handle->cursor_timer = wl_event_loop_add_timer(
         output->backend->comp->wl.evloop, _cursor_timeout, handle);
