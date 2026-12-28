@@ -1013,6 +1013,10 @@ static void _drm_page_flip_handler(int fd, unsigned int frame, unsigned int sec,
   /* We only send frame_done's to our clients when this page flip event was not
    * caused by a cursor-only commit */
   if (frame_commit) {
+    VT_TRACE(output->backend->comp->log,
+             "Frame presented on CRTC %u sequence=%" PRIu64 " at %u.%06u",
+             drm_output->crtc->id, sequence, sec, usec);
+
     uint32_t t = vt_util_get_time_msec();
     vt_comp_frame_done(output->backend->comp, output, t);
     vt_proto_fifo_output_presented(output);
@@ -3055,13 +3059,10 @@ static void _drm_output_move_cursor(struct vt_output_t *output, int32_t x,
   cursor->x = x;
   cursor->y = y;
 
-  const struct vt_drm_cursor_image_t *image = cursor->image;
-
   _drm_output_cursor_update_visibility(output, cursor);
 
-  cursor->visible = image && image->has_fb && x + (int32_t)image->width > 0 &&
-                    y + (int32_t)image->height > 0 &&
-                    x < (int32_t)output->width && y < (int32_t)output->height;
+  if (!old_visible && !cursor->visible)
+    return;
 
   bool changed = old_x != cursor->x || old_y != cursor->y ||
                  old_visible != cursor->visible;

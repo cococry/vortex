@@ -21,6 +21,8 @@
  */
 
 #define _POSIX_C_SOURCE 200809L
+#define _SUBSYS_NAME "VT_PROTO_COMMIT_TIMING"
+
 #include "commit_timing.h"
 #include "commit-timing-v1-server-protocol.h"
 #include "src/core/content_update.h"
@@ -232,6 +234,8 @@ bool vt_proto_commit_timing_constrain(struct vt_content_update_t *cu) {
     return false;
   }
 
+  VT_TRACE(cu->surf->comp->log, "Holding update %p for timestamp (%d ms).",
+           (void *)cu, delay);
   vt_content_update_add_constraint(cu, &deadline->constraint);
   return true;
 }

@@ -326,6 +326,9 @@ static bool target_select(struct renderer *r, struct target *target) {
           .user = target,
           .create_vk_surface = create_surface,
           .framebuffer_size = framebuffer_size,
+          /* the server already paces damage on this output's page flips */
+          .disable_vsync = true,
+          .allow_vsync_fallback = true,
       };
 
       if (rn_vk_surface_create(r->runara, &impl, &target->vk) != RN_OK ||

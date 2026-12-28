@@ -361,6 +361,8 @@ static bool _acquire_attach(struct vt_content_update_t       *cu,
     return false;
   }
 
+  VT_TRACE(cu->surf->comp->log, "Holding update %p for acquire point.",
+           (void *)cu);
   vt_content_update_add_constraint(cu, &w->constraint);
   return true;
 }
