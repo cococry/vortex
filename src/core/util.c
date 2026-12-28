@@ -154,39 +154,89 @@ char *vt_util_log_get_filepath() {
   return logfile;
 }
 
-void vt_util_log_header(FILE *stream, log_level_t lvl) {
-  static const char *lvl_str[VT_LL_COUNT] = {"TRACE", "INFO", "WARNING",
-                                             "ERROR", "FATAL"};
-  static const char *lvl_clr[VT_LL_COUNT] = {
-      "\033[1;32m",   // TRACE - bright green
-      "\033[1;36m",   // INFO - bright cyan
-      "\033[1;33m",   // WARNING - yellow
-      "\033[1;31m",   // ERROR - bright red
-      "\033[38;5;88m" // FATAL - dark red
-  };
-  const char *fnt_bold = "\033[1m";
-  const char *clr_reset = "\033[0m";
-  const char *clr_blue = "\033[1;34m";
+void vt_util_logv(FILE *stream, log_level_t level, const char *subsystem,
+                  const char *func, const char *file, int line, const char *fmt,
+                  va_list args) {
+  static const char *const names[] = {"TRACE", "INFO", "WARNING", "ERROR",
+                                      "FATAL"};
+  static const char *const colors[] = {"\033[1;32m", "\033[1;36m", "\033[1;33m",
+                                       "\033[1;31m", "\033[38;5;88m"};
+  static _Thread_local time_t second;
+  static _Thread_local char   stamp[9];
+  char                        local[1024], *body = local;
+  va_list                     copy;
+  va_copy(copy, args);
+  int length = vsnprintf(local, sizeof(local), fmt, copy);
+  va_end(copy);
 
-  time_t    rawtime;
-  struct tm timeinfo;
-  // 9 = HH:MM:SS + null terminator
-  char timebuf[9];
-  time(&rawtime);
-  localtime_r(&rawtime, &timeinfo);
-  strftime(timebuf, sizeof(timebuf), "%H:%M:%S", &timeinfo);
+  if (length < 0)
+    return;
 
-  bool colorize = (stream == stderr || stream == stdout);
-  fprintf(stream,
-          "["_BRAND_NAME
-          "]: %s%s%s%s: %s%s%s%s: ",
-          // log level
-          colorize ? lvl_clr[lvl] : "", colorize ? fnt_bold : "", lvl_str[lvl],
-          colorize ? clr_reset : "",
+  if ((size_t)length >= sizeof(local)) {
+    length = vasprintf(&body, fmt, args);
+    if (length < 0)
+      return;
+  }
 
-          // time (blue, bold)
-          colorize ? fnt_bold : "", colorize ? clr_blue : "", timebuf,
-          colorize ? clr_reset : "");
+  time_t now = time(NULL);
+  if (now != second || !stamp[0]) {
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(stamp, sizeof(stamp), "%H:%M:%S", &tm);
+    second = now;
+  }
+
+  FILE *console = level >= VT_LL_ERR ? stderr : stdout;
+  FILE *mirror = stream != stdout && stream != stderr && level != VT_LL_INFO
+                     ? console
+                     : NULL;
+
+  if (level >= VT_LL_ERR)
+    fflush(stdout);
+
+  if (stream == stdout)
+    stream = console;
+
+  for (FILE *out = stream; out; out = mirror, mirror = NULL) {
+    flockfile(out);
+
+    if (out == stdout || out == stderr)
+      fprintf(out,
+              "[" _BRAND_NAME
+              "]: %s\033[1m%s\033[0m: \033[1m\033[1;34m%s\033[0m: ",
+              colors[level], names[level], stamp);
+    else
+      fprintf(out, "[" _BRAND_NAME "]: %s: %s: ", names[level], stamp);
+
+    fprintf(out, "%s: ", subsystem);
+
+    if (func && level != VT_LL_INFO) {
+      if (level == VT_LL_TRACE)
+        fprintf(out, "%s: ", func);
+      else
+        fprintf(out, "%s (%s:%d): ", func, file, line);
+    }
+
+    fwrite_unlocked(body, 1, length, out);
+    putc_unlocked('\n', out);
+
+    if (level >= VT_LL_WARN)
+      fflush(out);
+
+    funlockfile(out);
+  }
+
+  if (body != local)
+    free(body);
+}
+
+void vt_util_log(FILE *stream, log_level_t level, const char *subsystem,
+                 const char *func, const char *file, int line, const char *fmt,
+                 ...) {
+  va_list args;
+  va_start(args, fmt);
+  vt_util_logv(stream, level, subsystem, func, file, line, fmt, args);
+  va_end(args);
 }
 
 // handle_noop + vt_util_emit_signal =>

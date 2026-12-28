@@ -23,6 +23,7 @@
 #pragma once
 
 #include <assert.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,107 +33,28 @@
 #define _BRAND_NAME "vortex"
 #define _VERSION    "alpha 0.1"
 
-#define VT_TRACE(logstate, ...)                                                \
-  if (!(logstate).quiet) {                                                     \
-    if ((logstate).verbose) {                                                  \
-      do {                                                                     \
-        vt_util_log_header((logstate).stream, VT_LL_TRACE);                    \
-        fprintf((logstate).stream, "%s: %s: ", _SUBSYS_NAME, __func__);        \
-        fprintf((logstate).stream, __VA_ARGS__);                               \
-        fprintf((logstate).stream, "\n");                                      \
-        if ((logstate).stream != stdout && (logstate).stream != stderr &&      \
-            !(logstate).quiet) {                                               \
-          vt_util_log_header(stdout, VT_LL_TRACE);                             \
-          fprintf(stdout, "%s: %s: ", _SUBSYS_NAME, __func__);                 \
-          fprintf(stdout, __VA_ARGS__);                                        \
-          fprintf(stdout, "\n");                                               \
-        }                                                                      \
-      } while (0);                                                             \
-    }                                                                          \
-  }
-
-// shown without --verbose, for summaries rather than problems
-#define VT_INFO(logstate, ...)                                                 \
-  if (!(logstate).quiet) {                                                     \
-    do {                                                                       \
-      vt_util_log_header((logstate).stream, VT_LL_INFO);                       \
-      fprintf((logstate).stream, "%s: ", _SUBSYS_NAME);                        \
-      fprintf((logstate).stream, __VA_ARGS__);                                 \
-      fprintf((logstate).stream, "\n");                                        \
-    } while (0);                                                               \
-  }
-
-#define VT_WARN(logstate, ...)                                                 \
-  if (!(logstate).quiet) {                                                     \
-    do {                                                                       \
-      vt_util_log_header((logstate).stream, VT_LL_WARN);                       \
-      fprintf((logstate).stream, "%s: %s (%s:%d): ", _SUBSYS_NAME, __func__,   \
-              __FILE__, __LINE__);                                             \
-      fprintf((logstate).stream, __VA_ARGS__);                                 \
-      fprintf((logstate).stream, "\n");                                        \
-      if ((logstate).stream != stdout && (logstate).stream != stderr &&        \
-          !(logstate).quiet) {                                                 \
-        vt_util_log_header(stdout, VT_LL_WARN);                                \
-        fprintf(stdout, "%s: %s (%s:%d): ", _SUBSYS_NAME, __func__, __FILE__,  \
-                __LINE__);                                                     \
-        fprintf(stdout, __VA_ARGS__);                                          \
-        fprintf(stdout, "\n");                                                 \
-      }                                                                        \
-    } while (0);                                                               \
-  }
-
-#define VT_ERROR(logstate, ...)                                                \
-  if (!(logstate).quiet) {                                                     \
-    do {                                                                       \
-      FILE *_stream =                                                          \
-          ((logstate).stream == stdout) ? stderr : (logstate).stream;          \
-      vt_util_log_header(_stream, VT_LL_ERR);                                  \
-      fprintf(_stream, "%s: %s (%s:%d): ", _SUBSYS_NAME, __func__, __FILE__,   \
-              __LINE__);                                                       \
-      fprintf(_stream, __VA_ARGS__);                                           \
-      fprintf(_stream, "\n");                                                  \
-      if ((logstate).stream != stdout && (logstate).stream != stderr &&        \
-          !(logstate).quiet) {                                                 \
-        vt_util_log_header(stderr, VT_LL_ERR);                                 \
-        fprintf(stderr, "%s: %s (%s:%d): ", _SUBSYS_NAME, __func__, __FILE__,  \
-                __LINE__);                                                     \
-        fprintf(stderr, __VA_ARGS__);                                          \
-        fprintf(stderr, "\n");                                                 \
-      }                                                                        \
-    } while (0);                                                               \
-  }
-
-#define VT_ERROR_HEADLESS(...)                                                 \
+#define VT_LOG(logstate, level, ...)                                           \
   do {                                                                         \
-    FILE *_stream = stderr;                                                    \
-    vt_util_log_header(_stream, VT_LL_ERR);                                    \
-    fprintf(_stream, "%s: %s (%s:%d): ", _SUBSYS_NAME, __func__, __FILE__,     \
-            __LINE__);                                                         \
-    fprintf(_stream, __VA_ARGS__);                                             \
-    fprintf(_stream, "\n");                                                    \
-  } while (0);
+    if (!(logstate).quiet && ((level) != VT_LL_TRACE || (logstate).verbose))   \
+      vt_util_log((logstate).stream, level, _SUBSYS_NAME, __func__, __FILE__,  \
+                  __LINE__, __VA_ARGS__);                                      \
+  } while (0)
+
+#define VT_TRACE(logstate, ...) VT_LOG(logstate, VT_LL_TRACE, __VA_ARGS__)
+#define VT_INFO(logstate, ...) VT_LOG(logstate, VT_LL_INFO, __VA_ARGS__)
+#define VT_WARN(logstate, ...) VT_LOG(logstate, VT_LL_WARN, __VA_ARGS__)
+#define VT_ERROR(logstate, ...) VT_LOG(logstate, VT_LL_ERR, __VA_ARGS__)
+#define VT_ERROR_HEADLESS(...)                                                 \
+  vt_util_log(stderr, VT_LL_ERR, _SUBSYS_NAME, __func__, __FILE__, __LINE__,   \
+              __VA_ARGS__)
 
 #define log_fatal(logstate, ...)                                               \
-  if (!(logstate).quiet) {                                                     \
-    do {                                                                       \
-      FILE *_stream =                                                          \
-          ((logstate).stream == stdout) ? stderr : (logstate).stream;          \
-      vt_util_log_header(_stream, VT_LL_FATAL);                                \
-      fprintf(_stream, "%s: %s (%s:%d): ", _SUBSYS_NAME, __func__, __FILE__,   \
-              __LINE__);                                                       \
-      fprintf(_stream, __VA_ARGS__);                                           \
-      fprintf(_stream, "\n");                                                  \
-      if ((logstate).stream != stdout && (logstate).stream != stderr &&        \
-          !(logstate).quiet) {                                                 \
-        vt_util_log_header(stderr, VT_LL_FATAL);                               \
-        fprintf(stderr, "%s: %s (%s:%d): ", _SUBSYS_NAME, __func__, __FILE__,  \
-                __LINE__);                                                     \
-        fprintf(stderr, __VA_ARGS__);                                          \
-        fprintf(stderr, "\n");                                                 \
-      }                                                                        \
+  do {                                                                         \
+    if (!(logstate).quiet) {                                                   \
+      VT_LOG(logstate, VT_LL_FATAL, __VA_ARGS__);                              \
       exit(1);                                                                 \
-    } while (0);                                                               \
-  }
+    }                                                                          \
+  } while (0)
 
 #define VT_PARAM_CHECK_FAIL(comp)                                              \
   do {                                                                         \
@@ -164,7 +86,13 @@ typedef enum {
   VT_LL_COUNT
 } log_level_t;
 
-void vt_util_log_header(FILE *stream, log_level_t lvl);
+void vt_util_log(FILE *stream, log_level_t level, const char *subsystem,
+                 const char *func, const char *file, int line,
+                 const char *fmt, ...) __attribute__((format(printf, 7, 8)));
+
+void vt_util_logv(FILE *stream, log_level_t level, const char *subsystem,
+                  const char *func, const char *file, int line,
+                  const char *fmt, va_list args);
 
 char *vt_util_log_get_filepath();
 

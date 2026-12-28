@@ -1616,7 +1616,7 @@ static bool _dmabuf_buffer_get_dmabuf(struct vt_buffer_t      *buf,
     VT_ERROR(buf->comp->log,
              "Requested dmabuf backing of buffer %p but cannot find dmabuf "
              "attachment",
-             (void *)buf)
+             (void *)buf);
     return false;
   }
 

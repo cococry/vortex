@@ -286,7 +286,7 @@ bool _vt_li_input_handle_pointer_motion_event(
     }
   }
 
-  VT_TRACE(li->comp->log, "Handled pointer motion event: %lfx%lf", posx, posy)
+  VT_TRACE(li->comp->log, "Handled pointer motion event: %lfx%lf", posx, posy);
   vt_seat_handle_pointer_motion(li->comp->seat, posx, posy, time);
 
   return true;
@@ -455,7 +455,7 @@ static void _vt_li_log_devices(struct vt_input_backend_li_t *li) {
                libinput_device_has_capability(dev, LIBINPUT_DEVICE_CAP_TOUCH)
                    ? "touch"
                    : "");
-      VT_TRACE(li->comp->log, msg);
+      VT_TRACE(li->comp->log, "%s", msg);
       printed = true;
     }
 

@@ -48,6 +48,9 @@ static void start_realtime(struct vt_compositor_t *c) {
 #endif
 
 int main(int argc, char **argv) {
+  static char stdout_buffer[64 * 1024];
+  setvbuf(stdout, stdout_buffer, _IOFBF, sizeof(stdout_buffer));
+
   struct vt_compositor_t *c = calloc(1, sizeof(*c));
 
   if (!vt_comp_init(c, argc, argv))

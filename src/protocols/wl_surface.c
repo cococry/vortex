@@ -219,7 +219,7 @@ void _wl_surface_commit(struct wl_client   *client,
   }
 
   VT_TRACE(surf->comp->log, "Got wl_surface.commit for surface %p",
-           (void *)surf)
+           (void *)surf);
 
 #ifdef WL_SURFACE_GET_RELEASE_SINCE_VERSION
   if (!wl_list_empty(&surf->pending.release_callbacks) && !surf->pending.buf) {
@@ -511,7 +511,7 @@ void _wl_surface_destroy(struct wl_client   *client,
   }
 
   VT_TRACE(surf->comp->log,
-           "Got wl_surface.destroy: Destroying surface resource.")
+           "Got wl_surface.destroy: Destroying surface resource.");
 
   wl_resource_destroy(resource);
 }
@@ -524,7 +524,7 @@ void _wl_surface_handle_resource_destroy(struct wl_resource *resource) {
     return;
   }
 
-  VT_TRACE(surf->comp->log, "Got wl_surface.destroy")
+  VT_TRACE(surf->comp->log, "Got wl_surface.destroy");
 
   /* A submitted frame may still be awaiting its page-flip event. Drop all
    * borrowed references before freeing the surface, including duplicates

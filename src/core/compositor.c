@@ -444,12 +444,16 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
         continue;
 
       if (_flag_cmp(flag, "--logfile", "-lf")) {
+        if (c->log.stream != stdout && c->log.stream != stderr)
+          continue;
+
         // keep the current stream on failure, log macros never check NULL
         const char *logpath = vt_util_log_get_filepath();
         FILE       *stream = logpath ? fopen(logpath, "a") : NULL;
 
         if (stream) {
-          setvbuf(stream, NULL, _IONBF, 0);
+          static char log_buffer[64 * 1024];
+          setvbuf(stream, log_buffer, _IOFBF, sizeof(log_buffer));
           c->log.stream = stream;
         } else {
           perror("log fopen");
@@ -645,7 +649,7 @@ bool _vt_comp_handle_cmd_flags(struct vt_compositor_t *c, int argc, char **argv,
 #elif VT_HAS_OPENGL
     selected_renderer = VT_RENDERING_BACKEND_EGL_OPENGL;
 #else
-    VT_ERROR(c->log, "Vortex has not built any GPU renderers. Exiting.")
+    VT_ERROR(c->log, "Vortex has not built any GPU renderers. Exiting.");
     exit(1);
 #endif
   }
@@ -1193,8 +1197,8 @@ static void _sig_handler(int sig) {
                 : stderr;
   fprintf(f, "\n[vortex] ===== Fatal signal %d (%s) =====\n", sig,
           strsignal(sig));
-  backtrace_symbols_fd(trace, n, fileno(f));
   fflush(f);
+  backtrace_symbols_fd(trace, n, fileno(f));
 
   signal(sig, SIG_DFL);
   raise(sig);
@@ -1485,6 +1489,14 @@ void vt_comp_run(struct vt_compositor_t *c) {
 
   while (c->running) {
     vt_util_arena_reset(&c->frame_arena);
+
+    /* drain this dispatch's logs before we go to sleep */
+    if (!c->log.quiet) {
+      fflush(stdout);
+
+      if (c->log.stream != stdout)
+        fflush(c->log.stream);
+    }
 
     if (wl_event_loop_dispatch(c->wl.evloop, -1) < 0) {
       c->running = false;
