@@ -29,14 +29,19 @@
 #include "core/surface.h"
 #include "foreign_toplevel_list.h"
 #include "input/wl_seat.h"
+#include "linux_dmabuf.h"
 #include "protocols/keyboard_shortcuts_inhibit.h"
 #include "vt-shell-v1-server-protocol.h"
 #include "vt_keybinds.h"
 #include "vt_surface.h"
 #include "vt_window_list.h"
+#include "wl_surface.h"
 #include "xdg_shell.h"
+#include <linux/sync_file.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 struct vt_shell_t {
   struct wl_resource         *res;
@@ -53,10 +58,11 @@ struct vt_shell_output_t {
   struct vt_surface_t    *surface;
   struct wl_listener      destroy;
   bool                    frame_pending, tracking, awaiting_frame;
-  pixman_region32_t       pending_damage;
+  pixman_region32_t       pending_damage, sent_damage;
   struct wl_event_source *damage_idle, *cursor_timer;
   bool                    cursor_waiting, cursor_expired;
   uint32_t                serial, outstanding, ack;
+  int                     render_fence;
 };
 
 struct vt_shell_pointer_binding_t {
@@ -93,6 +99,13 @@ static void _damage(struct wl_client *client, struct wl_resource *res,
                     int32_t x, int32_t y, int32_t width, int32_t height);
 static void _ack_damage(struct wl_client *client, struct wl_resource *res,
                         uint32_t serial);
+static void _get_buffers(struct wl_client *client, struct wl_resource *res,
+                         uint32_t id, uint32_t width, uint32_t height);
+static void _set_render_fence(struct wl_client *client, struct wl_resource *res,
+                              int fd);
+static void _finish_batch(struct vt_shell_output_t *handle);
+static void _present(struct wl_client *client, struct wl_resource *res,
+                     uint32_t serial, struct wl_resource *buffer, int fd);
 static void _output_detach(struct vt_shell_output_t *handle);
 static void _output_surface_destroy(struct wl_listener *listener, void *data);
 static void _output_unbind(struct wl_resource *res);
@@ -155,6 +168,9 @@ static const struct vt_shell_output_v1_interface output_impl = {
     .track_damage = _track_damage,
     .damage = _damage,
     .ack_damage = _ack_damage,
+    .get_buffers = _get_buffers,
+    .set_render_fence = _set_render_fence,
+    .present = _present,
 };
 
 static const struct vt_surface_role_impl_t output_role = {
@@ -248,6 +264,9 @@ static void _send_damage(void *data) {
   if (!++handle->serial)
     handle->serial++;
 
+  pixman_region32_t previous = handle->sent_damage;
+  handle->sent_damage = handle->pending_damage;
+  handle->pending_damage = previous;
   handle->outstanding = handle->serial;
   vt_shell_output_v1_send_damage(handle->res, handle->serial, &batch);
   pixman_region32_clear(&handle->pending_damage);
@@ -296,9 +315,141 @@ static void _ack_damage(struct wl_client *client, struct wl_resource *res,
     handle->ack = serial;
 }
 
+static void _get_buffers(struct wl_client *client, struct wl_resource *res,
+                         uint32_t id, uint32_t width, uint32_t height) {
+  struct vt_shell_output_t *handle = wl_resource_get_user_data(res);
+  struct vt_output_t       *output = handle ? handle->output : NULL;
+  struct wl_resource       *set =
+      wl_resource_create(client, &vt_shell_buffers_v1_interface, 1, id);
+
+  if (!set) {
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  if (output && output->impl && output->impl->allocate_target &&
+      output->width == width && output->height == height &&
+      vt_proto_vt_shell_owns_client(&output->backend->comp->wm, client)) {
+    for (int i = 0; i < 3; i++) {
+      struct vt_dmabuf_attr_t attr;
+
+      if (!output->impl->allocate_target(output, &attr))
+        break;
+
+      struct wl_resource *buffer = vt_dmabuf_create_resource(client, 0, &attr);
+
+      if (!buffer) {
+        for (int p = 0; p < attr.num_planes; p++)
+          close(attr.fds[p]);
+
+        wl_client_post_no_memory(client);
+        break;
+      }
+
+      uint32_t planes[VT_DMABUF_PLANES_CAP][2];
+
+      for (int p = 0; p < attr.num_planes; p++) {
+        planes[p][0] = attr.offsets[p];
+        planes[p][1] = attr.strides[p];
+      }
+
+      struct wl_array layout = {.data = planes,
+                                .size = attr.num_planes * sizeof(planes[0])};
+      vt_shell_buffers_v1_send_buffer(set, buffer, attr.fds[0], attr.format,
+                                      attr.mod >> 32, attr.mod, &layout);
+    }
+  }
+
+  vt_shell_buffers_v1_send_done(set);
+  wl_resource_destroy(set);
+}
+
+static void _set_render_fence(struct wl_client *client, struct wl_resource *res,
+                              int fd) {
+  (void)client;
+  struct vt_shell_output_t *handle = wl_resource_get_user_data(res);
+  struct sync_file_info     info = {0};
+
+  if (!handle || !handle->surface || handle->render_fence >= 0 ||
+      ioctl(fd, SYNC_IOC_FILE_INFO, &info) < 0) {
+    close(fd);
+
+    if (handle)
+      wl_resource_post_error(res, 0, "invalid output fence");
+
+    return;
+  }
+
+  handle->render_fence = fd;
+}
+
+static void _finish_batch(struct vt_shell_output_t *handle) {
+  if (handle->cursor_waiting) {
+    /* disarm cursor timer to skip _cursor_timeout and merge the cursor into
+     * the full output commit. */
+    wl_event_source_timer_update(handle->cursor_timer, 0);
+    handle->cursor_waiting = false;
+  }
+
+  handle->outstanding = 0;
+  /* keep accumulating desktop damage until the backend can present again. */
+  handle->awaiting_frame = true;
+}
+
+static void _present(struct wl_client *client, struct wl_resource *res,
+                     uint32_t serial, struct wl_resource *buffer, int fd) {
+  struct vt_shell_output_t *handle = wl_resource_get_user_data(res);
+  struct vt_output_t       *output = handle ? handle->output : NULL;
+  struct vt_surface_t      *surf = handle ? handle->surface : NULL;
+  struct sync_file_info     info = {0};
+
+  if (!surf || output->shell_surface != surf || !serial ||
+      handle->outstanding != serial) {
+    close(fd);
+    wl_buffer_send_release(buffer);
+    return;
+  }
+
+  struct vt_linux_dmabuf_v1_buffer_t *dma =
+      vt_proto_linux_dmabuf_v1_from_buffer_res(buffer);
+
+  if (!dma || dma->w != output->width || dma->h != output->height ||
+      handle->render_fence >= 0 || !wl_list_empty(&surf->content_updates) ||
+      ioctl(fd, SYNC_IOC_FILE_INFO, &info) < 0) {
+    close(fd);
+    wl_resource_post_error(res, 0, "invalid output presentation");
+    return;
+  }
+
+  struct vt_buffer_t     *buf = vt_wl_buffer_ref(buffer);
+  struct vt_buffer_use_t *use =
+      buf ? vt_buffer_use_create_take(surf->comp, surf->comp->renderer, &buf,
+                                      NULL, &fd)
+          : NULL;
+
+  if (!use) {
+    if (buf)
+      vt_buffer_unref(&buf);
+
+    close(fd);
+    wl_client_post_no_memory(client);
+    return;
+  }
+
+  vt_surface_apply_buffer_use(surf, use);
+  _finish_batch(handle);
+  pixman_region32_union(&output->damage, &output->damage, &handle->sent_damage);
+  vt_comp_schedule_repaint(surf->comp, output);
+}
+
 static void _output_detach(struct vt_shell_output_t *handle) {
   if (!handle->surface)
     return;
+
+  if (handle->render_fence >= 0) {
+    close(handle->render_fence);
+    handle->render_fence = -1;
+  }
 
   wl_list_remove(&handle->destroy.link);
   handle->surface->role.data = NULL;
@@ -342,6 +493,7 @@ static void _output_unbind(struct wl_resource *res) {
     wl_event_source_remove(handle->cursor_timer);
 
   pixman_region32_fini(&handle->pending_damage);
+  pixman_region32_fini(&handle->sent_damage);
   handle->output->shell_output = NULL;
   wl_resource_set_user_data(res, NULL);
   free(handle);
@@ -351,6 +503,21 @@ static bool _output_commit(struct vt_surface_t        *surf,
                            struct vt_content_update_t *cu) {
   /* a later commit can arrive while this one is waiting for its fence */
   struct vt_shell_output_t *handle = surf->role.data;
+  if (handle->render_fence >= 0) {
+    struct vt_dmabuf_attr_t attr;
+
+    if (cu->acquire_source || cu->acquire_fence_fd >= 0 ||
+        !cu->state.buffer_attached || !cu->state.buf ||
+        !vt_buffer_get_dmabuf(cu->state.buf, &attr)) {
+      wl_resource_post_error(handle->res, 0,
+                             "expected a DMA-BUF with one render fence");
+      return false;
+    }
+
+    cu->acquire_fence_fd = handle->render_fence;
+    handle->render_fence = -1;
+  }
+
   cu->shell_damage_ack = handle->ack;
   handle->ack = 0;
   return true;
@@ -366,16 +533,7 @@ static bool _output_apply(struct vt_surface_t        *surf,
 
   if (cu->state.buffer_attached && cu->shell_damage_ack && active &&
       cu->shell_damage_ack == handle->outstanding) {
-    if (handle->cursor_waiting) {
-      /* disarm cursor timer to skip _cursor_timeout and merge the cursor into
-       * the full output commit. */
-      wl_event_source_timer_update(handle->cursor_timer, 0);
-      handle->cursor_waiting = false;
-    }
-
-    handle->outstanding = 0;
-    /* keep accumulating desktop damage until the backend can present again. */
-    handle->awaiting_frame = true;
+    _finish_batch(handle);
   }
 
   if (active != (output->shell_surface != NULL)) {
@@ -1036,7 +1194,7 @@ bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
 }
 
 bool vt_proto_vt_shell_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 7, comp,
+  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 8, comp,
                           _shell_bind) != NULL;
 }
 
@@ -1350,7 +1508,9 @@ void vt_proto_vt_shell_output_changed(struct vt_output_t *output,
   if (!handle) {
     struct wl_client *client = wl_resource_get_client(shell->res);
     handle = calloc(1, sizeof(*handle));
-    uint32_t version = wl_resource_get_version(shell->res) >= 4 ? 2 : 1;
+    uint32_t version = wl_resource_get_version(shell->res) >= 8   ? 3
+                       : wl_resource_get_version(shell->res) >= 4 ? 2
+                                                                  : 1;
 
     if (handle)
       handle->res =
@@ -1363,6 +1523,8 @@ void vt_proto_vt_shell_output_changed(struct vt_output_t *output,
     }
 
     pixman_region32_init(&handle->pending_damage);
+    pixman_region32_init(&handle->sent_damage);
+    handle->render_fence = -1;
     handle->output = output;
     output->shell_output = handle;
     wl_resource_set_implementation(handle->res, &output_impl, handle,
@@ -1449,7 +1611,8 @@ static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
   struct vt_shell_window_t *handle = wl_resource_get_user_data(res);
   int                       version = wl_resource_get_version(res);
   vt_proto_vt_surface_subscribe(res, id,
-                                version >= 7   ? 3
+                                version >= 8   ? 4
+                                : version >= 7 ? 3
                                 : version >= 6 ? 2
                                                : 1,
                                 handle ? handle->top->window : NULL);

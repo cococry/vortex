@@ -53,6 +53,8 @@ struct vt_output_render_buffer_t {
 };
 
 struct vt_output_implementation_t {
+  bool (*allocate_target)(struct vt_output_t      *output,
+                          struct vt_dmabuf_attr_t *attr);
   struct vt_output_render_buffer_t *(*acquire_render_buffer)(
       struct vt_output_t *output);
   bool (*update_cursor_image)(struct vt_output_t     *output,

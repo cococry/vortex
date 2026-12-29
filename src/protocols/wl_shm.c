@@ -598,6 +598,8 @@ bool _wl_shm_buffer_get_attr(struct vt_buffer_t   *buf,
   o_attr->height = shm->height;
   o_attr->stride = shm->stride;
   o_attr->format = shm->format;
+  o_attr->pool_fd = shm->pool->fd;
+  o_attr->offset = shm->offset;
 
   return true;
 }

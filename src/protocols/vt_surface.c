@@ -35,6 +35,7 @@
 #include <fcntl.h>
 #include <linux/sync_file.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/uio.h>
@@ -48,6 +49,7 @@ struct stream_t {
 
 struct snapshot_t {
   struct wl_listener release;
+  bool               registered;
   void              *data;
   int                fd;
 };
@@ -67,6 +69,10 @@ struct view_t {
   struct vt_shm_attr_t    layout;
   struct vt_box_t         previous_damage;
   unsigned                next_snapshot;
+  uint64_t                storage[4];
+  unsigned                next_storage;
+  uint32_t                mapping[6];
+  bool                    mapped;
 };
 
 static void _destroy(struct wl_client *client, struct wl_resource *res);
@@ -160,6 +166,7 @@ static void _vt_surface_clear_snapshots(struct view_t *view) {
     munmap(slot->data, view->layout.size);
     close(slot->fd);
     slot->data = NULL;
+    slot->registered = false;
   }
 }
 
@@ -179,6 +186,11 @@ static bool _vt_surface_patch(struct view_t *view, struct snapshot_t *slot,
     return false;
 
   /* a client may truncate its pool. let the kernel catch bad pages. */
+  if (shm->pool_fd > 0 &&
+      pread(shm->pool_fd, (char *)slot->data + start, end - start,
+            shm->offset + start) == (ssize_t)(end - start))
+    return true;
+
   struct iovec dst = {(char *)slot->data + start, end - start};
   struct iovec src = {(char *)shm->data + start, end - start};
   return process_vm_readv(getpid(), &dst, 1, &src, 1, 0) ==
@@ -252,8 +264,21 @@ static bool _vt_surface_send_shm(struct view_t              *view,
   if (fd < 0)
     return false;
 
-  vt_surface_buffer_v1_send_shm(lease, fd, shm->width, shm->height, shm->stride,
-                                shm->format, shm->size);
+  bool cache = slot && slot->data &&
+               wl_resource_get_version(lease) >=
+                   VT_SURFACE_BUFFER_V1_STORE_SINCE_VERSION;
+
+  if (cache && slot->registered) {
+    vt_surface_buffer_v1_send_reuse(lease, slot - view->snapshots);
+  } else {
+    vt_surface_buffer_v1_send_shm(lease, fd, shm->width, shm->height,
+                                  shm->stride, shm->format, shm->size);
+
+    if (cache) {
+      vt_surface_buffer_v1_send_store(lease, slot - view->snapshots);
+      slot->registered = true;
+    }
+  }
 
   if (slot && slot->data) {
     slot->release.notify = _vt_surface_release_snapshot;
@@ -325,10 +350,20 @@ static void _send_frame(struct view_t *view) {
 
   double x, y, width, height;
   vt_surface_source_pixels(surf, &x, &y, &width, &height);
-  vt_surface_view_v1_send_mapping(
-      view->res, wl_fixed_from_double(x), wl_fixed_from_double(y),
-      wl_fixed_from_double(width), wl_fixed_from_double(height),
-      surf->applied.buffer_transform, surf->applied.alpha_factor);
+  bool     cache = wl_resource_get_version(view->res) >= 4;
+  uint32_t mapping[] = {
+      wl_fixed_from_double(x),        wl_fixed_from_double(y),
+      wl_fixed_from_double(width),    wl_fixed_from_double(height),
+      surf->applied.buffer_transform, surf->applied.alpha_factor};
+
+  if (!cache || !view->mapped ||
+      memcmp(view->mapping, mapping, sizeof(mapping))) {
+    vt_surface_view_v1_send_mapping(view->res, mapping[0], mapping[1],
+                                    mapping[2], mapping[3], mapping[4],
+                                    mapping[5]);
+    memcpy(view->mapping, mapping, sizeof(mapping));
+    view->mapped = true;
+  }
 
   struct vt_dmabuf_attr_t dma;
   struct vt_shm_attr_t    shm;
@@ -338,6 +373,9 @@ static void _send_frame(struct view_t *view) {
     wl_resource_post_error(view->res, 0, "could not export surface pixels");
     return;
   }
+
+  if (!direct && !view->layout.size)
+    memset(view->storage, 0, sizeof(view->storage));
 
   if (direct && view->layout.size) {
     _vt_surface_clear_snapshots(view);
@@ -362,8 +400,8 @@ static void _send_frame(struct view_t *view) {
   }
 
   struct wl_client   *client = wl_resource_get_client(view->res);
-  struct wl_resource *lease =
-      wl_resource_create(client, &vt_surface_buffer_v1_interface, 1, 0);
+  struct wl_resource *lease = wl_resource_create(
+      client, &vt_surface_buffer_v1_interface, cache ? 2 : 1, 0);
 
   if (!lease) {
     wl_client_post_no_memory(client);
@@ -390,12 +428,27 @@ static void _send_frame(struct view_t *view) {
       use->buf->storage_id = ++next_id;
 
     uint64_t id = use->buf->storage_id;
-    vt_surface_buffer_v1_send_dmabuf(lease, dma.width, dma.height, dma.format,
-                                     dma.mod >> 32, dma.mod, id >> 32, id);
+    unsigned slot = 0;
 
-    for (int i = 0; i < dma.num_planes; i++)
-      vt_surface_buffer_v1_send_plane(lease, dma.fds[i], dma.offsets[i],
-                                      dma.strides[i]);
+    while (slot < 4 && view->storage[slot] != id)
+      slot++;
+
+    if (cache && slot < 4) {
+      vt_surface_buffer_v1_send_reuse(lease, slot);
+    } else {
+      vt_surface_buffer_v1_send_dmabuf(lease, dma.width, dma.height, dma.format,
+                                       dma.mod >> 32, dma.mod, id >> 32, id);
+
+      for (int i = 0; i < dma.num_planes; i++)
+        vt_surface_buffer_v1_send_plane(lease, dma.fds[i], dma.offsets[i],
+                                        dma.strides[i]);
+
+      if (cache) {
+        slot = view->next_storage++ % 4;
+        view->storage[slot] = id;
+        vt_surface_buffer_v1_send_store(lease, slot);
+      }
+    }
 
     int fence = vt_buffer_use_acquire_fence(use);
 

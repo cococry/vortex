@@ -172,22 +172,10 @@ void _wl_surface_attach(struct wl_client *client, struct wl_resource *resource,
   struct vt_buffer_t *new_buf = NULL;
 
   if (buffer) {
-    /* Lazily allocate vt_buffer_t wrapper */
-    new_buf = vt_buffer_get_or_create_from_wayland_resource(buffer);
+    new_buf = vt_wl_buffer_ref(buffer);
 
     if (!new_buf) {
       VT_WL_OUT_OF_MEMORY(surf->comp, client);
-      return;
-    }
-
-    new_buf = vt_buffer_ref(new_buf);
-    VT_TRACE(surf->comp->log, "attach: buffer_res=%p id=%u wrapper=%p refs=%u",
-             (void *)buffer, wl_resource_get_id(buffer), (void *)new_buf,
-             new_buf->refcount);
-
-    if (!_wayland_buffer_attachment_get_or_create(new_buf, buffer)) {
-      VT_WL_OUT_OF_MEMORY(surf->comp, client);
-      vt_buffer_unref(&new_buf);
       return;
     }
   }
@@ -706,6 +694,16 @@ static void _wayland_buffer_handle_res_destroy(struct wl_listener *listener,
 
   wl_list_remove(&wl_buf->resource_destroy_listener.link);
   wl_list_init(&wl_buf->resource_destroy_listener.link);
+}
+
+struct vt_buffer_t *vt_wl_buffer_ref(struct wl_resource *buffer) {
+  struct vt_buffer_t *buf =
+      vt_buffer_get_or_create_from_wayland_resource(buffer);
+
+  if (!buf || !_wayland_buffer_attachment_get_or_create(buf, buffer))
+    return NULL;
+
+  return vt_buffer_ref(buf);
 }
 
 bool vt_proto_wl_surface_init(struct vt_surface_t *surf,

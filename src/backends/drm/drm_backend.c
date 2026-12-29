@@ -211,10 +211,13 @@ _drm_output_cursor_update_visibility(struct vt_output_t           *output,
 
 static bool _added_global_keybinds = false;
 
+static bool _drm_allocate_target(struct vt_output_t      *output,
+                                 struct vt_dmabuf_attr_t *attr);
 static struct vt_output_render_buffer_t *
 _drm_acquire_render_buffer(struct vt_output_t *output);
 
 static struct vt_output_implementation_t drm_output_impl = {
+    .allocate_target = _drm_allocate_target,
     .acquire_render_buffer = _drm_acquire_render_buffer,
     .move_cursor = _drm_output_move_cursor,
     .update_cursor_image = _drm_output_update_cursor_image};
@@ -2429,6 +2432,55 @@ static bool _drm_atomic_output_supported(struct vt_drm_output_state_t *output) {
          plane->props[VT_DRM_PLANE_SRC_Y] != 0 &&
          plane->props[VT_DRM_PLANE_SRC_W] != 0 &&
          plane->props[VT_DRM_PLANE_SRC_H] != 0;
+}
+
+static bool _drm_allocate_target(struct vt_output_t      *output,
+                                 struct vt_dmabuf_attr_t *attr) {
+  struct vt_drm_output_state_t *state = output->user_data;
+
+  if (!output->n_render_buffers)
+    return false;
+
+  /* use the tested layout, but never share the server's own scanout storage */
+  /* TODO: use unified pool of GBM buffers across shell and server to limit
+   * resource consumption. */
+  const struct vt_dmabuf_attr_t *layout = &output->render_buffers[0].attr;
+  struct gbm_bo                 *bo = gbm_bo_create_with_modifiers2(
+      state->drm_backend->gbm_dev, output->width, output->height,
+      layout->format, &layout->mod, 1,
+      GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT);
+
+  if (!bo)
+    return false;
+
+  int  planes = gbm_bo_get_plane_count(bo);
+  bool ok = planes > 0 && planes <= VT_DMABUF_PLANES_CAP &&
+            gbm_bo_get_modifier(bo) == layout->mod;
+  *attr = (struct vt_dmabuf_attr_t){.width = output->width,
+                                    .height = output->height,
+                                    .format = layout->format,
+                                    .mod = layout->mod};
+
+  for (int i = 0; ok && i < planes; i++) {
+    ok = gbm_bo_get_handle_for_plane(bo, i).u32 ==
+             gbm_bo_get_handle_for_plane(bo, 0).u32 &&
+         (attr->fds[i] = gbm_bo_get_fd_for_plane(bo, i)) >= 0;
+
+    if (ok) {
+      attr->offsets[i] = gbm_bo_get_offset(bo, i);
+      attr->strides[i] = gbm_bo_get_stride_for_plane(bo, i);
+      attr->num_planes++;
+    }
+  }
+
+  gbm_bo_destroy(bo);
+
+  if (!ok) {
+    for (int i = 0; i < attr->num_planes; i++)
+      close(attr->fds[i]);
+  }
+
+  return ok;
 }
 
 static struct vt_output_render_buffer_t *

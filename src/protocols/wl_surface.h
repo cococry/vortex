@@ -30,6 +30,8 @@ struct vt_wayland_buffer_attachment_t {
   struct wl_listener  resource_destroy_listener;
 };
 
+struct vt_buffer_t *vt_wl_buffer_ref(struct wl_resource *buffer);
+
 bool vt_proto_wl_surface_init(struct vt_surface_t *surf,
                               struct wl_client *client, uint32_t id,
                               uint32_t version);

@@ -35,6 +35,10 @@ struct vt_linux_dmabuf_v1_buffer_t {
   struct vt_buffer_t *buf;
 };
 
+struct wl_resource *
+vt_dmabuf_create_resource(struct wl_client *client, uint32_t id,
+                          const struct vt_dmabuf_attr_t *attr);
+
 struct vt_output_t;
 
 struct vt_linux_dmabuf_v1_surface_state_t {

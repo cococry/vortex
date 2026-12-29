@@ -757,42 +757,18 @@ void _linux_dmabuf_params_create(struct wl_resource *resource, uint32_t buf_id,
     return;
   }
 
-  /* 11. Allocate DMABUF internal handle */
-  struct vt_linux_dmabuf_v1_buffer_t *buf = calloc(1, sizeof(*buf));
+  struct wl_resource *buffer = vt_dmabuf_create_resource(
+      wl_resource_get_client(resource), buf_id, &params->attr);
 
-  if (!buf) {
+  if (!buffer) {
     wl_resource_post_no_memory(resource);
     _linux_dmabuf_close_params(params);
-
     free(params);
     return;
   }
 
-  buf->w = width;
-  buf->h = height;
-
-  /* 12. Create Wayland buffer resource */
-  struct wl_client *client = wl_resource_get_client(resource);
-  buf->res = wl_resource_create(client, &wl_buffer_interface, 1, buf_id);
-
-  if (!buf->res) {
-    free(buf);
-    _linux_dmabuf_close_params(params);
-    free(params);
-    VT_WL_OUT_OF_MEMORY(_proto->comp, client);
-    return;
-  }
-
-  /* 13. Set implementation for buffer resource */
-  wl_resource_set_implementation(buf->res, &_dmabuf_wl_buffer_impl, buf,
-                                 _linux_dmabuf_v1_buffer_handle_res_destroy);
-
-  /* 14. Send created event for synchronous creation */
-  if (!buf_id) {
-    zwp_linux_buffer_params_v1_send_created(resource, buf->res);
-  }
-
-  buf->attr = params->attr;
+  if (!buf_id)
+    zwp_linux_buffer_params_v1_send_created(resource, buffer);
 
   /*
    * Ownership of the FDs moved into buf->attr.
@@ -806,7 +782,7 @@ void _linux_dmabuf_params_create(struct wl_resource *resource, uint32_t buf_id,
   VT_TRACE(_proto->comp->log,
            "linux_dmabuf.params_create: successfully created wl_buffer %p "
            "(%ix%i, format=%u).",
-           (void *)buf->res, width, height, format);
+           (void *)buffer, width, height, format);
 }
 
 void _linux_dmabuf_v1_params_create(struct wl_client   *client,
@@ -863,9 +839,10 @@ void _linux_dmabuf_v1_buffer_handle_res_destroy(struct wl_resource *resource) {
   buf->res = NULL;
   wl_resource_set_user_data(resource, NULL);
 
-  if (buf->buf) {
+  if (buf->buf)
     vt_buffer_unref(&buf->buf);
-  }
+  else
+    _dmabuf_buffer_attachment_destroy(NULL, NULL, buf);
 }
 
 void _linux_dmabuf_v1_surf_feedback_handle_res_destroy(
@@ -1645,7 +1622,7 @@ static void _dmabuf_buffer_attachment_destroy(struct vt_buffer_t *buf,
 
   struct vt_linux_dmabuf_v1_buffer_t *dmabuf = data;
 
-  for (size_t i = 0; i < VT_DMABUF_PLANES_CAP; i++) {
+  for (int i = 0; i < dmabuf->attr.num_planes; i++) {
     if (dmabuf->attr.fds[i] >= 0)
       close(dmabuf->attr.fds[i]);
   }
@@ -1656,6 +1633,29 @@ static void _dmabuf_buffer_attachment_destroy(struct vt_buffer_t *buf,
 // ===================================================
 // =================== PUBLIC API ====================
 // ===================================================
+
+struct wl_resource *
+vt_dmabuf_create_resource(struct wl_client *client, uint32_t id,
+                          const struct vt_dmabuf_attr_t *attr) {
+  struct vt_linux_dmabuf_v1_buffer_t *buf = calloc(1, sizeof(*buf));
+
+  if (!buf)
+    return NULL;
+
+  buf->res = wl_resource_create(client, &wl_buffer_interface, 1, id);
+
+  if (!buf->res) {
+    free(buf);
+    return NULL;
+  }
+
+  buf->w = attr->width;
+  buf->h = attr->height;
+  buf->attr = *attr;
+  wl_resource_set_implementation(buf->res, &_dmabuf_wl_buffer_impl, buf,
+                                 _linux_dmabuf_v1_buffer_handle_res_destroy);
+  return buf->res;
+}
 
 bool vt_proto_linux_dmabuf_v1_init(
     struct vt_compositor_t *comp, struct vt_dmabuf_feedback_t *default_feedback,

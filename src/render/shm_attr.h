@@ -32,4 +32,6 @@ struct vt_shm_attr_t {
   int32_t  height;
   int32_t  stride;
   uint32_t format;
+  int      pool_fd;
+  size_t   offset;
 };

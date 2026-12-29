@@ -76,16 +76,9 @@ struct vk_pending_frame_t {
   size_t                 count, capacity;
 };
 
-struct vk_render_target_t {
-  VkImage               image;
-  VkDeviceMemory        memory;
-  rn_vk_target_handle_t handle;
-  bool                  registered;
-};
-
 struct vk_output_t {
   rn_color_t                 clear_color;
-  struct vk_render_target_t *targets;
+  rn_vk_target_handle_t     *targets;
   struct rn_damage_target_t *damage_target;
 };
 
@@ -104,6 +97,9 @@ struct vt_vk_backend_state_t {
   struct wl_event_source       *completion_timer;
   uint64_t                      submission;
 };
+
+static struct rn_vk_dmabuf_desc_t
+_vk_dmabuf_desc(const struct vt_dmabuf_attr_t *attr, int acquire_fd);
 
 static void _vk_prepare_frame(void *data);
 
@@ -332,6 +328,25 @@ static bool _vk_query_formats(struct vt_renderer_t *r) {
   return true;
 }
 
+static struct rn_vk_dmabuf_desc_t
+_vk_dmabuf_desc(const struct vt_dmabuf_attr_t *attr, int acquire_fd) {
+  struct rn_vk_dmabuf_desc_t desc = {
+      .width = attr->width,
+      .height = attr->height,
+      .format = attr->format,
+      .modifier = attr->mod,
+      .plane_count = attr->num_planes,
+      .acquire_fence_fd = acquire_fd,
+      .premultiplied = true,
+  };
+
+  for (int i = 0; i < attr->num_planes && i < RN_VK_DMABUF_MAX_PLANES; i++)
+    desc.planes[i] = (struct rn_vk_dmabuf_plane_t){
+        attr->fds[i], attr->offsets[i], attr->strides[i]};
+
+  return desc;
+}
+
 static bool _vk_import_dmabuf(struct vt_renderer_t          *r,
                               struct vk_texture_t           *texture,
                               const struct vt_dmabuf_attr_t *attr,
@@ -351,19 +366,7 @@ static bool _vk_import_dmabuf(struct vt_renderer_t          *r,
                rn_vk_image_acquire_dmabuf(r->runara, &texture->rn, acquire_fd),
                "rn_vk_image_acquire_dmabuf");
 
-  struct rn_vk_dmabuf_desc_t desc = {
-      .width = attr->width,
-      .height = attr->height,
-      .format = attr->format,
-      .modifier = attr->mod,
-      .plane_count = attr->num_planes,
-      .acquire_fence_fd = acquire_fd,
-      .premultiplied = true,
-  };
-
-  for (int i = 0; i < attr->num_planes; ++i)
-    desc.planes[i] = (struct rn_vk_dmabuf_plane_t){
-        attr->fds[i], attr->offsets[i], attr->strides[i]};
+  struct rn_vk_dmabuf_desc_t desc = _vk_dmabuf_desc(attr, acquire_fd);
 
   if (!_vk_runara_check(r,
                         rn_vk_image_from_dmabuf(r->runara, &desc, &texture->rn),
@@ -763,170 +766,6 @@ bool renderer_query_render_formats_vk(struct vt_renderer_t *r,
   return ok && vt_drm_format_array_count(formats) > 0;
 }
 
-static void _vk_target_finish(struct vt_renderer_t      *r,
-                              struct vk_render_target_t *target) {
-  VT_PROFILE_SCOPE();
-  struct vt_vk_backend_state_t *vk = r->user_data;
-
-  if (target->registered)
-    rn_vk_target_unregister(r->runara, target->handle);
-
-  if (target->image)
-    vkDestroyImage(vk->native.device, target->image, NULL);
-
-  if (target->memory)
-    vkFreeMemory(vk->native.device, target->memory, NULL);
-
-  memset(target, 0, sizeof(*target));
-}
-
-static bool _vk_target_import(struct vt_renderer_t          *r,
-                              const struct vt_dmabuf_attr_t *attr,
-                              struct vk_render_target_t     *target) {
-  VT_PROFILE_SCOPE();
-  struct vt_vk_backend_state_t *vk = r->user_data;
-  VkDevice                      device = vk->native.device;
-  struct stat                   backing;
-
-  if (attr->num_planes < 1 || attr->num_planes > VT_DMABUF_PLANES_CAP ||
-      (attr->format != DRM_FORMAT_XRGB8888 &&
-       attr->format != DRM_FORMAT_ARGB8888) ||
-      attr->mod == DRM_FORMAT_MOD_INVALID || fstat(attr->fds[0], &backing) < 0)
-    return false;
-
-  VkSubresourceLayout layouts[VT_DMABUF_PLANES_CAP] = {0};
-
-  for (int p = 0; p < attr->num_planes; ++p) {
-    struct stat plane;
-
-    if (fstat(attr->fds[p], &plane) < 0 || plane.st_ino != backing.st_ino ||
-        plane.st_dev != backing.st_dev)
-      return false;
-
-    layouts[p].offset = attr->offsets[p];
-    layouts[p].rowPitch = attr->strides[p];
-  }
-
-  VkImageDrmFormatModifierExplicitCreateInfoEXT modifier = {
-      .sType =
-          VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
-      .drmFormatModifier = attr->mod,
-      .drmFormatModifierPlaneCount = attr->num_planes,
-      .pPlaneLayouts = layouts,
-  };
-  VkExternalMemoryImageCreateInfo external = {
-      .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
-      .pNext = &modifier,
-      .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
-  };
-  VkImageCreateInfo info = {
-      .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-      .pNext = &external,
-      .imageType = VK_IMAGE_TYPE_2D,
-      .format = VK_FORMAT_B8G8R8A8_UNORM,
-      .extent = {attr->width, attr->height, 1},
-      .mipLevels = 1,
-      .arrayLayers = 1,
-      .samples = VK_SAMPLE_COUNT_1_BIT,
-      .tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT,
-      .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-      .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-  };
-  VkResult result = vkCreateImage(device, &info, NULL, &target->image);
-
-  if (result != VK_SUCCESS)
-    goto fail;
-
-  VkMemoryRequirements requirements;
-  vkGetImageMemoryRequirements(device, target->image, &requirements);
-  PFN_vkGetMemoryFdPropertiesKHR fd_properties =
-      (PFN_vkGetMemoryFdPropertiesKHR)vkGetDeviceProcAddr(
-          device, "vkGetMemoryFdPropertiesKHR");
-  VkMemoryFdPropertiesKHR properties = {
-      .sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
-
-  if (!fd_properties) {
-    result = VK_ERROR_EXTENSION_NOT_PRESENT;
-    goto fail;
-  }
-
-  result = fd_properties(device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
-                         attr->fds[0], &properties);
-
-  if (result != VK_SUCCESS)
-    goto fail;
-
-  uint32_t bits = requirements.memoryTypeBits & properties.memoryTypeBits;
-
-  if (!bits || backing.st_size <= 0 ||
-      (uint64_t)backing.st_size < requirements.size) {
-    result = VK_ERROR_INVALID_EXTERNAL_HANDLE;
-    goto fail;
-  }
-
-  int fd = fcntl(attr->fds[0], F_DUPFD_CLOEXEC, 0);
-
-  if (fd < 0) {
-    result = VK_ERROR_OUT_OF_HOST_MEMORY;
-    goto fail;
-  }
-
-  VkMemoryDedicatedAllocateInfo dedicated = {
-      .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
-      .image = target->image,
-  };
-  VkImportMemoryFdInfoKHR import = {
-      .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
-      .pNext = &dedicated,
-      .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
-      .fd = fd,
-  };
-  VkMemoryAllocateInfo allocation = {
-      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-      .pNext = &import,
-      .allocationSize = backing.st_size,
-      .memoryTypeIndex = __builtin_ctz(bits),
-  };
-  result = vkAllocateMemory(device, &allocation, NULL, &target->memory);
-
-  if (result != VK_SUCCESS) {
-    close(fd);
-    goto fail;
-  }
-
-  result = vkBindImageMemory(device, target->image, target->memory, 0);
-
-  if (result != VK_SUCCESS)
-    goto fail;
-
-  struct rn_vk_external_target_desc_t desc = {
-      .image = target->image,
-      .format = VK_FORMAT_B8G8R8A8_UNORM,
-      .width = attr->width,
-      .height = attr->height,
-      .foreign = true,
-  };
-
-  if (!_vk_runara_check(
-          r, rn_vk_target_register(r->runara, &desc, &target->handle),
-          "rn_vk_target_register")) {
-    result = VK_ERROR_INITIALIZATION_FAILED;
-    goto fail;
-  }
-
-  target->registered = true;
-  VT_TRACE(r->comp->log,
-           "imported output target: %dx%d format=0x%08x modifier=0x%016" PRIx64
-           ".",
-           attr->width, attr->height, attr->format, attr->mod);
-  return true;
-
-fail:
-  VT_ERROR(r->comp->log, "output target import failed: VkResult=%d.", result);
-  _vk_target_finish(r, target);
-  return false;
-}
-
 static bool _vk_create_renderer(struct vt_renderer_t      *r,
                                 enum vt_backend_platform_t platform,
                                 void                      *native_handle) {
@@ -1101,21 +940,25 @@ bool renderer_setup_renderable_output_vk(struct vt_renderer_t *r,
     if (!state->targets)
       goto external_fail;
 
-    for (uint32_t i = 0; i < output->n_render_buffers; ++i) {
-      if (!_vk_target_import(r, &output->render_buffers[i].attr,
-                             &state->targets[i]))
+    for (uint32_t i = 0; i < output->n_render_buffers; i++) {
+      const struct vt_dmabuf_attr_t *attr = &output->render_buffers[i].attr;
+      struct rn_vk_dmabuf_desc_t     desc = _vk_dmabuf_desc(attr, -1);
+
+      if (rn_vk_target_from_dmabuf(r->runara, &desc, &state->targets[i]) !=
+          RN_OK) {
+        VT_ERROR(r->comp->log, "cannot import DRM output target %u", i);
+
+        while (i)
+          rn_vk_target_unregister(r->runara, state->targets[--i]);
+
         goto external_fail;
+      }
     }
 
     output->render_surface = state;
     goto ready;
 
   external_fail:
-    if (state->targets) {
-      for (uint32_t i = 0; i < output->n_render_buffers; ++i)
-        _vk_target_finish(r, &state->targets[i]);
-    }
-
     free(state->targets);
     rn_damage_target_destroy(r->runara, state->damage_target);
     free(state);
@@ -1190,7 +1033,7 @@ bool renderer_destroy_renderable_output_vk(struct vt_renderer_t *r,
       return false;
 
     for (uint32_t i = 0; i < output->n_render_buffers; ++i)
-      _vk_target_finish(r, &state->targets[i]);
+      rn_vk_target_unregister(r->runara, state->targets[i]);
 
     free(state->targets);
   } else if (!_vk_runara_check(
@@ -1377,7 +1220,7 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
     uint32_t index = output->render_buffer - output->render_buffers;
 
     if (!_vk_runara_check(
-            r, rn_vk_target_set(r->runara, state->targets[index].handle),
+            r, rn_vk_target_set(r->runara, state->targets[index]),
             "rn_vk_target_set"))
       return false;
   } else {
