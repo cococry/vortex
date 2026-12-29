@@ -51,9 +51,9 @@
 #include <wayland-util.h>
 
 #include "core/compositor.h"
-#include "protocols/vt_shell.h"
 #include "core/output.h"
 #include "core/surface.h"
+#include "protocols/vt_shell.h"
 #include "render/renderer.h"
 
 #include "./drm.h"

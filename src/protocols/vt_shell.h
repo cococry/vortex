@@ -34,7 +34,7 @@ void vt_proto_vt_shell_motion(struct vt_window_manager_t *wm, uint32_t time,
 void vt_proto_vt_shell_output_changed(struct vt_output_t *output, bool removed);
 void vt_proto_vt_shell_frame(struct vt_output_t *output, uint32_t time);
 pixman_region32_t *vt_proto_vt_shell_damage(struct vt_output_t *output);
-bool vt_proto_vt_shell_defer_cursor(struct vt_output_t *output);
+bool               vt_proto_vt_shell_defer_cursor(struct vt_output_t *output);
 void vt_proto_vt_shell_schedule_damage(struct vt_output_t *output);
 void vt_proto_vt_shell_damage_whole(struct vt_output_t *output);
 struct vt_seat_pointer_button_event_t;

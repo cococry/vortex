@@ -40,9 +40,8 @@
 
 struct shell_t {
   struct vt_state_t  *state;
-  struct vt_window_t *target;
   struct desktop     *desktop;
-  bool                dirty, pending, quit;
+  bool                quit;
 };
 
 struct output {
@@ -376,7 +375,8 @@ static bool layout(struct desktop *desktop, struct output *target,
   return ready;
 }
 
-static struct view *covering_view(struct desktop *desktop, struct rn_state_t *rn) {
+static struct view *covering_view(struct desktop    *desktop,
+                                  struct rn_state_t *rn) {
   struct rn_damage_rect_t rect;
 
   if (!rn_get_frame_damage_rect(rn, 0, &rect))
@@ -411,9 +411,9 @@ static struct view *covering_view(struct desktop *desktop, struct rn_state_t *rn
 
 static bool _draw(struct rn_state_t *rn, void *data) {
   struct desktop *desktop = data;
-  const float  gray = 0x18 / 255.0f;
-  struct view *first = covering_view(desktop, rn);
-  bool         ok = first || rn_clear_color(
+  const float     gray = 0x18 / 255.0f;
+  struct view    *first = covering_view(desktop, rn);
+  bool            ok = first || rn_clear_color(
                          rn, (struct rn_color_t){gray, gray, gray, 1}) == RN_OK;
   struct window *window;
 
@@ -473,8 +473,7 @@ static void _stop_renderer(struct desktop *desktop, bool retry) {
   release_textures(desktop, true);
   struct output *output;
 
-  wl_list_for_each(output, &desktop->outputs, link)
-    hand_back(output);
+  wl_list_for_each(output, &desktop->outputs, link) hand_back(output);
 
   if (retry && vt_render_shell_fallback(desktop->renderer)) {
     desktop->failed = false;
@@ -579,8 +578,6 @@ static void _focus(struct shell_t *shell, struct vt_window_t *window,
   }
 
   vt_focus(shell->state, window);
-  shell->target = window;
-  shell->dirty = true;
 }
 
 static void _restore_focus(struct shell_t *shell, struct vt_window_t *skip) {
@@ -607,14 +604,14 @@ static void _closed(struct vt_window_t *window, void *data) {
   struct shell_t *shell = data;
   desktop_remove(window);
 
-  if (shell->target == window || !shell->target)
+  if (!vt_get_focus_target(shell->state))
     _restore_focus(shell, window);
 }
 
 static void _hover(struct vt_window_t *window, void *data) {
   struct shell_t *shell = data;
 
-  if (window && window != shell->target)
+  if (window && window != vt_get_focus_target(shell->state))
     _focus(shell, window, false);
 }
 
@@ -636,17 +633,15 @@ static void _activate(struct vt_window_t *window, void *data) {
 
 static void _mode(struct vt_window_t *window, enum vt_window_mode_t mode,
                   struct wl_output *output, void *data) {
-  struct shell_t *shell = data;
+  (void)data;
   vt_window_set_mode(window, mode, output);
-  shell->dirty = true;
 }
 
 static void _minimize(struct vt_window_t *window, void *data) {
   struct shell_t *shell = data;
   vt_window_set_minimized(window, true);
-  shell->dirty = true;
 
-  if (shell->target == window)
+  if (vt_get_focus_target(shell->state) == window)
     _restore_focus(shell, window);
 }
 
@@ -657,18 +652,6 @@ static void _interact(struct vt_window_t *window, uint32_t serial,
 
   _focus(data, window, true);
   vt_window_begin_interaction(window, serial, edges);
-}
-
-static void _done(uint32_t serial, void *data) {
-  struct shell_t *shell = data;
-
-  if (!serial)
-    return;
-
-  shell->pending = false;
-
-  if (!shell->dirty)
-    shell->target = vt_get_focused_window(shell->state);
 }
 
 static void _drag(enum vt_binding_event_t          event,
@@ -685,12 +668,11 @@ static void _resize(enum vt_binding_event_t          event,
 }
 
 static void _close(enum vt_binding_event_t event, void *data) {
-  struct shell_t *shell = data;
+  struct shell_t     *shell = data;
+  struct vt_window_t *target = vt_get_focus_target(shell->state);
 
-  if (event == VT_BINDING_PRESSED && shell->target) {
-    vt_window_close(shell->target);
-    shell->dirty = true;
-  }
+  if (event == VT_BINDING_PRESSED && target)
+    vt_window_close(target);
 }
 
 static void _terminal(enum vt_binding_event_t event, void *data) {
@@ -738,7 +720,6 @@ static bool _setup(struct shell_t *shell) {
       .mode_requested = _mode,
       .minimize_requested = _minimize,
       .interaction_requested = _interact,
-      .done = _done,
       .surface_changed = desktop_surface_changed,
       .output_configured = desktop_output_configured,
       .output_removed = desktop_output_removed,
@@ -746,7 +727,6 @@ static bool _setup(struct shell_t *shell) {
   };
 
   struct vt_state_t *state = shell->state;
-  shell->dirty = true;
   return vt_set_listener(state, &listener, shell) &&
          vt_bind_key(state, XKB_KEY_Escape, VT_MOD_ALT, _quit, shell) &&
          vt_bind_key(state, XKB_KEY_e, VT_MOD_ALT, _terminal, shell) &&
@@ -795,16 +775,6 @@ static bool _run(struct shell_t *shell) {
       break;
 
     bool presented = desktop_update(shell);
-
-    if (shell->dirty && !shell->pending) {
-      if (!vt_commit(shell->state))
-        return false;
-
-      shell->dirty = false;
-      dispatched = false;
-      shell->pending = true;
-      continue;
-    }
 
     if (presented || dispatched) {
       dispatched = false;

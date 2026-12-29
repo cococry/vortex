@@ -41,8 +41,8 @@
   } while (0)
 
 #define VT_TRACE(logstate, ...) VT_LOG(logstate, VT_LL_TRACE, __VA_ARGS__)
-#define VT_INFO(logstate, ...) VT_LOG(logstate, VT_LL_INFO, __VA_ARGS__)
-#define VT_WARN(logstate, ...) VT_LOG(logstate, VT_LL_WARN, __VA_ARGS__)
+#define VT_INFO(logstate, ...)  VT_LOG(logstate, VT_LL_INFO, __VA_ARGS__)
+#define VT_WARN(logstate, ...)  VT_LOG(logstate, VT_LL_WARN, __VA_ARGS__)
 #define VT_ERROR(logstate, ...) VT_LOG(logstate, VT_LL_ERR, __VA_ARGS__)
 #define VT_ERROR_HEADLESS(...)                                                 \
   vt_util_log(stderr, VT_LL_ERR, _SUBSYS_NAME, __func__, __FILE__, __LINE__,   \
@@ -87,12 +87,12 @@ typedef enum {
 } log_level_t;
 
 void vt_util_log(FILE *stream, log_level_t level, const char *subsystem,
-                 const char *func, const char *file, int line,
-                 const char *fmt, ...) __attribute__((format(printf, 7, 8)));
+                 const char *func, const char *file, int line, const char *fmt,
+                 ...) __attribute__((format(printf, 7, 8)));
 
 void vt_util_logv(FILE *stream, log_level_t level, const char *subsystem,
-                  const char *func, const char *file, int line,
-                  const char *fmt, va_list args);
+                  const char *func, const char *file, int line, const char *fmt,
+                  va_list args);
 
 char *vt_util_log_get_filepath();
 

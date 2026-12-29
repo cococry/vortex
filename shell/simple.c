@@ -38,8 +38,7 @@
 
 struct shell_t {
   struct vt_state_t  *state;
-  struct vt_window_t *target;
-  bool                dirty, pending, quit;
+  bool                quit;
 };
 
 static volatile sig_atomic_t stopping;
@@ -58,7 +57,6 @@ static void _mode(struct vt_window_t *window, enum vt_window_mode_t mode,
 static void _minimize(struct vt_window_t *window, void *data);
 static void _interact(struct vt_window_t *window, uint32_t serial,
                       uint32_t edges, void *data);
-static void _done(uint32_t serial, void *data);
 static void _drag(enum vt_binding_event_t          event,
                   const struct vt_pointer_event_t *pointer, void *data);
 static void _resize(enum vt_binding_event_t          event,
@@ -77,8 +75,6 @@ static void _focus(struct shell_t *shell, struct vt_window_t *window,
     vt_window_raise(window);
 
   vt_focus(shell->state, window);
-  shell->target = window;
-  shell->dirty = true;
 }
 
 static void _restore_focus(struct shell_t *shell, struct vt_window_t *skip) {
@@ -104,14 +100,14 @@ static void _added(struct vt_window_t *window, void *data) {
 static void _closed(struct vt_window_t *window, void *data) {
   struct shell_t *shell = data;
 
-  if (shell->target == window || !shell->target)
+  if (!vt_get_focus_target(shell->state))
     _restore_focus(shell, window);
 }
 
 static void _hover(struct vt_window_t *window, void *data) {
   struct shell_t *shell = data;
 
-  if (window && window != shell->target)
+  if (window && window != vt_get_focus_target(shell->state))
     _focus(shell, window, false);
 }
 
@@ -133,17 +129,15 @@ static void _activate(struct vt_window_t *window, void *data) {
 
 static void _mode(struct vt_window_t *window, enum vt_window_mode_t mode,
                   struct wl_output *output, void *data) {
-  struct shell_t *shell = data;
+  (void)data;
   vt_window_set_mode(window, mode, output);
-  shell->dirty = true;
 }
 
 static void _minimize(struct vt_window_t *window, void *data) {
   struct shell_t *shell = data;
   vt_window_set_minimized(window, true);
-  shell->dirty = true;
 
-  if (shell->target == window)
+  if (vt_get_focus_target(shell->state) == window)
     _restore_focus(shell, window);
 }
 
@@ -155,19 +149,6 @@ static void _interact(struct vt_window_t *window, uint32_t serial,
   /* once the server has the press serial it can handle the whole drag */
   _focus(data, window, true);
   vt_window_begin_interaction(window, serial, edges);
-}
-
-static void _done(uint32_t serial, void *data) {
-  struct shell_t *shell = data;
-
-  if (!serial)
-    return;
-
-  shell->pending = false;
-  /* a newer focus request may already be waiting for this ack */
-
-  if (!shell->dirty)
-    shell->target = vt_get_focused_window(shell->state);
 }
 
 static void _drag(enum vt_binding_event_t          event,
@@ -184,12 +165,11 @@ static void _resize(enum vt_binding_event_t          event,
 }
 
 static void _close(enum vt_binding_event_t event, void *data) {
-  struct shell_t *shell = data;
+  struct shell_t     *shell = data;
+  struct vt_window_t *target = vt_get_focus_target(shell->state);
 
-  if (event == VT_BINDING_PRESSED && shell->target) {
-    vt_window_close(shell->target);
-    shell->dirty = true;
-  }
+  if (event == VT_BINDING_PRESSED && target)
+    vt_window_close(target);
 }
 
 static void _terminal(enum vt_binding_event_t event, void *data) {
@@ -238,11 +218,9 @@ static bool _setup(struct shell_t *shell) {
       .mode_requested = _mode,
       .minimize_requested = _minimize,
       .interaction_requested = _interact,
-      .done = _done,
   };
 
   struct vt_state_t *state = shell->state;
-  shell->dirty = true; /* the first commit enables the pointer bindings */
   return vt_set_listener(state, &listener, shell) &&
          vt_bind_key(state, XKB_KEY_Escape, VT_MOD_ALT, _quit, shell) &&
          vt_bind_key(state, XKB_KEY_e, VT_MOD_ALT, _terminal, shell) &&
@@ -288,17 +266,6 @@ static bool _run(struct shell_t *shell) {
 
     if (shell->quit)
       break;
-
-    /* bundle everything from this dispatch and keep just one commit in flight
-     */
-    if (shell->dirty && !shell->pending) {
-      if (!vt_commit(shell->state))
-        return false;
-
-      shell->dirty = false;
-      shell->pending = true;
-      continue;
-    }
 
     struct pollfd fd = {.fd = vt_get_fd(shell->state),
                         .events = vt_get_poll_events(shell->state)};

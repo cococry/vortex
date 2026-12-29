@@ -21,7 +21,7 @@
  */
 
 #define _POSIX_C_SOURCE 200809L
-#define _SUBSYS_NAME "VT_PROTO_COMMIT_TIMING"
+#define _SUBSYS_NAME    "VT_PROTO_COMMIT_TIMING"
 
 #include "commit_timing.h"
 #include "commit-timing-v1-server-protocol.h"

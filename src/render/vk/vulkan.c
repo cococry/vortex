@@ -1219,9 +1219,8 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
 
     uint32_t index = output->render_buffer - output->render_buffers;
 
-    if (!_vk_runara_check(
-            r, rn_vk_target_set(r->runara, state->targets[index]),
-            "rn_vk_target_set"))
+    if (!_vk_runara_check(r, rn_vk_target_set(r->runara, state->targets[index]),
+                          "rn_vk_target_set"))
       return false;
   } else {
     rn_vk_surface_set_current(r->runara, output->render_surface);

@@ -1636,9 +1636,10 @@ bool vt_proto_vt_shell_defer_cursor(struct vt_output_t *output) {
     return false;
 
   /* a resize configure can be in flight before there's any shell damage */
-  if (!output->shell_surface || (!handle->damage_idle && !handle->outstanding)) {
+  if (!output->shell_surface ||
+      (!handle->damage_idle && !handle->outstanding)) {
     const struct vt_window_interaction_t *grab = &comp->wm.interaction;
-    const struct vt_seat_t *seat = comp->seat;
+    const struct vt_seat_t               *seat = comp->seat;
 
     /* let the cursor-only commit proceed when there is no active resize */
     if (!grab->resize.edges ||
@@ -1663,7 +1664,8 @@ bool vt_proto_vt_shell_defer_cursor(struct vt_output_t *output) {
    * shell buffer commit, so that the server cannot schedule cursor-only commits
    * while disregarding the compositing shell's buffers. */
   handle->cursor_waiting = handle->cursor_timer &&
-      wl_event_source_timer_update(handle->cursor_timer, delay ? delay : 1) == 0;
+                           wl_event_source_timer_update(handle->cursor_timer,
+                                                        delay ? delay : 1) == 0;
   return handle->cursor_waiting;
 }
 
