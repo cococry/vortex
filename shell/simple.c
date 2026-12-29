@@ -28,7 +28,6 @@
 
 #include <errno.h>
 #include <limits.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -261,16 +260,7 @@ static bool _run(struct shell_t *shell) {
     return false;
 
   while (!stopping && !shell->quit) {
-    if (vt_poll(shell->state) < 0)
-      return false;
-
-    if (shell->quit)
-      break;
-
-    struct pollfd fd = {.fd = vt_get_fd(shell->state),
-                        .events = vt_get_poll_events(shell->state)};
-
-    if (ppoll(&fd, 1, NULL, &previous) < 0 && errno != EINTR)
+    if (vt_handle_events(shell->state, &previous) < 0)
       return false;
   }
 

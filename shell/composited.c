@@ -30,7 +30,6 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,16 +41,6 @@ struct shell_t {
   struct vt_state_t  *state;
   struct desktop     *desktop;
   bool                quit;
-};
-
-struct output {
-  struct wl_list          link;
-  struct vt_output_t     *handle;
-  uint32_t                width, height;
-  struct rn_damage_rect_t rects[64];
-  size_t                  count;
-  uint32_t                serial;
-  bool                    active, redraw;
 };
 
 struct window {
@@ -70,14 +59,14 @@ struct view {
 
 struct desktop {
   struct vt_render_shell_t *renderer;
-  struct wl_list            outputs, windows;
+  struct wl_list            windows;
   bool                      failed;
 };
 
 static bool _prepare_frame(struct vt_render_t *renderer, bool repair_known,
                            void *data);
 static bool _draw(struct rn_state_t *rn, void *data);
-static void _stop_renderer(struct desktop *desktop, bool retry);
+static void _stop_renderer(struct shell_t *shell, bool retry);
 
 static bool _prepare_frame(struct vt_render_t *renderer, bool repair_known,
                            void *data) {
@@ -108,7 +97,6 @@ static bool desktop_init(struct shell_t *shell) {
   if (!desktop)
     return false;
   shell->desktop = desktop;
-  wl_list_init(&desktop->outputs);
   wl_list_init(&desktop->windows);
   desktop->renderer = vt_render_shell_init(shell->state);
   return true;
@@ -216,65 +204,6 @@ static void desktop_surface_changed(struct vt_window_t  *handle,
   wl_list_insert(position, &view->link);
 }
 
-static struct output *find_output(struct desktop     *desktop,
-                                  struct vt_output_t *handle) {
-  struct output *output;
-
-  wl_list_for_each(output, &desktop->outputs, link) {
-    if (output->handle == handle)
-      return output;
-  }
-  return NULL;
-}
-
-static void desktop_output_configured(struct vt_output_t *handle, void *data) {
-  struct desktop *desktop = ((struct shell_t *)data)->desktop;
-  struct output  *output = find_output(desktop, handle);
-
-  if (!output) {
-    output = calloc(1, sizeof(*output));
-
-    if (!output) {
-      desktop->failed = true;
-      return;
-    }
-
-    output->handle = handle;
-    wl_list_insert(&desktop->outputs, &output->link);
-  }
-
-  vt_output_get_size(handle, &output->width, &output->height);
-  output->serial = 0;
-  output->redraw = true;
-}
-
-static void desktop_output_removed(struct vt_output_t *handle, void *data) {
-  struct desktop *desktop = ((struct shell_t *)data)->desktop;
-  struct output  *output = find_output(desktop, handle);
-
-  if (output) {
-    wl_list_remove(&output->link);
-    free(output);
-  }
-}
-
-static void desktop_damage(struct vt_output_t *handle, uint32_t serial,
-                           const struct vt_geometry_t *rects, size_t count,
-                           void *data) {
-  struct desktop *desktop = ((struct shell_t *)data)->desktop;
-  struct output  *output = find_output(desktop, handle);
-
-  if (!output || !output->active)
-    return;
-
-  output->serial = serial;
-  output->count = count <= 64 ? count : 0;
-
-  for (size_t i = 0; i < output->count; i++)
-    output->rects[i] = (struct rn_damage_rect_t){
-        rects[i].x, rects[i].y, rects[i].width, rects[i].height};
-}
-
 static bool fullscreen(struct desktop *desktop, struct vt_geometry_t screen) {
   struct window *window;
 
@@ -293,12 +222,10 @@ static bool fullscreen(struct desktop *desktop, struct vt_geometry_t screen) {
   return false;
 }
 
-static struct rn_rect_t destination(struct output       *target,
+static struct rn_rect_t destination(double sx, double sy,
                                     struct vt_geometry_t screen,
                                     struct vt_geometry_t window,
                                     struct vt_geometry_t surface) {
-  double sx = (double)target->width / screen.width;
-  double sy = (double)target->height / screen.height;
   double x = (double)window.x + surface.x - screen.x;
   double y = (double)window.y + surface.y - screen.y;
   double left = round(x * sx), top = round(y * sy);
@@ -344,8 +271,13 @@ static struct rn_image_t mapped_image(struct view                *view,
   return image;
 }
 
-static bool layout(struct desktop *desktop, struct output *target,
-                   struct vt_geometry_t screen, bool *queued) {
+static bool layout(struct desktop *desktop, struct vt_output_t *output,
+                   struct vt_geometry_t screen) {
+  uint32_t width, height;
+  vt_output_get_size(output, &width, &height);
+
+  double         sx = (double)width / screen.width;
+  double         sy = (double)height / screen.height;
   bool           ready = true;
   struct window *window;
 
@@ -356,20 +288,18 @@ static bool layout(struct desktop *desktop, struct output *target,
 
     wl_list_for_each(view, &window->views, link) {
       struct rn_rect_t rect = destination(
-          target, screen, box, vt_surface_get_geometry(view->surface));
+          sx, sy, screen, box, vt_surface_get_geometry(view->surface));
       view->rect = rect;
       view->visible = !minimized && rect.width > 0 && rect.height > 0 &&
-                      rect.x < target->width && rect.y < target->height &&
+                      rect.x < width && rect.y < height &&
                       rect.x + rect.width > 0 && rect.y + rect.height > 0;
 
       if (!view->visible || vt_surface_get_buffer(view->surface))
         continue;
       ready = false;
 
-      if (!view->requested) {
+      if (!view->requested)
         view->requested = vt_surface_request_buffer(view->surface);
-        *queued |= view->requested;
-      }
     }
   }
   return ready;
@@ -440,13 +370,6 @@ static bool _draw(struct rn_state_t *rn, void *data) {
   return ok;
 }
 
-static void hand_back(struct output *output) {
-  if (output->active)
-    vt_output_present_damage(output->handle, NULL, 0, NULL, 0);
-  output->active = false;
-  output->serial = 0;
-}
-
 static void release_textures(struct desktop *desktop, bool all) {
   struct window *window;
 
@@ -469,11 +392,13 @@ static void release_textures(struct desktop *desktop, bool all) {
   }
 }
 
-static void _stop_renderer(struct desktop *desktop, bool retry) {
+static void _stop_renderer(struct shell_t *shell, bool retry) {
+  struct desktop     *desktop = shell->desktop;
+  struct vt_output_t *output = NULL;
   release_textures(desktop, true);
-  struct output *output;
 
-  wl_list_for_each(output, &desktop->outputs, link) hand_back(output);
+  while ((output = vt_get_next_output(shell->state, output)))
+    vt_output_hand_back(output);
 
   if (retry && vt_render_shell_fallback(desktop->renderer)) {
     desktop->failed = false;
@@ -491,48 +416,40 @@ static bool desktop_update(struct shell_t *shell) {
     return false;
 
   if (desktop->failed) {
-    _stop_renderer(desktop, false);
+    _stop_renderer(shell, false);
     return true;
   }
 
-  bool           submitted = false, active = false, queued = false;
-  struct output *output;
+  bool                submitted = false, active = false;
+  struct vt_output_t *output = NULL;
 
-  wl_list_for_each(output, &desktop->outputs, link) {
-    struct vt_geometry_t screen = vt_output_get_geometry(output->handle);
+  while ((output = vt_get_next_output(shell->state, output))) {
+    struct vt_geometry_t screen = vt_output_get_geometry(output);
 
-    if (!output->width || !output->height || screen.width <= 0 ||
-        screen.height <= 0 || fullscreen(desktop, screen)) {
-      if (output->active) {
-        hand_back(output);
-        submitted = true;
-      }
+    if (fullscreen(desktop, screen)) {
+      submitted |= vt_output_hand_back(output);
       continue;
     }
 
     active = true;
 
-    if (output->active && !output->redraw && !output->serial)
+    if (!vt_output_needs_redraw(output))
       continue;
 
-    if (!layout(desktop, output, screen, &queued))
+    if (!layout(desktop, output, screen))
       continue;
 
-    const struct rn_damage_t damage = {output->rects, output->count};
-    bool partial = output->active && !output->redraw && output->count;
     const struct vt_render_frame_t frame = {
-        .serial = output->serial,
-        .damage = partial ? &damage : NULL,
         .prepare = _prepare_frame,
         .draw = _draw,
         .data = desktop,
     };
 
-    if (!vt_render_frame(desktop->renderer, output->handle, &frame)) {
+    if (!vt_render_frame(desktop->renderer, output, &frame)) {
       if (errno == EAGAIN)
         continue;
 
-      _stop_renderer(desktop, true);
+      _stop_renderer(shell, true);
 
       if (!desktop->renderer)
         fprintf(stderr, "vortex: using built-in composition\n");
@@ -540,15 +457,13 @@ static bool desktop_update(struct shell_t *shell) {
       return true;
     }
 
-    output->serial = 0;
-    output->redraw = false;
-    output->active = true;
     submitted = true;
   }
 
   if (submitted)
     release_textures(desktop, !active);
-  return submitted || queued;
+
+  return desktop->failed;
 }
 
 static void desktop_fini(struct shell_t *shell) {
@@ -560,10 +475,7 @@ static void desktop_fini(struct shell_t *shell) {
 
   wl_list_for_each_safe(window, next, &desktop->windows, link)
       desktop_remove(window->handle);
-  struct output *output, *tmp;
 
-  wl_list_for_each_safe(output, tmp, &desktop->outputs, link)
-      desktop_output_removed(output->handle, shell);
   vt_render_shell_fini(desktop->renderer);
   free(desktop);
 }
@@ -721,9 +633,6 @@ static bool _setup(struct shell_t *shell) {
       .minimize_requested = _minimize,
       .interaction_requested = _interact,
       .surface_changed = desktop_surface_changed,
-      .output_configured = desktop_output_configured,
-      .output_removed = desktop_output_removed,
-      .output_damage = desktop_damage,
   };
 
   struct vt_state_t *state = shell->state;
@@ -765,37 +674,12 @@ static bool _run(struct shell_t *shell) {
   if (sigprocmask(SIG_BLOCK, &mask, &previous) < 0)
     return false;
 
-  bool dispatched = false;
-
   while (!stopping && !shell->quit) {
-    if (!dispatched && vt_poll(shell->state) < 0)
-      return false;
-
-    if (shell->quit)
-      break;
-
-    bool presented = desktop_update(shell);
-
-    if (presented || dispatched) {
-      dispatched = false;
+    if (desktop_update(shell))
       continue;
-    }
 
-    struct pollfd fd = {.fd = vt_get_fd(shell->state),
-                        .events = vt_get_poll_events(shell->state)};
-
-    int ready = ppoll(&fd, 1, NULL, &previous);
-
-    if (ready < 0 && errno != EINTR)
+    if (vt_handle_events(shell->state, &previous) < 0)
       return false;
-
-    if (ready > 0 && (fd.revents & POLLIN) &&
-        vt_render_shell_direct(shell->desktop->renderer)) {
-      if (vt_dispatch(shell->state) < 0)
-        return false;
-
-      dispatched = true;
-    }
   }
 
   return true;
