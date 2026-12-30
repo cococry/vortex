@@ -20,6 +20,7 @@
  * SOFTWARE.
  */
 
+#define _GNU_SOURCE
 #include "vt_shell.h"
 #include "core/compositor.h"
 #include "core/content_update.h"
@@ -31,12 +32,13 @@
 #include "input/wl_seat.h"
 #include "linux_dmabuf.h"
 #include "protocols/keyboard_shortcuts_inhibit.h"
-#include "vt-shell-v1-server-protocol.h"
+#include "vt-shell-v2-server-protocol.h"
 #include "vt_keybinds.h"
 #include "vt_surface.h"
 #include "vt_window_list.h"
 #include "wl_surface.h"
 #include "xdg_shell.h"
+#include <fcntl.h>
 #include <linux/sync_file.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,9 +59,9 @@ struct vt_shell_output_t {
   struct vt_output_t     *output;
   struct vt_surface_t    *surface;
   struct wl_listener      destroy;
-  bool                    frame_pending, tracking, awaiting_frame;
+  bool                    frame_pending, tracking, awaiting_frame, exported;
   pixman_region32_t       pending_damage, sent_damage;
-  struct wl_event_source *damage_idle, *cursor_timer;
+  struct wl_event_source *damage_idle, *cursor_timer, *buffer_retry;
   bool                    cursor_waiting, cursor_expired;
   uint32_t                serial, outstanding, ack;
   int                     render_fence;
@@ -99,6 +101,10 @@ static void _damage(struct wl_client *client, struct wl_resource *res,
                     int32_t x, int32_t y, int32_t width, int32_t height);
 static void _ack_damage(struct wl_client *client, struct wl_resource *res,
                         uint32_t serial);
+static int      _retry_buffer(void *data);
+static bool     _lend_buffer(struct vt_shell_output_t *handle);
+static bool     _share_buffer(struct wl_client *client, struct wl_resource *set,
+                              struct vt_output_render_buffer_t *slot);
 static void _get_buffers(struct wl_client *client, struct wl_resource *res,
                          uint32_t id, uint32_t width, uint32_t height);
 static void _set_render_fence(struct wl_client *client, struct wl_resource *res,
@@ -161,7 +167,7 @@ static void _shell_commit(struct wl_client *client, struct wl_resource *res,
 static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
                         uint32_t id);
 
-static const struct vt_shell_output_v1_interface output_impl = {
+static const struct vt_shell_output_v2_interface output_impl = {
     .destroy = _shell_destroy,
     .set_surface = _output_set_surface,
     .request_frame = _output_request_frame,
@@ -179,14 +185,14 @@ static const struct vt_surface_role_impl_t output_role = {
     .apply = _output_apply,
 };
 
-static const struct vt_shell_v1_interface shell_impl = {
+static const struct vt_shell_v2_interface shell_impl = {
     .destroy = _shell_destroy,
     .focus = _shell_focus,
     .get_pointer_binding = _shell_get_pointer_binding,
     .commit = _shell_commit,
 };
 
-static const struct vt_shell_pointer_binding_v1_interface binding_impl = {
+static const struct vt_shell_pointer_binding_v2_interface binding_impl = {
     .destroy = _shell_destroy,
     .set_enabled = _shell_binding_enable,
 };
@@ -194,7 +200,7 @@ static const struct vt_shell_pointer_binding_v1_interface binding_impl = {
 static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
                           uint32_t id);
 
-static const struct vt_shell_window_v1_interface window_impl = {
+static const struct vt_shell_window_v2_interface window_impl = {
     .get_surfaces = _get_surfaces,
     .set_occlusion = _shell_occlusion,
     .set_opaque_region = _shell_opaque_region,
@@ -238,6 +244,9 @@ static void _send_damage(void *data) {
       !pixman_region32_not_empty(&handle->pending_damage))
     return;
 
+  if (!_lend_buffer(handle))
+    return;
+
   /* a newly exposed buffer must arrive before the shell draws this batch */
   if (!vt_proto_vt_surface_flush(output, &handle->pending_damage))
     return;
@@ -268,7 +277,7 @@ static void _send_damage(void *data) {
   handle->sent_damage = handle->pending_damage;
   handle->pending_damage = previous;
   handle->outstanding = handle->serial;
-  vt_shell_output_v1_send_damage(handle->res, handle->serial, &batch);
+  vt_shell_output_v2_send_damage(handle->res, handle->serial, &batch);
   pixman_region32_clear(&handle->pending_damage);
 }
 
@@ -315,52 +324,154 @@ static void _ack_damage(struct wl_client *client, struct wl_resource *res,
     handle->ack = serial;
 }
 
+static int _retry_buffer(void *data) {
+  struct vt_shell_output_t *handle = data;
+  struct vt_compositor_t   *comp = handle->output->backend->comp;
+
+  if (!comp->suspended && !comp->session_lock.active && _lend_buffer(handle))
+    vt_proto_vt_shell_schedule_damage(handle->output);
+
+  return 0;
+}
+
+static bool _lend_buffer(struct vt_shell_output_t *handle) {
+  struct vt_output_t *output = handle->output;
+
+  if (output->n_render_buffers < VT_OUTPUT_POOL_SIZE ||
+      !output->render_buffers[0].shell)
+    return true;
+
+  for (uint32_t i = 0; i < VT_OUTPUT_POOL_SIZE; i++) {
+    struct vt_output_render_buffer_t *slot = &output->render_buffers[i];
+
+    if (slot->lent || !slot->shell || !slot->shell->res)
+      return true;
+  }
+
+  /* leave the other slots available for scanout and server composition */
+  struct vt_output_render_buffer_t *slot =
+      output->impl->acquire_render_buffer(output, true);
+
+  if (!slot) {
+    /* a dropped frame's fence can signal without another page flip */
+    if (!handle->buffer_retry)
+      handle->buffer_retry = wl_event_loop_add_timer(
+          output->backend->comp->wl.evloop, _retry_buffer, handle);
+
+    if (!handle->buffer_retry ||
+        wl_event_source_timer_update(handle->buffer_retry, 1) < 0)
+      wl_resource_post_no_memory(handle->res);
+
+    return false;
+  }
+
+  if (handle->buffer_retry)
+    wl_event_source_timer_update(handle->buffer_retry, 0);
+
+  if (wl_resource_get_client(slot->shell->res) !=
+      wl_resource_get_client(handle->res))
+    return true;
+
+  if (!slot->shell_drawn && handle->tracking && output->shell_surface)
+    pixman_region32_union_rect(&handle->pending_damage, &handle->pending_damage,
+                               0, 0, output->width, output->height);
+
+  slot->lent = slot->shell_drawn = true;
+  wl_buffer_send_release(slot->shell->res);
+  return true;
+}
+
+static bool _share_buffer(struct wl_client *client, struct wl_resource *set,
+                          struct vt_output_render_buffer_t *slot) {
+  struct vt_dmabuf_attr_t attr = slot->attr;
+  uint32_t                planes[VT_DMABUF_PLANES_CAP][2];
+  int                     p = 0;
+
+  /* the wl_buffer owns its descriptors even if the output goes away */
+  for (; p < attr.num_planes; p++) {
+    attr.fds[p] = fcntl(slot->attr.fds[p], F_DUPFD_CLOEXEC, 0);
+
+    if (attr.fds[p] < 0)
+      break;
+
+    planes[p][0] = attr.offsets[p];
+    planes[p][1] = attr.strides[p];
+  }
+
+  struct wl_resource *buffer =
+      p == attr.num_planes ? vt_dmabuf_create_resource(client, 0, &attr) : NULL;
+
+  if (!buffer) {
+    while (p)
+      close(attr.fds[--p]);
+
+    return false;
+  }
+
+  struct vt_buffer_t *buf = vt_proto_linux_dmabuf_v1_get_buffer(buffer);
+
+  if (!buf) {
+    wl_resource_destroy(buffer);
+    return false;
+  }
+
+  buf->target = slot;
+  slot->shell = wl_resource_get_user_data(buffer);
+  struct wl_array layout = {.data = planes, .size = p * sizeof(planes[0])};
+  vt_shell_buffers_v2_send_buffer(set, buffer, attr.fds[0], attr.format,
+                                  attr.mod >> 32, attr.mod, &layout);
+  return true;
+}
+
 static void _get_buffers(struct wl_client *client, struct wl_resource *res,
                          uint32_t id, uint32_t width, uint32_t height) {
   struct vt_shell_output_t *handle = wl_resource_get_user_data(res);
   struct vt_output_t       *output = handle ? handle->output : NULL;
   struct wl_resource       *set =
-      wl_resource_create(client, &vt_shell_buffers_v1_interface, 1, id);
+      wl_resource_create(client, &vt_shell_buffers_v2_interface, 1, id);
 
   if (!set) {
     wl_client_post_no_memory(client);
     return;
   }
 
-  if (output && output->impl && output->impl->allocate_target &&
-      output->width == width && output->height == height &&
-      vt_proto_vt_shell_owns_client(&output->backend->comp->wm, client)) {
-    for (int i = 0; i < 3; i++) {
-      struct vt_dmabuf_attr_t attr;
+  if (!output || output->n_render_buffers < VT_OUTPUT_POOL_SIZE ||
+      width != output->width || height != output->height ||
+      output->backend->comp->session_lock.active || !output->impl ||
+      !output->impl->retire_render_buffers ||
+      !vt_proto_vt_shell_owns_client(&output->backend->comp->wm, client))
+    goto done;
 
-      if (!output->impl->allocate_target(output, &attr))
-        break;
+  for (unsigned i = 0; i < VT_OUTPUT_POOL_SIZE; i++) {
+    struct vt_output_render_buffer_t *slot = &output->render_buffers[i];
 
-      struct wl_resource *buffer = vt_dmabuf_create_resource(client, 0, &attr);
-
-      if (!buffer) {
-        for (int p = 0; p < attr.num_planes; p++)
-          close(attr.fds[p]);
-
-        wl_client_post_no_memory(client);
-        break;
-      }
-
-      uint32_t planes[VT_DMABUF_PLANES_CAP][2];
-
-      for (int p = 0; p < attr.num_planes; p++) {
-        planes[p][0] = attr.offsets[p];
-        planes[p][1] = attr.strides[p];
-      }
-
-      struct wl_array layout = {.data = planes,
-                                .size = attr.num_planes * sizeof(planes[0])};
-      vt_shell_buffers_v1_send_buffer(set, buffer, attr.fds[0], attr.format,
-                                      attr.mod >> 32, attr.mod, &layout);
-    }
+    if (slot->shell || !slot->single_fd)
+      goto done;
   }
 
-  vt_shell_buffers_v1_send_done(set);
+  struct vt_output_render_buffer_t *first =
+      output->impl->acquire_render_buffer(output, true);
+
+  if (!first)
+    goto done;
+
+  /* the first buffer is writable as soon as the roundtrip completes */
+  unsigned start = first - output->render_buffers;
+
+  for (unsigned i = 0; i < VT_OUTPUT_POOL_SIZE; i++) {
+    if (!_share_buffer(
+            client, set,
+            &output->render_buffers[(start + i) % VT_OUTPUT_POOL_SIZE]))
+      goto done;
+
+    /* even a partial export outlives wl_buffer.destroy */
+    handle->exported = true;
+  }
+
+  first->lent = first->shell_drawn = true;
+
+done:
+  vt_shell_buffers_v2_send_done(set);
   wl_resource_destroy(set);
 }
 
@@ -403,15 +514,24 @@ static void _present(struct wl_client *client, struct wl_resource *res,
   struct vt_surface_t      *surf = handle ? handle->surface : NULL;
   struct sync_file_info     info = {0};
 
+  struct vt_linux_dmabuf_v1_buffer_t *dma =
+      vt_proto_linux_dmabuf_v1_from_buffer_res(buffer);
+  struct vt_output_render_buffer_t *slot =
+      dma && dma->buf ? dma->buf->target : NULL;
+
+  if ((dma && dma->buf && dma->buf->retired_target) ||
+      (slot && (!slot->lent || slot->output != output))) {
+    close(fd);
+    wl_resource_post_error(res, 0, "invalid output buffer");
+    return;
+  }
+
   if (!surf || output->shell_surface != surf || !serial ||
       handle->outstanding != serial) {
     close(fd);
     wl_buffer_send_release(buffer);
     return;
   }
-
-  struct vt_linux_dmabuf_v1_buffer_t *dma =
-      vt_proto_linux_dmabuf_v1_from_buffer_res(buffer);
 
   if (!dma || dma->w != output->width || dma->h != output->height ||
       handle->render_fence >= 0 || !wl_list_empty(&surf->content_updates) ||
@@ -436,6 +556,9 @@ static void _present(struct wl_client *client, struct wl_resource *res,
     return;
   }
 
+  if (slot)
+    slot->lent = false;
+
   vt_surface_apply_buffer_use(surf, use);
   _finish_batch(handle);
   pixman_region32_union(&output->damage, &output->damage, &handle->sent_damage);
@@ -443,6 +566,15 @@ static void _present(struct wl_client *client, struct wl_resource *res,
 }
 
 static void _output_detach(struct vt_shell_output_t *handle) {
+  struct vt_output_t *output = handle->output;
+
+  if (handle->exported) {
+    handle->exported = false;
+
+    if (output->n_render_buffers >= VT_OUTPUT_POOL_SIZE)
+      output->impl->retire_render_buffers(output);
+  }
+
   if (!handle->surface)
     return;
 
@@ -454,7 +586,6 @@ static void _output_detach(struct vt_shell_output_t *handle) {
   wl_list_remove(&handle->destroy.link);
   handle->surface->role.data = NULL;
   handle->surface = NULL;
-  struct vt_output_t *output = handle->output;
 
   if (output->shell_surface) {
     output->shell_surface = NULL;
@@ -492,6 +623,9 @@ static void _output_unbind(struct wl_resource *res) {
   if (handle->cursor_timer)
     wl_event_source_remove(handle->cursor_timer);
 
+  if (handle->buffer_retry)
+    wl_event_source_remove(handle->buffer_retry);
+
   pixman_region32_fini(&handle->pending_damage);
   pixman_region32_fini(&handle->sent_damage);
   handle->output->shell_output = NULL;
@@ -518,6 +652,17 @@ static bool _output_commit(struct vt_surface_t        *surf,
     handle->render_fence = -1;
   }
 
+  if (cu->state.buf && cu->state.buf->target) {
+    struct vt_output_render_buffer_t *slot = cu->state.buf->target;
+
+    if (!slot->lent || slot->output != handle->output) {
+      wl_resource_post_error(handle->res, 0, "invalid output buffer");
+      return false;
+    }
+
+    slot->lent = false;
+  }
+
   cu->shell_damage_ack = handle->ack;
   handle->ack = 0;
   return true;
@@ -528,8 +673,8 @@ static bool _output_apply(struct vt_surface_t        *surf,
   struct vt_shell_output_t *handle = surf->role.data;
   struct vt_output_t       *output = handle->output;
   struct vt_buffer_t       *buf = vt_surface_get_buffer(surf);
-  bool                      active =
-      buf && buf->width == output->width && buf->height == output->height;
+  bool active = buf && !buf->retired_target && buf->width == output->width &&
+                buf->height == output->height;
 
   if (cu->state.buffer_attached && cu->shell_damage_ack && active &&
       cu->shell_damage_ack == handle->outstanding) {
@@ -565,6 +710,10 @@ static bool _output_apply(struct vt_surface_t        *surf,
         !wl_list_empty(&surf->frame_callbacks))
       vt_comp_schedule_repaint(surf->comp, output);
   }
+
+  /* let the first flip retire the previous image before lending another */
+  if (active && cu->state.buffer_attached && buf->target)
+    handle->awaiting_frame = true;
 
   /* this surface's damage belongs to the submitted frame only */
   pixman_region32_clear(&surf->applied.damage);
@@ -662,11 +811,11 @@ static void _shell_get_pointer_binding(struct wl_client   *client,
                                        uint32_t button, uint32_t modifiers) {
   struct vt_shell_t *shell = wl_resource_get_user_data(res);
   const uint32_t     supported =
-      VT_SHELL_V1_MODIFIER_SHIFT | VT_SHELL_V1_MODIFIER_CTRL |
-      VT_SHELL_V1_MODIFIER_ALT | VT_SHELL_V1_MODIFIER_SUPER;
+      VT_SHELL_V2_MODIFIER_SHIFT | VT_SHELL_V2_MODIFIER_CTRL |
+      VT_SHELL_V2_MODIFIER_ALT | VT_SHELL_V2_MODIFIER_SUPER;
 
   if (button < BTN_MISC || button >= KEY_CNT || (modifiers & ~supported)) {
-    wl_resource_post_error(res, VT_SHELL_V1_ERROR_INVALID_BINDING,
+    wl_resource_post_error(res, VT_SHELL_V2_ERROR_INVALID_BINDING,
                            "invalid pointer button or modifiers");
     return;
   }
@@ -675,7 +824,7 @@ static void _shell_get_pointer_binding(struct wl_client   *client,
 
   wl_list_for_each(binding, &shell->bindings, link) {
     if (binding->button == button && binding->modifiers == modifiers) {
-      wl_resource_post_error(res, VT_SHELL_V1_ERROR_DUPLICATE_BINDING,
+      wl_resource_post_error(res, VT_SHELL_V2_ERROR_DUPLICATE_BINDING,
                              "pointer binding already registered");
       return;
     }
@@ -689,8 +838,7 @@ static void _shell_get_pointer_binding(struct wl_client   *client,
   }
 
   binding->res =
-      wl_resource_create(client, &vt_shell_pointer_binding_v1_interface,
-                         wl_resource_get_version(res), id);
+      wl_resource_create(client, &vt_shell_pointer_binding_v2_interface, 1, id);
 
   if (!binding->res) {
     free(binding);
@@ -740,7 +888,7 @@ static void _shell_window_unbind(struct wl_resource *res) {
 
   if (shell && shell->pointer == win) {
     shell->pointer = NULL;
-    vt_shell_v1_send_pointer_focus(shell->res, NULL);
+    vt_shell_v2_send_pointer_focus(shell->res, NULL);
   }
 
   if (win->opaque_region && win->node) {
@@ -898,7 +1046,7 @@ static void _shell_size(struct wl_client *client, struct wl_resource *res,
 
   if (width <= 0 || height <= 0) {
     wl_resource_post_error(handle->top->window->wm->shell->res,
-                           VT_SHELL_V1_ERROR_INVALID_SIZE,
+                           VT_SHELL_V2_ERROR_INVALID_SIZE,
                            "invalid window size");
     return;
   }
@@ -915,9 +1063,9 @@ static void _shell_mode(struct wl_client *client, struct wl_resource *res,
   if (!handle)
     return;
 
-  if (mode > VT_SHELL_WINDOW_V1_MODE_FULLSCREEN) {
+  if (mode > VT_SHELL_WINDOW_V2_MODE_FULLSCREEN) {
     wl_resource_post_error(handle->top->window->wm->shell->res,
-                           VT_SHELL_V1_ERROR_INVALID_MODE, "invalid mode");
+                           VT_SHELL_V2_ERROR_INVALID_MODE, "invalid mode");
     return;
   }
 
@@ -953,7 +1101,7 @@ static void _shell_interact(struct wl_client *client, struct wl_resource *res,
 
   if (edges > 15 || (edges & 3) == 3 || (edges & 12) == 12) {
     wl_resource_post_error(handle->top->window->wm->shell->res,
-                           VT_SHELL_V1_ERROR_INVALID_EDGES,
+                           VT_SHELL_V2_ERROR_INVALID_EDGES,
                            "invalid resize edges");
     return;
   }
@@ -979,14 +1127,14 @@ static void _shell_focus(struct wl_client *client, struct wl_resource *res,
 
 static void _shell_send_state(struct vt_shell_window_t *handle) {
   struct vt_xdg_toplevel_t *top = handle->top;
-  uint32_t                  mode = VT_SHELL_WINDOW_V1_MODE_NORMAL;
+  uint32_t                  mode = VT_SHELL_WINDOW_V2_MODE_NORMAL;
 
   if (top->fullscreen)
-    mode = VT_SHELL_WINDOW_V1_MODE_FULLSCREEN;
+    mode = VT_SHELL_WINDOW_V2_MODE_FULLSCREEN;
   else if (top->maximized)
-    mode = VT_SHELL_WINDOW_V1_MODE_MAXIMIZED;
+    mode = VT_SHELL_WINDOW_V2_MODE_MAXIMIZED;
 
-  vt_shell_window_v1_send_state(handle->res, mode, top->window->node->hidden);
+  vt_shell_window_v2_send_state(handle->res, mode, top->window->node->hidden);
 }
 
 static void _shell_send_mode_request(struct vt_shell_window_t *handle,
@@ -1005,7 +1153,7 @@ static void _shell_send_mode_request(struct vt_shell_window_t *handle,
     }
   }
 
-  vt_shell_window_v1_send_mode_requested(res, mode, match);
+  vt_shell_window_v2_send_mode_requested(res, mode, match);
 }
 
 static void _shell_apply(struct vt_shell_window_t *handle) {
@@ -1054,10 +1202,10 @@ static void _shell_apply(struct vt_shell_window_t *handle) {
         handle->output ? wl_resource_get_user_data(handle->output) : NULL;
     uint32_t mode = handle->pending.mode;
 
-    if (mode == VT_SHELL_WINDOW_V1_MODE_FULLSCREEN) {
+    if (mode == VT_SHELL_WINDOW_V2_MODE_FULLSCREEN) {
       top->fullscreen_output = output;
       vt_proto_xdg_toplevel_set_state_fullscreen(top, true);
-    } else if (mode == VT_SHELL_WINDOW_V1_MODE_MAXIMIZED) {
+    } else if (mode == VT_SHELL_WINDOW_V2_MODE_MAXIMIZED) {
       top->maximized_output = output;
       vt_proto_xdg_toplevel_set_state_maximized(top, true);
     } else if (top->fullscreen) {
@@ -1132,7 +1280,7 @@ static void _shell_commit(struct wl_client *client, struct wl_resource *res,
 
   shell->focus_pending = false;
   shell->focus = NULL;
-  vt_shell_v1_send_done(res, serial);
+  vt_shell_v2_send_done(res, serial);
 }
 
 static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
@@ -1140,7 +1288,7 @@ static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
   struct vt_compositor_t     *comp = data;
   struct vt_window_manager_t *wm = &comp->wm;
   struct wl_resource         *res =
-      wl_resource_create(client, &vt_shell_v1_interface, version, id);
+      wl_resource_create(client, &vt_shell_v2_interface, version, id);
 
   if (!res) {
     wl_client_post_no_memory(client);
@@ -1148,7 +1296,7 @@ static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
   }
 
   if (wm->shell) {
-    wl_resource_post_error(res, VT_SHELL_V1_ERROR_BUSY,
+    wl_resource_post_error(res, VT_SHELL_V2_ERROR_BUSY,
                            "a shell is already active");
     return;
   }
@@ -1185,7 +1333,7 @@ static void _shell_bind(struct wl_client *client, void *data, uint32_t version,
 
   vt_proto_vt_shell_focus(wm);
   vt_window_manager_repick_pointer(wm);
-  vt_shell_v1_send_done(res, 0);
+  vt_shell_v2_send_done(res, 0);
 }
 
 bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
@@ -1194,7 +1342,7 @@ bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
 }
 
 bool vt_proto_vt_shell_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &vt_shell_v1_interface, 8, comp,
+  return wl_global_create(comp->wl.dsp, &vt_shell_v2_interface, 1, comp,
                           _shell_bind) != NULL;
 }
 
@@ -1210,7 +1358,7 @@ void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped) {
       win->node->hidden = false;
 
     if (win->shell) {
-      vt_shell_window_v1_send_closed(win->shell->res);
+      vt_shell_window_v2_send_closed(win->shell->res);
       _shell_window_unbind(win->shell->res);
     }
 
@@ -1228,8 +1376,7 @@ void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped) {
     return;
   }
 
-  handle->res = wl_resource_create(client, &vt_shell_window_v1_interface,
-                                   wl_resource_get_version(shell->res), 0);
+  handle->res = wl_resource_create(client, &vt_shell_window_v2_interface, 1, 0);
 
   if (!handle->res) {
     free(handle);
@@ -1244,15 +1391,12 @@ void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped) {
   handle->output_destroy.notify = _shell_output_destroy;
   wl_resource_set_implementation(handle->res, &window_impl, handle,
                                  _shell_window_unbind);
-  vt_shell_v1_send_window(shell->res, handle->res);
+  vt_shell_v2_send_window(shell->res, handle->res);
 
-  if (wl_resource_get_version(handle->res) >=
-      VT_SHELL_WINDOW_V1_IDENTIFIER_SINCE_VERSION) {
-    char identifier[33];
-    vt_proto_foreign_toplevel_identifier(top, identifier);
-    vt_shell_window_v1_send_identifier(handle->res, identifier);
-    vt_proto_vt_shell_metadata(top);
-  }
+  char identifier[33];
+  vt_proto_foreign_toplevel_identifier(top, identifier);
+  vt_shell_window_v2_send_identifier(handle->res, identifier);
+  vt_proto_vt_shell_metadata(top);
 
   vt_proto_vt_shell_geometry(top);
   _shell_send_state(handle);
@@ -1266,7 +1410,7 @@ void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped) {
   }
 
   if (top->requested_minimize) {
-    vt_shell_window_v1_send_minimize_requested(handle->res);
+    vt_shell_window_v2_send_minimize_requested(handle->res);
     top->requested_minimize = false;
   }
 }
@@ -1287,9 +1431,8 @@ void vt_proto_vt_shell_metadata(struct vt_xdg_toplevel_t *top) {
 
   struct wl_resource *res = top->window->shell->res;
 
-  if (wl_resource_get_version(res) >= VT_SHELL_WINDOW_V1_METADATA_SINCE_VERSION)
-    vt_shell_window_v1_send_metadata(res, top->app_id ? top->app_id : "",
-                                     top->title ? top->title : "");
+  vt_shell_window_v2_send_metadata(res, top->app_id ? top->app_id : "",
+                                   top->title ? top->title : "");
 }
 
 void vt_proto_vt_shell_geometry(struct vt_xdg_toplevel_t *top) {
@@ -1313,7 +1456,7 @@ void vt_proto_vt_shell_geometry(struct vt_xdg_toplevel_t *top) {
     return;
 
   handle->geometry = box;
-  vt_shell_window_v1_send_geometry(handle->res, box.x, box.y, box.width,
+  vt_shell_window_v2_send_geometry(handle->res, box.x, box.y, box.width,
                                    box.height);
 }
 
@@ -1322,7 +1465,7 @@ void vt_proto_vt_shell_focus(struct vt_window_manager_t *wm) {
     return;
 
   struct vt_window_t *win = wm->focused_window;
-  vt_shell_v1_send_focused(wm->shell->res,
+  vt_shell_v2_send_focused(wm->shell->res,
                            win && win->shell ? win->shell->res : NULL);
 }
 
@@ -1338,7 +1481,7 @@ void vt_proto_vt_shell_pointer(struct vt_window_manager_t *wm,
     return;
 
   wm->shell->pointer = win;
-  vt_shell_v1_send_pointer_focus(wm->shell->res, win ? win->shell->res : NULL);
+  vt_shell_v2_send_pointer_focus(wm->shell->res, win ? win->shell->res : NULL);
 }
 
 bool vt_proto_vt_shell_binding(struct vt_window_manager_t            *wm,
@@ -1379,11 +1522,11 @@ bool vt_proto_vt_shell_binding(struct vt_window_manager_t            *wm,
     if (event->pressed) {
       binding->serial = serial;
       binding->target = window ? win : NULL;
-      vt_shell_pointer_binding_v1_send_pressed(
+      vt_shell_pointer_binding_v2_send_pressed(
           binding->res, serial, event->time, window, x, y, modifiers);
     } else {
       binding->target = NULL;
-      vt_shell_pointer_binding_v1_send_released(
+      vt_shell_pointer_binding_v2_send_released(
           binding->res, serial, event->time, window, x, y, modifiers);
     }
 
@@ -1425,14 +1568,14 @@ void vt_proto_vt_shell_cancel_bindings(struct vt_window_manager_t *wm) {
 
     binding->pressed = false;
     binding->target = NULL;
-    vt_shell_pointer_binding_v1_send_cancelled(binding->res);
+    vt_shell_pointer_binding_v2_send_cancelled(binding->res);
   }
 }
 
 void vt_proto_vt_shell_button(struct vt_window_t *win, uint32_t serial,
                               uint32_t button, bool pressed) {
   if (win && win->shell)
-    vt_shell_window_v1_send_button(win->shell->res, serial, button, pressed);
+    vt_shell_window_v2_send_button(win->shell->res, serial, button, pressed);
 }
 
 void vt_proto_vt_shell_interaction(struct vt_xdg_toplevel_t *top,
@@ -1445,13 +1588,13 @@ void vt_proto_vt_shell_interaction(struct vt_xdg_toplevel_t *top,
 
   if (s && s == top->window->wm->comp->seat && s->implicit_grab.origin &&
       s->implicit_grab.serial == serial)
-    vt_shell_window_v1_send_interaction_requested(top->window->shell->res,
+    vt_shell_window_v2_send_interaction_requested(top->window->shell->res,
                                                   serial, edges);
 }
 
 void vt_proto_vt_shell_interaction_finished(struct vt_window_t *win) {
   if (win->shell)
-    vt_shell_window_v1_send_interaction_finished(win->shell->res);
+    vt_shell_window_v2_send_interaction_finished(win->shell->res);
 }
 
 void vt_proto_vt_shell_mode(struct vt_xdg_toplevel_t *top, uint32_t mode,
@@ -1476,14 +1619,14 @@ void vt_proto_vt_shell_minimize(struct vt_xdg_toplevel_t *top) {
     return;
 
   if (top->window->shell)
-    vt_shell_window_v1_send_minimize_requested(top->window->shell->res);
+    vt_shell_window_v2_send_minimize_requested(top->window->shell->res);
   else
     top->requested_minimize = true;
 }
 
 void vt_proto_vt_shell_activate(struct vt_xdg_toplevel_t *top) {
   if (top && top->window && top->window->shell)
-    vt_shell_window_v1_send_activate_requested(top->window->shell->res);
+    vt_shell_window_v2_send_activate_requested(top->window->shell->res);
 }
 
 void vt_proto_vt_shell_output_changed(struct vt_output_t *output,
@@ -1492,7 +1635,7 @@ void vt_proto_vt_shell_output_changed(struct vt_output_t *output,
 
   if (removed) {
     if (handle) {
-      vt_shell_output_v1_send_removed(handle->res);
+      vt_shell_output_v2_send_removed(handle->res);
       _output_unbind(handle->res);
     }
 
@@ -1501,20 +1644,16 @@ void vt_proto_vt_shell_output_changed(struct vt_output_t *output,
 
   struct vt_shell_t *shell = output->backend->comp->wm.shell;
 
-  if (!shell ||
-      wl_resource_get_version(shell->res) < VT_SHELL_V1_OUTPUT_SINCE_VERSION)
+  if (!shell)
     return;
 
   if (!handle) {
     struct wl_client *client = wl_resource_get_client(shell->res);
     handle = calloc(1, sizeof(*handle));
-    uint32_t version = wl_resource_get_version(shell->res) >= 8   ? 3
-                       : wl_resource_get_version(shell->res) >= 4 ? 2
-                                                                  : 1;
 
     if (handle)
       handle->res =
-          wl_resource_create(client, &vt_shell_output_v1_interface, version, 0);
+          wl_resource_create(client, &vt_shell_output_v2_interface, 1, 0);
 
     if (!handle || !handle->res) {
       free(handle);
@@ -1529,7 +1668,7 @@ void vt_proto_vt_shell_output_changed(struct vt_output_t *output,
     output->shell_output = handle;
     wl_resource_set_implementation(handle->res, &output_impl, handle,
                                    _output_unbind);
-    vt_shell_v1_send_output(shell->res, handle->res);
+    vt_shell_v2_send_output(shell->res, handle->res);
   }
 
   if (handle->surface)
@@ -1539,7 +1678,7 @@ void vt_proto_vt_shell_output_changed(struct vt_output_t *output,
   handle->outstanding = handle->ack = 0;
   handle->awaiting_frame = false;
   vt_proto_vt_shell_damage_whole(output);
-  vt_shell_output_v1_send_configure(
+  vt_shell_output_v2_send_configure(
       handle->res, output->x, output->y, output->logical_width,
       output->logical_height, output->width, output->height);
 }
@@ -1567,6 +1706,9 @@ void vt_proto_vt_shell_frame(struct vt_output_t *output, uint32_t time) {
       output->backend->comp->session_lock.active)
     return;
 
+  if (!handle->tracking || !output->shell_surface || handle->frame_pending)
+    _lend_buffer(handle);
+
   /* Flush visible updates before checking which views can get callbacks. */
   if (handle->damage_idle)
     wl_event_source_remove(handle->damage_idle);
@@ -1574,7 +1716,7 @@ void vt_proto_vt_shell_frame(struct vt_output_t *output, uint32_t time) {
 
   if (handle->frame_pending) {
     handle->frame_pending = false;
-    vt_shell_output_v1_send_frame(handle->res, time);
+    vt_shell_output_v2_send_frame(handle->res, time);
   }
 }
 
@@ -1582,8 +1724,7 @@ void vt_proto_vt_shell_motion(struct vt_window_manager_t *wm, uint32_t time,
                               bool moved) {
   struct vt_shell_t *shell = wm->shell;
 
-  if (!shell || wl_resource_get_version(shell->res) <
-                    VT_SHELL_V1_POINTER_MOTION_SINCE_VERSION)
+  if (!shell)
     return;
 
   struct vt_seat_t    *seat = wm->comp->seat;
@@ -1596,11 +1737,11 @@ void vt_proto_vt_shell_motion(struct vt_window_manager_t *wm, uint32_t time,
                             shell->pointer_y != seat->pointer_y)))) {
     shell->pointer_x = seat->pointer_x;
     shell->pointer_y = seat->pointer_y;
-    vt_shell_v1_send_pointer_motion(
+    vt_shell_v2_send_pointer_motion(
         shell->res, wl_fixed_from_double(seat->pointer_x),
         wl_fixed_from_double(seat->pointer_y), time);
   } else if (!custom && shell->custom_pointer)
-    vt_shell_v1_send_pointer_leave(shell->res);
+    vt_shell_v2_send_pointer_leave(shell->res);
 
   shell->custom_pointer = custom;
 }
@@ -1609,13 +1750,7 @@ static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
                           uint32_t id) {
   (void)client;
   struct vt_shell_window_t *handle = wl_resource_get_user_data(res);
-  int                       version = wl_resource_get_version(res);
-  vt_proto_vt_surface_subscribe(res, id,
-                                version >= 8   ? 4
-                                : version >= 7 ? 3
-                                : version >= 6 ? 2
-                                               : 1,
-                                handle ? handle->top->window : NULL);
+  vt_proto_vt_surface_subscribe(res, id, handle ? handle->top->window : NULL);
 }
 
 pixman_region32_t *vt_proto_vt_shell_damage(struct vt_output_t *output) {

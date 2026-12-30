@@ -27,7 +27,7 @@
 #include "core/output.h"
 #include "core/scene.h"
 #include "core/surface.h"
-#include "vt-surface-v1-server-protocol.h"
+#include "vt-surface-v2-server-protocol.h"
 #include "vt_shell.h"
 #include "wl_subcompositor.h"
 #include "xdg_shell.h"
@@ -106,17 +106,17 @@ static void _walk(struct stream_t *stream, struct vt_scene_node_t *node,
 static void _refresh(struct stream_t *stream, struct vt_surface_t *changed,
                      bool pixels);
 
-static const struct vt_surface_stream_v1_interface stream_impl = {
+static const struct vt_surface_stream_v2_interface stream_impl = {
     .destroy = _destroy,
 };
 
-static const struct vt_surface_view_v1_interface view_impl = {
+static const struct vt_surface_view_v2_interface view_impl = {
     .destroy = _destroy,
     .ack = _ack,
     .refresh = _request_frame,
 };
 
-static const struct vt_surface_buffer_v1_interface buffer_impl = {
+static const struct vt_surface_buffer_v2_interface buffer_impl = {
     .destroy = _destroy,
     .release_fence = _release_fence,
 };
@@ -264,23 +264,21 @@ static bool _vt_surface_send_shm(struct view_t              *view,
   if (fd < 0)
     return false;
 
-  bool cache = slot && slot->data &&
-               wl_resource_get_version(lease) >=
-                   VT_SURFACE_BUFFER_V1_STORE_SINCE_VERSION;
+  bool cache = slot && slot->data;
 
   if (cache && slot->registered) {
-    vt_surface_buffer_v1_send_reuse(lease, slot - view->snapshots);
+    vt_surface_buffer_v2_send_reuse(lease, slot - view->snapshots);
   } else {
-    vt_surface_buffer_v1_send_shm(lease, fd, shm->width, shm->height,
+    vt_surface_buffer_v2_send_shm(lease, fd, shm->width, shm->height,
                                   shm->stride, shm->format, shm->size);
 
     if (cache) {
-      vt_surface_buffer_v1_send_store(lease, slot - view->snapshots);
+      vt_surface_buffer_v2_send_store(lease, slot - view->snapshots);
       slot->registered = true;
     }
   }
 
-  if (slot && slot->data) {
+  if (cache) {
     slot->release.notify = _vt_surface_release_snapshot;
     wl_resource_add_destroy_listener(lease, &slot->release);
   } else {
@@ -321,9 +319,7 @@ static int _expire_samples(void *data) {
 }
 
 static void _retain_sample(struct view_t *view, struct vt_buffer_use_t *use) {
-  if (wl_resource_get_version(view->res) <
-          VT_SURFACE_VIEW_V1_REFRESH_SINCE_VERSION ||
-      view->sample == use)
+  if (view->sample == use)
     return;
 
   if (!view->expiry)
@@ -350,15 +346,13 @@ static void _send_frame(struct view_t *view) {
 
   double x, y, width, height;
   vt_surface_source_pixels(surf, &x, &y, &width, &height);
-  bool     cache = wl_resource_get_version(view->res) >= 4;
   uint32_t mapping[] = {
       wl_fixed_from_double(x),        wl_fixed_from_double(y),
       wl_fixed_from_double(width),    wl_fixed_from_double(height),
       surf->applied.buffer_transform, surf->applied.alpha_factor};
 
-  if (!cache || !view->mapped ||
-      memcmp(view->mapping, mapping, sizeof(mapping))) {
-    vt_surface_view_v1_send_mapping(view->res, mapping[0], mapping[1],
+  if (!view->mapped || memcmp(view->mapping, mapping, sizeof(mapping))) {
+    vt_surface_view_v2_send_mapping(view->res, mapping[0], mapping[1],
                                     mapping[2], mapping[3], mapping[4],
                                     mapping[5]);
     memcpy(view->mapping, mapping, sizeof(mapping));
@@ -382,26 +376,24 @@ static void _send_frame(struct view_t *view) {
     view->layout = (struct vt_shm_attr_t){0};
   }
 
-  if (wl_resource_get_version(view->res) >=
-      VT_SURFACE_VIEW_V1_OPAQUE_SINCE_VERSION) {
-    pixman_box32_t bounds = {0, 0, surf->applied.width, surf->applied.height};
-    bool           solid_format = direct ? (dma.format == DRM_FORMAT_XRGB8888 ||
-                                  dma.format == DRM_FORMAT_XBGR8888 ||
-                                  dma.format == DRM_FORMAT_RGB565)
-                                         : shm.format == WL_SHM_FORMAT_XRGB8888;
-    bool           opaque = solid_format || pixman_region32_contains_rectangle(
-                                      &surf->applied.opaque_region, &bounds) ==
-                                      PIXMAN_REGION_IN;
+  pixman_box32_t bounds = {0, 0, surf->applied.width, surf->applied.height};
+  bool           solid_format = direct ? (dma.format == DRM_FORMAT_XRGB8888 ||
+                                dma.format == DRM_FORMAT_XBGR8888 ||
+                                dma.format == DRM_FORMAT_RGB565)
+                                       : shm.format == WL_SHM_FORMAT_XRGB8888;
 
-    if (opaque != view->opaque) {
-      vt_surface_view_v1_send_opaque(view->res, opaque);
-      view->opaque = opaque;
-    }
+  bool opaque = solid_format ||
+                pixman_region32_contains_rectangle(&surf->applied.opaque_region,
+                                                   &bounds) == PIXMAN_REGION_IN;
+
+  if (opaque != view->opaque) {
+    vt_surface_view_v2_send_opaque(view->res, opaque);
+    view->opaque = opaque;
   }
 
   struct wl_client   *client = wl_resource_get_client(view->res);
-  struct wl_resource *lease = wl_resource_create(
-      client, &vt_surface_buffer_v1_interface, cache ? 2 : 1, 0);
+  struct wl_resource *lease =
+      wl_resource_create(client, &vt_surface_buffer_v2_interface, 1, 0);
 
   if (!lease) {
     wl_client_post_no_memory(client);
@@ -416,7 +408,7 @@ static void _send_frame(struct view_t *view) {
   if (!damage.width || !damage.height)
     damage = (struct vt_box_t){0, 0, use->buf->width, use->buf->height};
 
-  vt_surface_view_v1_send_frame(view->res, lease, damage.x, damage.y,
+  vt_surface_view_v2_send_frame(view->res, lease, damage.x, damage.y,
                                 damage.width, damage.height);
 
   if (direct) {
@@ -433,33 +425,31 @@ static void _send_frame(struct view_t *view) {
     while (slot < 4 && view->storage[slot] != id)
       slot++;
 
-    if (cache && slot < 4) {
-      vt_surface_buffer_v1_send_reuse(lease, slot);
+    if (slot < 4) {
+      vt_surface_buffer_v2_send_reuse(lease, slot);
     } else {
-      vt_surface_buffer_v1_send_dmabuf(lease, dma.width, dma.height, dma.format,
+      vt_surface_buffer_v2_send_dmabuf(lease, dma.width, dma.height, dma.format,
                                        dma.mod >> 32, dma.mod, id >> 32, id);
 
       for (int i = 0; i < dma.num_planes; i++)
-        vt_surface_buffer_v1_send_plane(lease, dma.fds[i], dma.offsets[i],
+        vt_surface_buffer_v2_send_plane(lease, dma.fds[i], dma.offsets[i],
                                         dma.strides[i]);
 
-      if (cache) {
-        slot = view->next_storage++ % 4;
-        view->storage[slot] = id;
-        vt_surface_buffer_v1_send_store(lease, slot);
-      }
+      slot = view->next_storage++ % 4;
+      view->storage[slot] = id;
+      vt_surface_buffer_v2_send_store(lease, slot);
     }
 
     int fence = vt_buffer_use_acquire_fence(use);
 
     if (fence >= 0)
-      vt_surface_buffer_v1_send_acquire_fence(lease, fence);
+      vt_surface_buffer_v2_send_acquire_fence(lease, fence);
   } else if (!_vt_surface_send_shm(view, &shm, lease)) {
     wl_resource_post_error(view->res, 0, "could not export surface pixels");
     return;
   }
 
-  vt_surface_buffer_v1_send_ready(lease);
+  vt_surface_buffer_v2_send_ready(lease);
   view->damage = (struct vt_box_t){0};
   view->waiting = true;
   view->dirty = false;
@@ -520,7 +510,7 @@ static void _stream_destroy(struct wl_resource *res) {
   struct view_t *view, *next;
 
   wl_list_for_each_safe(view, next, &stream->views, link) {
-    vt_surface_view_v1_send_closed(view->res);
+    vt_surface_view_v2_send_closed(view->res);
     _view_destroy(view->res);
   }
 
@@ -548,8 +538,7 @@ static struct view_t *_add_view(struct stream_t     *stream,
   struct view_t    *view = calloc(1, sizeof(*view));
 
   if (view)
-    view->res = wl_resource_create(client, &vt_surface_view_v1_interface,
-                                   wl_resource_get_version(stream->res), 0);
+    view->res = wl_resource_create(client, &vt_surface_view_v2_interface, 1, 0);
 
   if (!view || !view->res) {
     free(view);
@@ -563,14 +552,14 @@ static struct view_t *_add_view(struct stream_t     *stream,
   view->order = UINT32_MAX;
   wl_list_insert(stream->views.prev, &view->link);
   wl_resource_set_implementation(view->res, &view_impl, view, _view_destroy);
-  uint32_t role = VT_SURFACE_VIEW_V1_ROLE_TOPLEVEL;
+  uint32_t role = VT_SURFACE_VIEW_V2_ROLE_TOPLEVEL;
 
   if (vt_surface_has_role(surf, VT_SURFACE_ROLE_SUBSURFACE))
-    role = VT_SURFACE_VIEW_V1_ROLE_SUBSURFACE;
+    role = VT_SURFACE_VIEW_V2_ROLE_SUBSURFACE;
   else if (vt_surface_has_role(surf, VT_SURFACE_ROLE_XDG_POPUP))
-    role = VT_SURFACE_VIEW_V1_ROLE_POPUP;
+    role = VT_SURFACE_VIEW_V2_ROLE_POPUP;
 
-  vt_surface_stream_v1_send_surface(stream->res, view->res,
+  vt_surface_stream_v2_send_surface(stream->res, view->res,
                                     parent ? parent->res : NULL, role);
   return view;
 }
@@ -614,7 +603,7 @@ static void _walk(struct stream_t *stream, struct vt_scene_node_t *node,
         box.height != view->geometry.height) {
       view->order = *order;
       view->geometry = box;
-      vt_surface_view_v1_send_geometry(view->res, box.x, box.y, box.width,
+      vt_surface_view_v2_send_geometry(view->res, box.x, box.y, box.width,
                                        box.height, *order);
     }
 
@@ -658,20 +647,20 @@ static void _refresh(struct stream_t *stream, struct vt_surface_t *changed,
 
   wl_list_for_each_reverse_safe(view, next, &stream->views, link) {
     if (!view->seen) {
-      vt_surface_view_v1_send_closed(view->res);
+      vt_surface_view_v2_send_closed(view->res);
       _view_destroy(view->res);
     }
   }
 }
 
 void vt_proto_vt_surface_subscribe(struct wl_resource *owner, uint32_t id,
-                                   int version, struct vt_window_t *window) {
+                                   struct vt_window_t *window) {
   struct wl_client *client = wl_resource_get_client(owner);
   struct stream_t  *stream = calloc(1, sizeof(*stream));
 
   if (stream)
-    stream->res = wl_resource_create(client, &vt_surface_stream_v1_interface,
-                                     version, id);
+    stream->res =
+        wl_resource_create(client, &vt_surface_stream_v2_interface, 1, id);
 
   if (!stream || !stream->res) {
     free(stream);

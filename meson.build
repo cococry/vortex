@@ -108,7 +108,7 @@ runara_dep = runara_sp.get_variable('runara_dep')
 
 vortex_client_sp = subproject(
   'vortex-client',
-  version: '>=0.8.1',
+  version: '>=1.0.0',
   default_options: ['default_library=shared', 'modules=render'],
 )
 vortex_client_dep = vortex_client_sp.get_variable('vortex_client_dep')
@@ -196,7 +196,7 @@ endif
 # Wayland protocol generation
 # ============================================================
 
-vortex_protocols = subproject('vortex-protocols').get_variable('vortex_protocols')
+vortex_protocols = subproject('vortex-protocols', version: '>=1.0.0').get_variable('vortex_protocols')
 
 wayland_scanner = find_program(
   'wayland-scanner',
@@ -415,29 +415,29 @@ protocols = {
     'xdg-output-unstable-v1-protocol.c',
   ],
   'vt-keybinds': [
-    vortex_protocols['vt-keybinds-v1'],
-    'vt-keybinds-v1-server-protocol.h',
-    'vt-keybinds-v1-protocol.c',
+    vortex_protocols['vt-keybinds-v2'],
+    'vt-keybinds-v2-server-protocol.h',
+    'vt-keybinds-v2-protocol.c',
   ],
   'vt-window-list': [
-    vortex_protocols['vt-window-list-v1'],
-    'vt-window-list-v1-server-protocol.h',
-    'vt-window-list-v1-protocol.c',
+    vortex_protocols['vt-window-list-v2'],
+    'vt-window-list-v2-server-protocol.h',
+    'vt-window-list-v2-protocol.c',
   ],
   'vt-surface': [
-    vortex_protocols['vt-surface-v1'],
-    'vt-surface-v1-server-protocol.h',
-    'vt-surface-v1-protocol.c',
+    vortex_protocols['vt-surface-v2'],
+    'vt-surface-v2-server-protocol.h',
+    'vt-surface-v2-protocol.c',
   ],
   'vt-shell': [
-    vortex_protocols['vt-shell-v1'],
-    'vt-shell-v1-server-protocol.h',
-    'vt-shell-v1-protocol.c',
+    vortex_protocols['vt-shell-v2'],
+    'vt-shell-v2-server-protocol.h',
+    'vt-shell-v2-protocol.c',
   ],
   'vt-background': [
-    vortex_protocols['vt-background-v1'],
-    'vt-background-v1-server-protocol.h',
-    'vt-background-v1-protocol.c',
+    vortex_protocols['vt-background-v2'],
+    'vt-background-v2-server-protocol.h',
+    'vt-background-v2-protocol.c',
   ]
 }
 

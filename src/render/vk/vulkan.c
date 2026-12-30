@@ -78,7 +78,6 @@ struct vk_pending_frame_t {
 
 struct vk_output_t {
   rn_color_t                 clear_color;
-  rn_vk_target_handle_t     *targets;
   struct rn_damage_target_t *damage_target;
 };
 
@@ -101,6 +100,10 @@ struct vt_vk_backend_state_t {
 static struct rn_vk_dmabuf_desc_t
 _vk_dmabuf_desc(const struct vt_dmabuf_attr_t *attr, int acquire_fd);
 
+static void _vk_unregister_target(struct vt_renderer_t             *r,
+                                  struct vt_output_render_buffer_t *buffer);
+static bool _vk_register_target(struct vt_renderer_t             *r,
+                                struct vt_output_render_buffer_t *buffer);
 static void _vk_prepare_frame(void *data);
 
 static bool _vk_runara_check(struct vt_renderer_t *r, rn_result_t result,
@@ -345,6 +348,25 @@ _vk_dmabuf_desc(const struct vt_dmabuf_attr_t *attr, int acquire_fd) {
         attr->fds[i], attr->offsets[i], attr->strides[i]};
 
   return desc;
+}
+
+static void _vk_unregister_target(struct vt_renderer_t             *r,
+                                  struct vt_output_render_buffer_t *buffer) {
+  rn_vk_target_unregister(r->runara, buffer->render_handle);
+  buffer->unregister = NULL;
+}
+
+static bool _vk_register_target(struct vt_renderer_t             *r,
+                                struct vt_output_render_buffer_t *buffer) {
+  struct rn_vk_dmabuf_desc_t desc = _vk_dmabuf_desc(&buffer->attr, -1);
+
+  if (!_vk_runara_check(
+          r, rn_vk_target_from_dmabuf(r->runara, &desc, &buffer->render_handle),
+          "rn_vk_target_from_dmabuf"))
+    return false;
+
+  buffer->unregister = _vk_unregister_target;
+  return true;
 }
 
 static bool _vk_import_dmabuf(struct vt_renderer_t          *r,
@@ -935,21 +957,10 @@ bool renderer_setup_renderable_output_vk(struct vt_renderer_t *r,
     /* in external mode, we need to manage render targets (outputs)
      * ourselves. external mode is only used for DRM, where we cannot get a
      * VkSurfaceKHR from a windowing system */
-    state->targets = calloc(output->n_render_buffers, sizeof(*state->targets));
-
-    if (!state->targets)
-      goto external_fail;
-
     for (uint32_t i = 0; i < output->n_render_buffers; i++) {
-      const struct vt_dmabuf_attr_t *attr = &output->render_buffers[i].attr;
-      struct rn_vk_dmabuf_desc_t     desc = _vk_dmabuf_desc(attr, -1);
-
-      if (rn_vk_target_from_dmabuf(r->runara, &desc, &state->targets[i]) !=
-          RN_OK) {
-        VT_ERROR(r->comp->log, "cannot import DRM output target %u", i);
-
+      if (!_vk_register_target(r, &output->render_buffers[i])) {
         while (i)
-          rn_vk_target_unregister(r->runara, state->targets[--i]);
+          _vk_unregister_target(r, &output->render_buffers[--i]);
 
         goto external_fail;
       }
@@ -959,7 +970,6 @@ bool renderer_setup_renderable_output_vk(struct vt_renderer_t *r,
     goto ready;
 
   external_fail:
-    free(state->targets);
     rn_damage_target_destroy(r->runara, state->damage_target);
     free(state);
     output->user_data_render = NULL;
@@ -1032,10 +1042,10 @@ bool renderer_destroy_renderable_output_vk(struct vt_renderer_t *r,
                           "rn_vk_wait_for_render(targets)"))
       return false;
 
-    for (uint32_t i = 0; i < output->n_render_buffers; ++i)
-      rn_vk_target_unregister(r->runara, state->targets[i]);
-
-    free(state->targets);
+    for (uint32_t i = 0; i < output->n_render_buffers; i++) {
+      if (output->render_buffers[i].unregister)
+        _vk_unregister_target(r, &output->render_buffers[i]);
+    }
   } else if (!_vk_runara_check(
                  r, rn_vk_surface_destroy(r->runara, output->render_surface),
                  "rn_vk_surface_destroy"))
@@ -1212,15 +1222,23 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
 
   if (vk->external) {
     VT_PROFILE_SCOPE_NAMED("Acquire external render buffer");
-    output->render_buffer = output->impl->acquire_render_buffer(output);
+    output->render_buffer = output->impl->acquire_render_buffer(output, false);
 
     if (!output->render_buffer)
       return false;
 
-    uint32_t index = output->render_buffer - output->render_buffers;
+    /* the shell may have overwritten pixels from our last frame */
+    if (output->render_buffer->shell_drawn)
+      damage = NULL;
 
-    if (!_vk_runara_check(r, rn_vk_target_set(r->runara, state->targets[index]),
-                          "rn_vk_target_set"))
+    if (!output->render_buffer->unregister &&
+        !_vk_register_target(r, output->render_buffer))
+      return false;
+
+    if (!_vk_runara_check(
+            r,
+            rn_vk_target_set(r->runara, output->render_buffer->render_handle),
+            "rn_vk_target_set"))
       return false;
   } else {
     rn_vk_surface_set_current(r->runara, output->render_surface);
@@ -1394,8 +1412,10 @@ bool renderer_end_frame_vk(struct vt_renderer_t *r,
                                   &output->render_buffer->render_fence_fd),
         "rn_vk_export_render_fence");
 
-    if (ended)
+    if (ended) {
       output->render_buffer->ready = true;
+      output->render_buffer->shell_drawn = false;
+    }
   }
 
   if (!ended) {

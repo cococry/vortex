@@ -211,14 +211,24 @@ _drm_output_cursor_update_visibility(struct vt_output_t           *output,
 
 static bool _added_global_keybinds = false;
 
-static bool _drm_allocate_target(struct vt_output_t      *output,
-                                 struct vt_dmabuf_attr_t *attr);
+static bool _drm_keep_scanout(struct vt_drm_output_state_t *state,
+                              uint32_t                      fb_id);
+static void _drm_render_buffer_finish(struct vt_drm_output_state_t *state,
+                                      unsigned                      i);
+static bool _drm_render_buffer_create(struct vt_drm_output_state_t *state,
+                                      unsigned i, uint32_t format,
+                                      const uint64_t *mods, size_t count);
+static bool _drm_replace_render_buffer(struct vt_drm_output_state_t *state,
+                                       unsigned                      i);
+static void _drm_retire_render_buffers(struct vt_output_t *output);
+static void _drm_repaint_failed(struct vt_output_t *output);
 static struct vt_output_render_buffer_t *
-_drm_acquire_render_buffer(struct vt_output_t *output);
+_drm_acquire_render_buffer(struct vt_output_t *output, bool shell);
 
 static struct vt_output_implementation_t drm_output_impl = {
-    .allocate_target = _drm_allocate_target,
     .acquire_render_buffer = _drm_acquire_render_buffer,
+    .retire_render_buffers = _drm_retire_render_buffers,
+    .repaint_failed = _drm_repaint_failed,
     .move_cursor = _drm_output_move_cursor,
     .update_cursor_image = _drm_output_update_cursor_image};
 
@@ -837,7 +847,12 @@ static void _drm_layer_finish(struct vt_drm_output_state_t *drm_output,
   }
 
   if (layer->has_fb && !layer->pool_buffer) {
+    struct gbm_bo *retired = layer->retired ? layer->fb._gbm_bo : NULL;
     drm_fb_finish(drm_output->drm_backend, &layer->fb);
+
+    if (retired)
+      gbm_bo_destroy(retired);
+
     layer->has_fb = false;
   }
 
@@ -879,6 +894,16 @@ static void _drm_complete_pending(struct vt_drm_output_state_t *drm_output) {
     wl_array_init(&drm_output->pending_layers);
 
     drm_output->current_valid = drm_output->current_layers.size != 0;
+
+    /* wait until the first desktop flip has retired the lock screen */
+    struct vt_output_t *output = drm_output->base;
+
+    while (output->n_render_buffers > VT_OUTPUT_POOL_SIZE &&
+           !drm_output->drm_backend->comp->session_lock.active &&
+           !output->render_buffers[output->n_render_buffers - 1].busy) {
+      output->n_render_buffers--;
+      _drm_render_buffer_finish(drm_output, output->n_render_buffers);
+    }
   }
 
   if (drm_output->have_pending_cursor_image) {
@@ -2434,82 +2459,233 @@ static bool _drm_atomic_output_supported(struct vt_drm_output_state_t *output) {
          plane->props[VT_DRM_PLANE_SRC_H] != 0;
 }
 
-static bool _drm_allocate_target(struct vt_output_t      *output,
-                                 struct vt_dmabuf_attr_t *attr) {
-  struct vt_drm_output_state_t *state = output->user_data;
+static bool _drm_keep_scanout(struct vt_drm_output_state_t *state,
+                              uint32_t                      fb_id) {
+  struct wl_array *frames[] = {&state->current_layers, &state->pending_layers};
+  struct vt_drm_layer_state_t *layer, *last = NULL;
 
-  if (!output->n_render_buffers)
+  /* a direct shell frame and a server frame both borrow the pool fb.
+   * the pending flip can keep the same fb on screen for another frame. */
+  for (unsigned i = 0; i < 2; i++) {
+    wl_array_for_each(layer, frames[i]) {
+      if (!layer->has_fb || layer->fb.id != fb_id)
+        continue;
+
+      layer->pool_buffer = NULL;
+      layer->fb.cached = true;
+      last = layer;
+    }
+  }
+
+  if (!last)
     return false;
 
-  /* use the tested layout, but never share the server's own scanout storage */
-  /* TODO: use unified pool of GBM buffers across shell and server to limit
-   * resource consumption. */
-  const struct vt_dmabuf_attr_t *layout = &output->render_buffers[0].attr;
+  last->fb.cached = false;
+  last->retired = true;
+  return true;
+}
+
+static void _drm_render_buffer_finish(struct vt_drm_output_state_t *state,
+                                      unsigned                      i) {
+  struct vt_output_render_buffer_t *buffer = &state->render_buffers[i];
+
+  if (!state->render_bos[i])
+    return;
+
+  if (buffer->shell) {
+    buffer->shell->buf->target = NULL;
+    buffer->shell->buf->retired_target = true;
+  }
+
+  if (buffer->unregister)
+    buffer->unregister(state->drm_backend->comp->renderer, buffer);
+
+  if (buffer->render_fence_fd >= 0)
+    close(buffer->render_fence_fd);
+
+  for (int p = 0; p < buffer->attr.num_planes; p++)
+    close(buffer->attr.fds[p]);
+
+  struct vt_drm_framebuffer_t *fb = &state->render_fbs[i];
+
+  if (fb->id && _drm_keep_scanout(state, fb->id)) {
+    *fb = (struct vt_drm_framebuffer_t){0};
+  } else {
+    drm_fb_finish(state->drm_backend, fb);
+    gbm_bo_destroy(state->render_bos[i]);
+  }
+
+  state->render_bos[i] = NULL;
+  *buffer = (struct vt_output_render_buffer_t){.render_fence_fd = -1};
+}
+
+static bool _drm_render_buffer_create(struct vt_drm_output_state_t *state,
+                                      unsigned i, uint32_t format,
+                                      const uint64_t *mods, size_t count) {
+  struct vt_drm_backend_state_t *drm = state->drm_backend;
   struct gbm_bo                 *bo = gbm_bo_create_with_modifiers2(
-      state->drm_backend->gbm_dev, output->width, output->height,
-      layout->format, &layout->mod, 1,
-      GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT);
+      drm->gbm_dev, state->mode.hdisplay, state->mode.vdisplay, format, mods,
+      count, GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT);
 
   if (!bo)
     return false;
 
-  int  planes = gbm_bo_get_plane_count(bo);
-  bool ok = planes > 0 && planes <= VT_DMABUF_PLANES_CAP &&
-            gbm_bo_get_modifier(bo) == layout->mod;
-  *attr = (struct vt_dmabuf_attr_t){.width = output->width,
-                                    .height = output->height,
-                                    .format = layout->format,
-                                    .mod = layout->mod};
+  state->render_bos[i] = bo;
+  struct vt_output_render_buffer_t *buffer = &state->render_buffers[i];
+  buffer->output = state->base;
+  buffer->render_fence_fd = -1;
+  buffer->single_fd = true;
+  struct vt_dmabuf_attr_t *attr = &buffer->attr;
+  *attr = (struct vt_dmabuf_attr_t){
+      .width = gbm_bo_get_width(bo),
+      .height = gbm_bo_get_height(bo),
+      .format = gbm_bo_get_format(bo),
+      .mod = gbm_bo_get_modifier(bo),
+  };
+  int planes = gbm_bo_get_plane_count(bo);
 
-  for (int i = 0; ok && i < planes; i++) {
-    ok = gbm_bo_get_handle_for_plane(bo, i).u32 ==
-             gbm_bo_get_handle_for_plane(bo, 0).u32 &&
-         (attr->fds[i] = gbm_bo_get_fd_for_plane(bo, i)) >= 0;
+  if (planes < 1 || planes > VT_DMABUF_PLANES_CAP ||
+      attr->mod == DRM_FORMAT_MOD_INVALID)
+    goto fail;
 
-    if (ok) {
-      attr->offsets[i] = gbm_bo_get_offset(bo, i);
-      attr->strides[i] = gbm_bo_get_stride_for_plane(bo, i);
-      attr->num_planes++;
+  for (int p = 0; p < planes; p++) {
+    if (p && gbm_bo_get_handle_for_plane(bo, p).u32 !=
+                 gbm_bo_get_handle_for_plane(bo, 0).u32)
+      buffer->single_fd = false;
+
+    attr->fds[p] = gbm_bo_get_fd_for_plane(bo, p);
+
+    if (attr->fds[p] < 0)
+      goto fail;
+
+    attr->num_planes++;
+    attr->offsets[p] = gbm_bo_get_offset(bo, p);
+    attr->strides[p] = gbm_bo_get_stride_for_plane(bo, p);
+  }
+
+  if (drm_fb_init_from_gbm(drm, &state->render_fbs[i], bo, NULL))
+    return true;
+
+fail:
+  _drm_render_buffer_finish(state, i);
+  return false;
+}
+
+static bool _drm_replace_render_buffer(struct vt_drm_output_state_t *state,
+                                       unsigned                      i) {
+  struct vt_output_render_buffer_t *buffer = &state->render_buffers[i];
+  uint64_t                          mod = buffer->attr.mod;
+  uint32_t                          format = buffer->attr.format;
+
+  _drm_render_buffer_finish(state, i);
+
+  if (_drm_render_buffer_create(state, i, format, &mod, 1))
+    return true;
+
+  /* a failed allocation leaves an empty slot. keep its layout for retries
+   * and for allocating the private lock targets. */
+  buffer->attr.format = format;
+  buffer->attr.mod = mod;
+  return false;
+}
+
+static void _drm_retire_render_buffers(struct vt_output_t *output) {
+  struct vt_drm_output_state_t *state = output->user_data;
+
+  _drm_layers_finish(state, &state->frame_layers, -1);
+  state->layer_plan_valid = false;
+  output->scene_cache_valid = false;
+  vt_output_invalidate_layer_plan(output);
+
+  /* only the desktop slots were exported. leave private lock targets alone. */
+  for (unsigned i = 0; i < VT_OUTPUT_POOL_SIZE; i++) {
+    if (output->render_buffer == &state->render_buffers[i])
+      output->render_buffer = NULL;
+
+    if (!_drm_replace_render_buffer(state, i))
+      VT_WARN(state->drm_backend->comp->log,
+              "Failed to replace output buffer %u.", i);
+  }
+
+  vt_output_damage_whole(output);
+}
+
+static void _drm_repaint_failed(struct vt_output_t *output) {
+  struct vt_drm_output_state_t  *state = output->user_data;
+  struct vt_drm_backend_state_t *drm = state->drm_backend;
+  struct vt_drm_layer_state_t   *layer;
+
+  if (state->pending_valid || state->flip_inflight || drm->comp->suspended)
+    return;
+
+  /* don't leave a former shell's writable frame on screen if repaint fails */
+  wl_array_for_each(layer, &state->current_layers) {
+    if (!layer->retired)
+      continue;
+
+    if (!drm->impl->disable(drm, state)) {
+      VT_ERROR(drm->comp->log, "Failed to disable retired scanout.");
+      return;
     }
+
+    _drm_release_all_layers(output);
+    state->needs_modeset = true;
+    return;
   }
-
-  gbm_bo_destroy(bo);
-
-  if (!ok) {
-    for (int i = 0; i < attr->num_planes; i++)
-      close(attr->fds[i]);
-  }
-
-  return ok;
 }
 
 static struct vt_output_render_buffer_t *
-_drm_acquire_render_buffer(struct vt_output_t *output) {
+_drm_acquire_render_buffer(struct vt_output_t *output, bool shell) {
   struct vt_drm_output_state_t *state = output->user_data;
+  bool locked = state->drm_backend->comp->session_lock.active;
 
-  if (state->flip_inflight || state->pending_valid)
+  if (output->n_render_buffers < VT_OUTPUT_POOL_SIZE || (shell && locked) ||
+      (!shell && (state->flip_inflight || state->pending_valid)))
     return NULL;
 
-  for (uint32_t i = 0; i < output->n_render_buffers; ++i) {
-    uint32_t index = (state->render_next + i) % output->n_render_buffers;
+  /* a shell can keep its DMA-BUF fds across session locks. never put lock
+   * screen pixels in a buffer we share with it. */
+  unsigned start = locked ? VT_OUTPUT_POOL_SIZE : 0;
+  unsigned count = locked ? 2 : VT_OUTPUT_POOL_SIZE;
+
+  for (unsigned i = 0; i < count; i++) {
+    unsigned index = start + (locked ? i : (state->render_next + i) % count);
     struct vt_output_render_buffer_t *buffer = &output->render_buffers[index];
 
-    if (!buffer->busy) {
-      if (buffer->render_fence_fd >= 0) {
-        struct pollfd fence = {.fd = buffer->render_fence_fd, .events = POLLIN};
+    if (buffer->busy || buffer->lent ||
+        (buffer->shell && buffer->shell->buf->uses))
+      continue;
 
-        /* we only reuse a failed commit's slot after rendering signals. */
-        if (poll(&fence, 1, 0) <= 0 || !(fence.revents & POLLIN))
-          continue;
+    if (index < VT_OUTPUT_POOL_SIZE && !state->render_bos[index] &&
+        !_drm_replace_render_buffer(state, index))
+      continue;
 
-        close(buffer->render_fence_fd);
-        buffer->render_fence_fd = -1;
-      }
+    if (index == output->n_render_buffers) {
+      const struct vt_dmabuf_attr_t *layout = &output->render_buffers[0].attr;
 
-      state->render_next = (index + 1) % output->n_render_buffers;
-      buffer->ready = false;
-      return buffer;
+      if (!_drm_render_buffer_create(state, index, layout->format, &layout->mod,
+                                     1))
+        return NULL;
+
+      output->n_render_buffers++;
     }
+
+    if (buffer->render_fence_fd >= 0) {
+      struct pollfd fence = {.fd = buffer->render_fence_fd, .events = POLLIN};
+
+      /* a dropped frame can still be rendering */
+      if (poll(&fence, 1, 0) <= 0 || !(fence.revents & POLLIN))
+        continue;
+
+      close(buffer->render_fence_fd);
+      buffer->render_fence_fd = -1;
+    }
+
+    if (!locked)
+      state->render_next = (index + 1) % count;
+
+    buffer->ready = false;
+    return buffer;
   }
 
   return NULL;
@@ -2518,26 +2694,8 @@ _drm_acquire_render_buffer(struct vt_output_t *output) {
 static void _drm_render_pool_finish(struct vt_drm_output_state_t *state) {
   vt_output_invalidate_layer_plan(state->base);
 
-  for (unsigned i = 0; i < 3; ++i) {
-    struct vt_dmabuf_attr_t *attr = &state->render_buffers[i].attr;
-
-    if (state->render_bos[i] && state->render_buffers[i].render_fence_fd >= 0)
-      close(state->render_buffers[i].render_fence_fd);
-
-    for (int p = 0; p < attr->num_planes; ++p) {
-      if (attr->fds[p] >= 0)
-        close(attr->fds[p]);
-    }
-
-    drm_fb_finish(state->drm_backend, &state->render_fbs[i]);
-
-    if (state->render_bos[i])
-      gbm_bo_destroy(state->render_bos[i]);
-
-    state->render_bos[i] = NULL;
-    memset(&state->render_buffers[i], 0, sizeof(state->render_buffers[i]));
-    state->render_buffers[i].render_fence_fd = -1;
-  }
+  for (unsigned i = 0; i < VT_OUTPUT_POOL_SIZE + 2; i++)
+    _drm_render_buffer_finish(state, i);
 
   state->base->render_buffers = NULL;
   state->base->render_buffer = NULL;
@@ -2551,12 +2709,7 @@ static bool _drm_render_pool_create(struct vt_drm_output_state_t *state) {
   struct wl_array                formats;
   wl_array_init(&formats);
 
-  for (unsigned i = 0; i < 3; ++i)
-    state->render_buffers[i].render_fence_fd = -1;
-
-  /* vulkan supplies renderable format layouts, we filters them against the
-   * primary plane’s scanout capabilities. GBM then chooses a layout from that
-   * shared list. We do that for all 3 output render buffers */
+  /* let GBM choose among layouts both Vulkan and the primary plane support */
   if (!renderer->impl.query_render_formats(renderer, &formats))
     goto fail;
 
@@ -2587,54 +2740,14 @@ static bool _drm_render_pool_create(struct vt_drm_output_state_t *state) {
 
     bool complete = n > 0;
 
-    for (unsigned i = 0; complete && i < 3; ++i) {
-      struct gbm_bo *bo = gbm_bo_create_with_modifiers2(
-          drm->gbm_dev, state->mode.hdisplay, state->mode.vdisplay, fmt->format,
-          mods, n, GBM_BO_USE_RENDERING | GBM_BO_USE_SCANOUT);
-      state->render_bos[i] = bo;
-
-      if (!bo) {
-        complete = false;
-        break;
-      }
-
-      struct vt_dmabuf_attr_t *attr = &state->render_buffers[i].attr;
-      *attr = (struct vt_dmabuf_attr_t){
-          .width = gbm_bo_get_width(bo),
-          .height = gbm_bo_get_height(bo),
-          .format = gbm_bo_get_format(bo),
-          .mod = gbm_bo_get_modifier(bo),
-      };
-      int planes = gbm_bo_get_plane_count(bo);
-
-      if (planes < 1 || planes > VT_DMABUF_PLANES_CAP ||
-          attr->mod == DRM_FORMAT_MOD_INVALID) {
-        complete = false;
-        break;
-      }
-
-      for (int p = 0; p < planes; ++p) {
-        attr->fds[p] = gbm_bo_get_fd_for_plane(bo, p);
-        attr->num_planes++;
-        attr->offsets[p] = gbm_bo_get_offset(bo, p);
-        attr->strides[p] = gbm_bo_get_stride_for_plane(bo, p);
-
-        if (attr->fds[p] < 0) {
-          complete = false;
-          break;
-        }
-      }
-
-      if (complete &&
-          !drm_fb_init_from_gbm(drm, &state->render_fbs[i], bo, NULL))
-        complete = false;
-    }
+    for (unsigned i = 0; complete && i < VT_OUTPUT_POOL_SIZE; i++)
+      complete = _drm_render_buffer_create(state, i, fmt->format, mods, n);
 
     free(mods);
 
     if (complete) {
       output->render_buffers = state->render_buffers;
-      output->n_render_buffers = 3;
+      output->n_render_buffers = VT_OUTPUT_POOL_SIZE;
       output->format = fmt->format;
       VT_TRACE(drm->comp->log,
                "allocated 3 output buffers: format=0x%08" PRIx32
@@ -4635,7 +4748,7 @@ _drm_prepare_test_composition_layer(struct vt_drm_backend_state_t *drm,
   uint32_t                     format = output->format;
 
   if (output->n_render_buffers)
-    return &drm_output->render_fbs[0];
+    return drm_output->render_fbs[0].id ? &drm_output->render_fbs[0] : NULL;
 
   /* prefer the real swapchain layout once a composed frame exists. */
   struct vt_drm_layer_state_t *current;

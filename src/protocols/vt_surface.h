@@ -32,7 +32,7 @@ struct vt_window_t;
 struct wl_resource;
 
 void vt_proto_vt_surface_subscribe(struct wl_resource *owner, uint32_t id,
-                                   int version, struct vt_window_t *window);
+                                   struct vt_window_t *window);
 void vt_proto_vt_surface_close(struct vt_window_t *window,
                                struct wl_resource *owner);
 void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels,

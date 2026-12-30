@@ -28,6 +28,7 @@
 #include "src/render/drm_format.h"
 
 #include "src/core/buffer.h"
+#include "src/core/output.h"
 #include "src/core/scene.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -839,9 +840,11 @@ void _linux_dmabuf_v1_buffer_handle_res_destroy(struct wl_resource *resource) {
   buf->res = NULL;
   wl_resource_set_user_data(resource, NULL);
 
-  if (buf->buf)
-    vt_buffer_unref(&buf->buf);
-  else
+  if (buf->buf) {
+    /* scanout can keep the attachment alive after wl_buffer.destroy */
+    struct vt_buffer_t *buffer = buf->buf;
+    vt_buffer_unref(&buffer);
+  } else
     _dmabuf_buffer_attachment_destroy(NULL, NULL, buf);
 }
 
@@ -1612,7 +1615,6 @@ static bool _dmabuf_buffer_get_dmabuf(struct vt_buffer_t      *buf,
 static void _dmabuf_buffer_attachment_destroy(struct vt_buffer_t *buf,
                                               const void *owner, void *data) {
   VT_PROFILE_SCOPE();
-  (void)buf;
   (void)owner;
 
   if (!data) {
@@ -1621,6 +1623,11 @@ static void _dmabuf_buffer_attachment_destroy(struct vt_buffer_t *buf,
   }
 
   struct vt_linux_dmabuf_v1_buffer_t *dmabuf = data;
+
+  if (buf && buf->target) {
+    buf->target->shell = NULL;
+    buf->target->lent = false;
+  }
 
   for (int i = 0; i < dmabuf->attr.num_planes; i++) {
     if (dmabuf->attr.fds[i] >= 0)

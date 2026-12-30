@@ -29,7 +29,7 @@
 #include "protocols/vt_surface.h"
 #include "protocols/vt_window_list.h"
 #include "src/core/profiling.h"
-#include "vt-background-v1-server-protocol.h"
+#include "vt-background-v2-server-protocol.h"
 
 #include "src/input/input.h"
 #include "src/input/wl_seat.h"
@@ -100,8 +100,6 @@
 #include "surface.h"
 
 #include "compositor.h"
-
-#include "vt-background-v1-server-protocol.h"
 
 #define _SUBSYS_NAME "COMPOSITOR"
 
@@ -201,6 +199,9 @@ void _vt_comp_commit_handler(void *data) {
     }
 
     if (!_vt_comp_render_output(c, output)) {
+      if (output->impl && output->impl->repaint_failed)
+        output->impl->repaint_failed(output);
+
       return;
     }
 
@@ -1220,7 +1221,7 @@ static void _handle_output_changed_backend(struct vt_backend_t *backend,
     VT_ERROR(backend->comp->log, "Failed to resize output background buffer.");
 
   if (output->background.owner)
-    vt_background_v1_send_configure(output->background.owner->resource,
+    vt_background_v2_send_configure(output->background.owner->resource,
                                     output->logical_width,
                                     output->logical_height);
 

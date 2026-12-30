@@ -21,6 +21,7 @@
  */
 
 #include "buffer.h"
+#include "output.h"
 #include "src/core/core_types.h"
 #include "src/core/profiling.h"
 #include "src/core/util.h"
@@ -455,7 +456,12 @@ static void _buffer_use_destroy(struct vt_buffer_use_t *use) {
   }
 
   if (use->acquire_fence_fd >= 0) {
-    close(use->acquire_fence_fd);
+    /* a dropped shell frame may still be rendering when its last use ends */
+    if (use->buf->target)
+      use->buf->target->render_fence_fd = use->acquire_fence_fd;
+    else
+      close(use->acquire_fence_fd);
+
     use->acquire_fence_fd = -1;
   }
 

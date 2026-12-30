@@ -191,10 +191,24 @@ bool drm_fb_init_from_buffer(struct vt_drm_backend_state_t *drm,
                              struct vt_buffer_t            *buf) {
   VT_PROFILE_SCOPE();
 
-  if (!drm || !fb || !buf)
+  if (!drm || !fb || !buf || buf->retired_target)
     return false;
 
   memset(fb, 0, sizeof(*fb));
+
+  if (buf->target) {
+    struct vt_output_t           *output = buf->target->output;
+    struct vt_drm_output_state_t *state = output->user_data;
+
+    if (state->drm_backend != drm)
+      return false;
+
+    /* importing our own DMA-BUF would alias GBM's handle */
+    *fb = state->render_fbs[buf->target - output->render_buffers];
+    fb->cached = true;
+    fb->buf = vt_buffer_ref(buf);
+    return true;
+  }
 
   struct vt_buffer_attachment_t *attachment =
       vt_buffer_find_attachment(buf, drm, &fb_attachment_impl);

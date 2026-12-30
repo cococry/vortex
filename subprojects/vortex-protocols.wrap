@@ -1,5 +1,5 @@
 [wrap-git]
 directory = vortex-protocols
 url = https://github.com/cococry/vortex-protocols
-revision = 0.7.0
+revision = 1.0.0
 depth = 1

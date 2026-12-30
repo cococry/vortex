@@ -26,7 +26,7 @@
 #include "foreign_toplevel_list.h"
 #include "src/core/profiling.h"
 #include "src/core/util.h"
-#include "vt-shell-v1-server-protocol.h"
+#include "vt-shell-v2-server-protocol.h"
 #include "vt_shell.h"
 #include "vt_window_list.h"
 #include "wl_data_device.h"
@@ -1683,7 +1683,7 @@ static void _xdg_toplevel_set_maximized(struct wl_client   *client,
                                         struct wl_resource *resource) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
-  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V1_MODE_MAXIMIZED, NULL);
+  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V2_MODE_MAXIMIZED, NULL);
   vt_proto_xdg_toplevel_configure(top);
 }
 
@@ -1691,7 +1691,7 @@ static void _xdg_toplevel_unset_maximized(struct wl_client   *client,
                                           struct wl_resource *resource) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
-  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V1_MODE_NORMAL, NULL);
+  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V2_MODE_NORMAL, NULL);
   vt_proto_xdg_toplevel_configure(top);
 }
 
@@ -1700,7 +1700,7 @@ static void _xdg_toplevel_set_fullscreen(struct wl_client   *client,
                                          struct wl_resource *output_res) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
-  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V1_MODE_FULLSCREEN, output_res);
+  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V2_MODE_FULLSCREEN, output_res);
   vt_proto_xdg_toplevel_configure(top);
 }
 
@@ -1708,7 +1708,7 @@ static void _xdg_toplevel_unset_fullscreen(struct wl_client   *client,
                                            struct wl_resource *resource) {
   (void)client;
   struct vt_xdg_toplevel_t *top = wl_resource_get_user_data(resource);
-  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V1_MODE_NORMAL, NULL);
+  vt_proto_vt_shell_mode(top, VT_SHELL_WINDOW_V2_MODE_NORMAL, NULL);
   vt_proto_xdg_toplevel_configure(top);
 }
 

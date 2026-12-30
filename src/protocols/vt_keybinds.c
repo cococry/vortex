@@ -23,7 +23,7 @@
 #include "vt_keybinds.h"
 #include "core/core_types.h"
 #include "input/wl_seat.h"
-#include "vt-keybinds-v1-server-protocol.h"
+#include "vt-keybinds-v2-server-protocol.h"
 #include "vt_shell.h"
 #include <stdlib.h>
 
@@ -41,12 +41,12 @@ static void _keybind_register(struct wl_client *client, struct wl_resource *res,
 static void _keybinds_bind(struct wl_client *client, void *data,
                            uint32_t version, uint32_t id);
 
-static const struct vt_keybinds_v1_interface manager_impl = {
+static const struct vt_keybinds_v2_interface manager_impl = {
     .destroy = _keybind_destroy,
     .bind = _keybind_register,
 };
 
-static const struct vt_keybind_v1_interface binding_impl = {
+static const struct vt_keybind_v2_interface binding_impl = {
     .destroy = _keybind_destroy,
 };
 
@@ -73,7 +73,7 @@ static void _keybind_register(struct wl_client *client, struct wl_resource *res,
   struct vt_compositor_t *comp = wl_resource_get_user_data(res);
 
   if (!vt_proto_vt_shell_owns_client(&comp->wm, client)) {
-    wl_resource_post_error(res, VT_KEYBINDS_V1_ERROR_NOT_SHELL,
+    wl_resource_post_error(res, VT_KEYBINDS_V2_ERROR_NOT_SHELL,
                            "only the active shell can register shortcuts");
     return;
   }
@@ -82,7 +82,7 @@ static void _keybind_register(struct wl_client *client, struct wl_resource *res,
                              VT_INPUT_MOD_ALT | VT_INPUT_MOD_SUPER;
 
   if (keysym == XKB_KEY_NoSymbol || (modifiers & ~supported)) {
-    wl_resource_post_error(res, VT_KEYBINDS_V1_ERROR_INVALID_BINDING,
+    wl_resource_post_error(res, VT_KEYBINDS_V2_ERROR_INVALID_BINDING,
                            "invalid keysym or modifiers");
     return;
   }
@@ -92,7 +92,7 @@ static void _keybind_register(struct wl_client *client, struct wl_resource *res,
 
   wl_list_for_each(binding, &comp->seat->shell_keybinds, link) {
     if (binding->keysym == keysym && binding->modifiers == modifiers) {
-      wl_resource_post_error(res, VT_KEYBINDS_V1_ERROR_DUPLICATE_BINDING,
+      wl_resource_post_error(res, VT_KEYBINDS_V2_ERROR_DUPLICATE_BINDING,
                              "shortcut already registered");
       return;
     }
@@ -105,7 +105,7 @@ static void _keybind_register(struct wl_client *client, struct wl_resource *res,
     return;
   }
 
-  binding->res = wl_resource_create(client, &vt_keybind_v1_interface, 1, id);
+  binding->res = wl_resource_create(client, &vt_keybind_v2_interface, 1, id);
 
   if (!binding->res) {
     free(binding);
@@ -123,7 +123,7 @@ static void _keybind_register(struct wl_client *client, struct wl_resource *res,
 static void _keybinds_bind(struct wl_client *client, void *data,
                            uint32_t version, uint32_t id) {
   struct wl_resource *res =
-      wl_resource_create(client, &vt_keybinds_v1_interface, version, id);
+      wl_resource_create(client, &vt_keybinds_v2_interface, version, id);
 
   if (!res) {
     wl_client_post_no_memory(client);
@@ -134,7 +134,7 @@ static void _keybinds_bind(struct wl_client *client, void *data,
 }
 
 bool vt_proto_vt_keybinds_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &vt_keybinds_v1_interface, 1, comp,
+  return wl_global_create(comp->wl.dsp, &vt_keybinds_v2_interface, 1, comp,
                           _keybinds_bind) != NULL;
 }
 
@@ -164,7 +164,7 @@ bool vt_proto_vt_keybinds_press(struct vt_seat_t *seat, uint32_t keycode,
       continue;
 
     binding->held_key = keycode;
-    vt_keybind_v1_send_pressed(binding->res);
+    vt_keybind_v2_send_pressed(binding->res);
     return true;
   }
 
@@ -179,7 +179,7 @@ void vt_proto_vt_keybinds_release(struct vt_seat_t *seat, uint32_t keycode) {
       continue;
 
     binding->held_key = 0;
-    vt_keybind_v1_send_released(binding->res);
+    vt_keybind_v2_send_released(binding->res);
 
     if (keycode)
       return;

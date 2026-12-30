@@ -25,7 +25,7 @@
 #include "core/scene.h"
 #include "core/surface.h"
 #include "foreign_toplevel_list.h"
-#include "vt-window-list-v1-server-protocol.h"
+#include "vt-window-list-v2-server-protocol.h"
 #include "vt_surface.h"
 #include "xdg_shell.h"
 #include <stdlib.h>
@@ -62,7 +62,7 @@ static void _list_subscribe(struct wl_client *client, struct wl_resource *res,
 static void _list_bind(struct wl_client *client, void *data, uint32_t version,
                        uint32_t id);
 
-static const struct vt_window_list_v1_interface list_impl = {
+static const struct vt_window_list_v2_interface list_impl = {
     .destroy = _list_destroy,
     .subscribe = _list_subscribe,
 };
@@ -70,7 +70,7 @@ static const struct vt_window_list_v1_interface list_impl = {
 static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
                           uint32_t id);
 
-static const struct vt_window_info_v1_interface info_impl = {
+static const struct vt_window_info_v2_interface info_impl = {
     .get_surfaces = _get_surfaces,
     .destroy = _list_destroy,
 };
@@ -107,18 +107,18 @@ static void _info_unbind(struct wl_resource *res) {
 
 static void _info_metadata(struct vt_window_info_t  *info,
                            struct vt_xdg_toplevel_t *top) {
-  vt_window_info_v1_send_metadata(info->res, top->app_id ? top->app_id : "",
+  vt_window_info_v2_send_metadata(info->res, top->app_id ? top->app_id : "",
                                   top->title ? top->title : "");
 }
 
 static void _info_state(struct vt_window_info_t  *info,
                         struct vt_xdg_toplevel_t *top) {
-  uint32_t mode = VT_WINDOW_INFO_V1_MODE_NORMAL;
+  uint32_t mode = VT_WINDOW_INFO_V2_MODE_NORMAL;
 
   if (top->fullscreen)
-    mode = VT_WINDOW_INFO_V1_MODE_FULLSCREEN;
+    mode = VT_WINDOW_INFO_V2_MODE_FULLSCREEN;
   else if (top->maximized)
-    mode = VT_WINDOW_INFO_V1_MODE_MAXIMIZED;
+    mode = VT_WINDOW_INFO_V2_MODE_MAXIMIZED;
 
   bool minimized = top->window->node->hidden;
 
@@ -127,7 +127,7 @@ static void _info_state(struct vt_window_info_t  *info,
 
   info->mode = mode;
   info->minimized = minimized;
-  vt_window_info_v1_send_state(info->res, mode, minimized);
+  vt_window_info_v2_send_state(info->res, mode, minimized);
 }
 
 static void _list_add(struct vt_window_list_t  *list,
@@ -140,8 +140,7 @@ static void _list_add(struct vt_window_list_t  *list,
     return;
   }
 
-  info->res = wl_resource_create(client, &vt_window_info_v1_interface,
-                                 wl_resource_get_version(list->res), 0);
+  info->res = wl_resource_create(client, &vt_window_info_v2_interface, 1, 0);
 
   if (!info->res) {
     free(info);
@@ -158,26 +157,26 @@ static void _list_add(struct vt_window_list_t  *list,
 
   char identifier[33];
   vt_proto_foreign_toplevel_identifier(top, identifier);
-  vt_window_list_v1_send_window(list->res, info->res, identifier);
+  vt_window_list_v2_send_window(list->res, info->res, identifier);
 
-  if (list->events & VT_WINDOW_LIST_V1_EVENT_MASK_METADATA)
+  if (list->events & VT_WINDOW_LIST_V2_EVENT_MASK_METADATA)
     _info_metadata(info, top);
 
-  if (list->events & VT_WINDOW_LIST_V1_EVENT_MASK_GEOMETRY) {
+  if (list->events & VT_WINDOW_LIST_V2_EVENT_MASK_GEOMETRY) {
     info->geometry = vt_window_manager_get_geometry(top);
     const struct vt_box_t *box = &info->geometry;
-    vt_window_info_v1_send_geometry(info->res, box->x, box->y, box->width,
+    vt_window_info_v2_send_geometry(info->res, box->x, box->y, box->width,
                                     box->height);
   }
 
-  if (list->events & VT_WINDOW_LIST_V1_EVENT_MASK_STATE)
+  if (list->events & VT_WINDOW_LIST_V2_EVENT_MASK_STATE)
     _info_state(info, top);
 
-  vt_window_info_v1_send_ready(info->res);
+  vt_window_info_v2_send_ready(info->res);
 }
 
 static void _list_focus(struct vt_window_list_t *list) {
-  if (!(list->events & VT_WINDOW_LIST_V1_EVENT_MASK_FOCUS))
+  if (!(list->events & VT_WINDOW_LIST_V2_EVENT_MASK_FOCUS))
     return;
 
   struct vt_window_t *win = list->wm->focused_window;
@@ -187,13 +186,13 @@ static void _list_focus(struct vt_window_list_t *list) {
 
     wl_list_for_each(info, &win->observers, window_link) {
       if (info->list == list) {
-        vt_window_list_v1_send_focused(list->res, info->res);
+        vt_window_list_v2_send_focused(list->res, info->res);
         return;
       }
     }
   }
 
-  vt_window_list_v1_send_focused(list->res, NULL);
+  vt_window_list_v2_send_focused(list->res, NULL);
 }
 
 static void _list_subscribe(struct wl_client *client, struct wl_resource *res,
@@ -202,18 +201,18 @@ static void _list_subscribe(struct wl_client *client, struct wl_resource *res,
   struct vt_window_list_t *list = wl_resource_get_user_data(res);
 
   if (!wl_list_empty(&list->link)) {
-    wl_resource_post_error(res, VT_WINDOW_LIST_V1_ERROR_ALREADY_SUBSCRIBED,
+    wl_resource_post_error(res, VT_WINDOW_LIST_V2_ERROR_ALREADY_SUBSCRIBED,
                            "window list already subscribed");
     return;
   }
 
-  const uint32_t supported = VT_WINDOW_LIST_V1_EVENT_MASK_METADATA |
-                             VT_WINDOW_LIST_V1_EVENT_MASK_GEOMETRY |
-                             VT_WINDOW_LIST_V1_EVENT_MASK_STATE |
-                             VT_WINDOW_LIST_V1_EVENT_MASK_FOCUS;
+  const uint32_t supported = VT_WINDOW_LIST_V2_EVENT_MASK_METADATA |
+                             VT_WINDOW_LIST_V2_EVENT_MASK_GEOMETRY |
+                             VT_WINDOW_LIST_V2_EVENT_MASK_STATE |
+                             VT_WINDOW_LIST_V2_EVENT_MASK_FOCUS;
 
   if (events & ~supported) {
-    wl_resource_post_error(res, VT_WINDOW_LIST_V1_ERROR_INVALID_MASK,
+    wl_resource_post_error(res, VT_WINDOW_LIST_V2_ERROR_INVALID_MASK,
                            "unsupported window events");
     return;
   }
@@ -233,7 +232,7 @@ static void _list_subscribe(struct wl_client *client, struct wl_resource *res,
   }
 
   _list_focus(list);
-  vt_window_list_v1_send_done(res);
+  vt_window_list_v2_send_done(res);
 }
 
 static void _list_bind(struct wl_client *client, void *data, uint32_t version,
@@ -247,7 +246,7 @@ static void _list_bind(struct wl_client *client, void *data, uint32_t version,
   }
 
   list->res =
-      wl_resource_create(client, &vt_window_list_v1_interface, version, id);
+      wl_resource_create(client, &vt_window_list_v2_interface, version, id);
 
   if (!list->res) {
     free(list);
@@ -262,7 +261,7 @@ static void _list_bind(struct wl_client *client, void *data, uint32_t version,
 }
 
 bool vt_proto_vt_window_list_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &vt_window_list_v1_interface, 3, comp,
+  return wl_global_create(comp->wl.dsp, &vt_window_list_v2_interface, 1, comp,
                           _list_bind) != NULL;
 }
 
@@ -286,7 +285,7 @@ void vt_proto_vt_window_list_close(struct vt_window_t *win) {
   struct vt_window_info_t *info, *tmp;
 
   wl_list_for_each_safe(info, tmp, &win->observers, window_link) {
-    vt_window_info_v1_send_closed(info->res);
+    vt_window_info_v2_send_closed(info->res);
     _info_unbind(info->res);
   }
 }
@@ -298,7 +297,7 @@ void vt_proto_vt_window_list_metadata(struct vt_xdg_toplevel_t *top) {
   struct vt_window_info_t *info;
 
   wl_list_for_each(info, &top->window->observers, window_link) {
-    if (info->list->events & VT_WINDOW_LIST_V1_EVENT_MASK_METADATA)
+    if (info->list->events & VT_WINDOW_LIST_V2_EVENT_MASK_METADATA)
       _info_metadata(info, top);
   }
 }
@@ -308,7 +307,7 @@ void vt_proto_vt_window_list_geometry(struct vt_window_t    *win,
   struct vt_window_info_t *info;
 
   wl_list_for_each(info, &win->observers, window_link) {
-    if (!(info->list->events & VT_WINDOW_LIST_V1_EVENT_MASK_GEOMETRY))
+    if (!(info->list->events & VT_WINDOW_LIST_V2_EVENT_MASK_GEOMETRY))
       continue;
 
     const struct vt_box_t *old = &info->geometry;
@@ -318,7 +317,7 @@ void vt_proto_vt_window_list_geometry(struct vt_window_t    *win,
       continue;
 
     info->geometry = *box;
-    vt_window_info_v1_send_geometry(info->res, box->x, box->y, box->width,
+    vt_window_info_v2_send_geometry(info->res, box->x, box->y, box->width,
                                     box->height);
   }
 }
@@ -330,7 +329,7 @@ void vt_proto_vt_window_list_state(struct vt_xdg_toplevel_t *top) {
   struct vt_window_info_t *info;
 
   wl_list_for_each(info, &top->window->observers, window_link) {
-    if (info->list->events & VT_WINDOW_LIST_V1_EVENT_MASK_STATE)
+    if (info->list->events & VT_WINDOW_LIST_V2_EVENT_MASK_STATE)
       _info_state(info, top);
   }
 }
@@ -345,7 +344,5 @@ static void _get_surfaces(struct wl_client *client, struct wl_resource *res,
                           uint32_t id) {
   (void)client;
   struct vt_window_info_t *handle = wl_resource_get_user_data(res);
-  vt_proto_vt_surface_subscribe(res, id,
-                                wl_resource_get_version(res) >= 3 ? 2 : 1,
-                                handle ? handle->win : NULL);
+  vt_proto_vt_surface_subscribe(res, id, handle ? handle->win : NULL);
 }

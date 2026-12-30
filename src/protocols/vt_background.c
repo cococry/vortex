@@ -24,7 +24,7 @@
 #include "core/output.h"
 #include "core/surface.h"
 #include "src/core/profiling.h"
-#include "vt-background-v1-server-protocol.h"
+#include "vt-background-v2-server-protocol.h"
 
 #include <wayland-server.h>
 
@@ -74,7 +74,7 @@ static void background_resource_destroy(struct wl_resource *resource) {
   free(bg);
 }
 
-static const struct vt_background_v1_interface background_impl = {
+static const struct vt_background_v2_interface background_impl = {
     .destroy = background_destroy,
 };
 
@@ -88,19 +88,19 @@ static void get_background(struct wl_client *client, struct wl_resource *shell,
   if (surf->role.impl &&
       (surf->role.impl->type != VT_SURFACE_ROLE_VT_BACKGROUND ||
        surf->role.data)) {
-    wl_resource_post_error(shell, VT_BACKGROUND_SHELL_V1_ERROR_ROLE,
+    wl_resource_post_error(shell, VT_BACKGROUND_SHELL_V2_ERROR_ROLE,
                            "surface already has a role");
     return;
   }
 
   if (output->background.owner) {
-    wl_resource_post_error(shell, VT_BACKGROUND_SHELL_V1_ERROR_OUTPUT_BUSY,
+    wl_resource_post_error(shell, VT_BACKGROUND_SHELL_V2_ERROR_OUTPUT_BUSY,
                            "output already has a background");
     return;
   }
 
   struct wl_resource *res =
-      wl_resource_create(client, &vt_background_v1_interface, 1, id);
+      wl_resource_create(client, &vt_background_v2_interface, 1, id);
 
   if (!res) {
     wl_client_post_no_memory(client);
@@ -120,7 +120,7 @@ static void get_background(struct wl_client *client, struct wl_resource *shell,
   bg->output = output;
 
   if (!vt_surface_set_role(surf, &background_role_impl, bg)) {
-    wl_resource_post_error(shell, VT_BACKGROUND_SHELL_V1_ERROR_ROLE,
+    wl_resource_post_error(shell, VT_BACKGROUND_SHELL_V2_ERROR_ROLE,
                            "cannot set surface role");
     wl_resource_destroy(res);
     free(bg);
@@ -135,18 +135,18 @@ static void get_background(struct wl_client *client, struct wl_resource *shell,
   wl_resource_set_implementation(res, &background_impl, bg,
                                  background_resource_destroy);
 
-  vt_background_v1_send_configure(res, output->logical_width,
+  vt_background_v2_send_configure(res, output->logical_width,
                                   output->logical_height);
 }
 
-static const struct vt_background_shell_v1_interface shell_impl = {
+static const struct vt_background_shell_v2_interface shell_impl = {
     .get_background = get_background,
 };
 
 static void bind_shell(struct wl_client *client, void *data, uint32_t version,
                        uint32_t id) {
   struct wl_resource *res = wl_resource_create(
-      client, &vt_background_shell_v1_interface, version, id);
+      client, &vt_background_shell_v2_interface, version, id);
 
   if (!res) {
     wl_client_post_no_memory(client);
@@ -160,6 +160,6 @@ bool vt_proto_vt_background_init(struct vt_compositor_t *comp) {
   if (!comp)
     return false;
 
-  return wl_global_create(comp->wl.dsp, &vt_background_shell_v1_interface, 1,
+  return wl_global_create(comp->wl.dsp, &vt_background_shell_v2_interface, 1,
                           comp, bind_shell) != NULL;
 }

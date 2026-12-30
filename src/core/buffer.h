@@ -64,6 +64,8 @@ struct vt_buffer_t {
 
   uint32_t refcount, uses;
   uint64_t storage_id;
+  struct vt_output_render_buffer_t *target;
+  bool                              retired_target;
 
   uint32_t width, height;
 

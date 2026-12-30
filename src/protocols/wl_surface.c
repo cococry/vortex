@@ -178,6 +178,16 @@ void _wl_surface_attach(struct wl_client *client, struct wl_resource *resource,
       VT_WL_OUT_OF_MEMORY(surf->comp, client);
       return;
     }
+
+    if (new_buf->retired_target ||
+        (new_buf->target &&
+         (!new_buf->target->lent ||
+          !vt_surface_has_role(surf, VT_SURFACE_ROLE_VT_SHELL_OUTPUT) ||
+          surf->role.data != new_buf->target->output->shell_output))) {
+      vt_buffer_unref(&new_buf);
+      wl_resource_post_error(resource, 0, "invalid output buffer attachment");
+      return;
+    }
   }
 
   /* Modify pending state after everything succeeded */
@@ -216,6 +226,12 @@ void _wl_surface_commit(struct wl_client   *client,
     return;
   }
 #endif
+
+  /* the shell can unbind between attach and commit */
+  if (surf->pending.buf && surf->pending.buf->retired_target) {
+    wl_resource_post_error(resource, 0, "retired output buffer");
+    return;
+  }
 
   if (!vt_surface_validate_commit(surf)) {
     VT_ERROR(surf->comp->log, "wl_surface.commit: Commit validation failed");
@@ -700,7 +716,9 @@ struct vt_buffer_t *vt_wl_buffer_ref(struct wl_resource *buffer) {
   struct vt_buffer_t *buf =
       vt_buffer_get_or_create_from_wayland_resource(buffer);
 
-  if (!buf || !_wayland_buffer_attachment_get_or_create(buf, buffer))
+  /* the output pool releases its buffers when it lends them again */
+  if (!buf || (!buf->target && !buf->retired_target &&
+               !_wayland_buffer_attachment_get_or_create(buf, buffer)))
     return NULL;
 
   return vt_buffer_ref(buf);

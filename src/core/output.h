@@ -31,6 +31,7 @@
 #include <stdbool.h>
 
 #define VT_OUTPUT_MAX_DAMAGE_RECTS 64
+#define VT_OUTPUT_POOL_SIZE        3
 
 struct vt_buffer_use_t;
 struct vt_backend_t;
@@ -50,13 +51,24 @@ struct vt_output_render_buffer_t {
   /* we reserve busy buffers through scanout and mark submitted renders ready.
    */
   bool busy, ready;
+
+  /* The wl_buffer can outlive the output, and vice versa. */
+  struct vt_output_t                 *output;
+  struct vt_linux_dmabuf_v1_buffer_t *shell;
+  /* Only a lent slot is writable by the shell. A change of writer
+   * invalidates the previous renderer's damage history for this slot. */
+  bool single_fd, lent, shell_drawn;
+
+  uint32_t render_handle;
+  void (*unregister)(struct vt_renderer_t             *r,
+                     struct vt_output_render_buffer_t *buffer);
 };
 
 struct vt_output_implementation_t {
-  bool (*allocate_target)(struct vt_output_t      *output,
-                          struct vt_dmabuf_attr_t *attr);
   struct vt_output_render_buffer_t *(*acquire_render_buffer)(
-      struct vt_output_t *output);
+      struct vt_output_t *output, bool shell);
+  void (*retire_render_buffers)(struct vt_output_t *output);
+  void (*repaint_failed)(struct vt_output_t *output);
   bool (*update_cursor_image)(struct vt_output_t     *output,
                               struct vt_buffer_use_t *use);
   void (*move_cursor)(struct vt_output_t *output, int32_t x, int32_t y);

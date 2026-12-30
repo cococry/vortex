@@ -119,6 +119,7 @@ struct vt_drm_layer_plan_t {
 struct vt_drm_layer_state_t {
   struct vt_drm_framebuffer_t       fb;
   bool                              has_fb;
+  bool                              retired;
   bool                              position_changed;
   size_t                            plan_index;
   struct vt_output_render_buffer_t *pool_buffer;
@@ -316,9 +317,10 @@ struct vt_drm_output_state_t {
   bool modeset_bootstrapped;
   bool renderable_setup;
 
-  struct vt_output_render_buffer_t render_buffers[3];
-  struct gbm_bo                   *render_bos[3];
-  struct vt_drm_framebuffer_t      render_fbs[3];
+  /* The two private session lock slots are allocated on demand. */
+  struct vt_output_render_buffer_t render_buffers[VT_OUTPUT_POOL_SIZE + 2];
+  struct gbm_bo                   *render_bos[VT_OUTPUT_POOL_SIZE + 2];
+  struct vt_drm_framebuffer_t      render_fbs[VT_OUTPUT_POOL_SIZE + 2];
   unsigned                         render_next;
   bool                             connector_seen;
 
