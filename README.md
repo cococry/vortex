@@ -26,28 +26,31 @@ sudo apt install meson ninja-build libwayland-dev wayland-protocols libxcursor-d
 
 
 Clone & build:
+
 ```bash
 git clone https://github.com/cococry/vortex.git
 cd vortex
 
-# needs to be in $PATH
-meson setup build --prefix="$HOME/.local"
+meson setup build -Dbuildtype=release
 meson compile -C build
-meson install -C build
 ```
 
-On Linux, vortex requests the minimum `SCHED_RR` priority for the server’s main thread after initializing the backend and renderer. If the request fails, the server logs a warning and continues with its existing scheduler.
-
-For a system install, use a system prefix and install `setcap` (`libcap2-bin` on Debian). The privileged install grants `cap_sys_nice=ep` to `vortex-server` only. Run vortex as your regular user.
-
+Run as your regular user:
 ```bash
-meson setup build-system --prefix=/usr/local --buildtype=release
-meson compile -C build-system
-sudo ninja -C build-system install
-getcap /usr/local/bin/vortex-server
+./build/vortex
 ```
 
-User installs and `DESTDIR` staging skip the capability grant. Packages can apply it when installing the server. With `--backend-path`, the server drops file capabilities before loading the custom module.
+Installing, from the root dir: 
+```bash 
+sudo ninja -C build install 
+```
+By default, `-Drealtime=true` is set, giving vortex realtime scheduling on Linux. If you intend to not use realtime scheduling, setup your `build` folder with `-Drealtime=false`.
+
+After globally installing, run:
+```console
+vortex
+```
+The `vortex` command will work automatically for nested X11, nested Wayland or DRM on a tty. 
 
 ### Build Options
 
