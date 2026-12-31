@@ -1,0 +1,68 @@
+Final verification, 2026-12-31
+
+The host used a Ryzen 7 5700X, Radeon RX 7900 XTX, Linux 6.18.71_1,
+Mesa and RADV 26.2.8_2, River 0.3.7_1, Sway 1.12_1, Hyprland 0.57.2_1
+and vortex-profiling 1.1.1. See method.txt for the workload definitions.
+The raw tree includes verify-binaries.txt with SHA-256 for the server,
+shell, DRM backend and client library used by each Vortex variant.
+
+Each verification pass rotates seven targets. The simple baseline is
+vortex. composited uses the original port. lease uses the same shell and
+client library as composited with the 9de367f server. trial uses the same
+server as lease, plus 3adeb75 with vortex-client ba25540. All four use the
+same DRM module. They include the pending local SHM implementation.
+The measured candidate sources were compared with the applied changes.
+The verify-* batches omit the syscall probes. The calls4-* batches in
+verification.csv are separate diagnostics described below.
+
+Seven four-second windows per target per workload
+Medians in percent of one CPU, then compositor GPU milliseconds per second
+
+                 dense CPU   dense GPU      gpu CPU     gpu GPU
+simple               1.870      14.483        1.316       9.952
+original             2.983      12.393        2.003       2.524
+lease                3.041      12.304        2.053       2.580
+final                2.663      12.426        1.873       2.523
+river                2.164      12.798        1.446       9.374
+sway                 2.421      13.002        1.719       9.730
+Hyprland             2.724      15.159        2.225      10.345
+
+On dense the bounded wait saves 11.48% versus lease alone. On fresh GLES
+buffers it saves 8.63%. All seven pairs improved on both workloads, with
+two-sided exact sign p = 0.015625 per workload. The corresponding GPU
+changes were +0.99% and -0.77%. These are paired relative changes. The
+dense effect replicated the initial timed screen on an updated server.
+Against the original pair the median CPU savings are 11.50% on dense
+(7/7, p = 0.015625) and 7.94% on gpu (5/7, p = 0.453125). The latter
+comparison is inconclusive. The two-buffer fix has a cost on clients
+with deeper rings, so both baselines matter.
+
+Dense CPU time over four seconds, medians computed independently
+original 57.11 ms server, 62.42 ms shell, 93.63 ms clients
+lease    60.37 ms server, 60.32 ms shell, 106.11 ms clients
+final    53.93 ms server, 52.59 ms shell, 103.67 ms clients
+The server and shell both save CPU during the bounded wait. The combined
+compositor and workload cost falls 7.50% and 5.32% versus lease on dense
+and gpu. Against the original it falls 1.08% on dense and rises 2.48% on
+gpu. Combined figures exclude unrelated host tasks and kernel workers.
+
+One cause is visible in the diagnostic socket timestamps. In calls3-dense
+the old server sent an example client 28 bytes at 8.063 ms from the start
+of the measurement. The new server sent 20 then 8 bytes to its counterpart
+at 7.384 and 7.578 ms. These are separate runs. Releasing on different
+iterations separates feedback discard and wl_buffer.release. The server
+sent 4438 messages in the trial versus 3060 originally, at the same total
+payload. A follow-up tried returning the old texture with the next ack.
+calls4-dense still sent 4177 messages, and calls4-gpu sent 2340 just as
+in calls3-gpu. Dropped. The plain workload in coverage.csv disables
+presentation requests to test this source of work separately.
+
+Limitations
+Across 35 final passes no full seven-target pass met the original 5% noise
+gate. 34 of 35 trial windows were noise flagged. The sign tests describe
+consistency within this session. They cannot exclude environmental bias.
+The ordering against third-party compositors is descriptive only.
+The fresh GLES workload uses linear DMA-BUFs and implicit synchronization.
+There was no discrete multi-GPU, explicit syncobj, HDR, high refresh or
+multi-output coverage. DRM GPU counters sum engine times and cannot prove
+identical GPU work or application presentation.
