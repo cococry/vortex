@@ -78,7 +78,6 @@ struct vk_pending_frame_t {
 
 struct vk_output_t {
   rn_color_t                 clear_color;
-  struct rn_damage_target_t *damage_target;
 };
 
 struct vt_vk_backend_state_t {
@@ -97,14 +96,14 @@ struct vt_vk_backend_state_t {
   uint64_t                      submission;
 };
 
-static struct rn_vk_dmabuf_desc_t
+static struct rn_dmabuf_desc_t
 _vk_dmabuf_desc(const struct vt_dmabuf_attr_t *attr, int acquire_fd);
 
 static void _vk_unregister_target(struct vt_renderer_t             *r,
                                   struct vt_output_render_buffer_t *buffer);
 static bool _vk_register_target(struct vt_renderer_t             *r,
                                 struct vt_output_render_buffer_t *buffer);
-static void _vk_prepare_frame(void *data);
+static rn_result_t _vk_prepare_frame(void *data);
 
 static bool _vk_runara_check(struct vt_renderer_t *r, rn_result_t result,
                              const char *operation) {
@@ -128,7 +127,7 @@ static void _vk_texture_finish(struct vk_texture_t *texture) {
   VT_PROFILE_SCOPE();
 
   if (texture->registered)
-    rn_texture_release(texture->renderer->runara, &texture->rn);
+    rn_image_release(texture->renderer->runara, &texture->rn);
 
   struct vt_renderer_t *r = texture->renderer;
   *texture = (struct vk_texture_t){.renderer = r};
@@ -248,7 +247,7 @@ static bool _vk_import_shm(struct vt_renderer_t       *r,
                   texture->rn.width != (uint32_t)shm->width ||
                   texture->rn.height != (uint32_t)shm->height ||
                   texture->shm_opaque != opaque;
-  const struct rn_vk_shm_desc_t desc = {
+  const struct rn_shm_desc_t desc = {
       .width = shm->width,
       .height = shm->height,
       .stride = shm->stride,
@@ -260,7 +259,7 @@ static bool _vk_import_shm(struct vt_renderer_t       *r,
 
   if (recreate) {
     _vk_texture_finish(texture);
-    result = rn_vk_image_upload_shm(r->runara, &desc, NULL, 0, &texture->rn);
+    result = rn_image_upload_shm(r->runara, &desc, NULL, 0, &texture->rn);
 
     /* we need to keep ownership if the texture got created, even when the
      * upload failed (to get correct lifetime for the image)  */
@@ -286,8 +285,8 @@ static bool _vk_import_shm(struct vt_renderer_t       *r,
 
       /* only upload after all regions were populated */
       if (used == (sizeof(regions) / sizeof(regions[0])) || i == count - 1) {
-        result = rn_vk_image_upload_shm(r->runara, &desc, regions, used,
-                                        &texture->rn);
+        result =
+            rn_image_upload_shm(r->runara, &desc, regions, used, &texture->rn);
         used = 0;
 
         if (result != RN_OK)
@@ -299,12 +298,12 @@ static bool _vk_import_shm(struct vt_renderer_t       *r,
      * to upload now */
     if (result == RN_OK && used)
       result =
-          rn_vk_image_upload_shm(r->runara, &desc, regions, used, &texture->rn);
+          rn_image_upload_shm(r->runara, &desc, regions, used, &texture->rn);
   } else {
-    result = rn_vk_image_upload_shm(r->runara, &desc, NULL, 0, &texture->rn);
+    result = rn_image_upload_shm(r->runara, &desc, NULL, 0, &texture->rn);
   }
 
-  if (!_vk_runara_check(r, result, "rn_vk_image_upload_shm"))
+  if (!_vk_runara_check(r, result, "rn_image_upload_shm"))
     return false;
 
   texture->registered = true;
@@ -331,9 +330,9 @@ static bool _vk_query_formats(struct vt_renderer_t *r) {
   return true;
 }
 
-static struct rn_vk_dmabuf_desc_t
+static struct rn_dmabuf_desc_t
 _vk_dmabuf_desc(const struct vt_dmabuf_attr_t *attr, int acquire_fd) {
-  struct rn_vk_dmabuf_desc_t desc = {
+  struct rn_dmabuf_desc_t desc = {
       .width = attr->width,
       .height = attr->height,
       .format = attr->format,
@@ -343,9 +342,9 @@ _vk_dmabuf_desc(const struct vt_dmabuf_attr_t *attr, int acquire_fd) {
       .premultiplied = true,
   };
 
-  for (int i = 0; i < attr->num_planes && i < RN_VK_DMABUF_MAX_PLANES; i++)
-    desc.planes[i] = (struct rn_vk_dmabuf_plane_t){
-        attr->fds[i], attr->offsets[i], attr->strides[i]};
+  for (int i = 0; i < attr->num_planes && i < RN_DMABUF_MAX_PLANES; i++)
+    desc.planes[i] = (struct rn_dmabuf_plane_t){attr->fds[i], attr->offsets[i],
+                                                attr->strides[i]};
 
   return desc;
 }
@@ -358,7 +357,7 @@ static void _vk_unregister_target(struct vt_renderer_t             *r,
 
 static bool _vk_register_target(struct vt_renderer_t             *r,
                                 struct vt_output_render_buffer_t *buffer) {
-  struct rn_vk_dmabuf_desc_t desc = _vk_dmabuf_desc(&buffer->attr, -1);
+  struct rn_dmabuf_desc_t desc = _vk_dmabuf_desc(&buffer->attr, -1);
 
   if (!_vk_runara_check(
           r, rn_vk_target_from_dmabuf(r->runara, &desc, &buffer->render_handle),
@@ -376,7 +375,7 @@ static bool _vk_import_dmabuf(struct vt_renderer_t          *r,
   VT_PROFILE_SCOPE();
 
   if (attr->width <= 0 || attr->height <= 0 || attr->num_planes <= 0 ||
-      attr->num_planes > RN_VK_DMABUF_MAX_PLANES)
+      attr->num_planes > RN_DMABUF_MAX_PLANES)
     return false;
 
   /* already registered textures just acquire the new dmabuf and update the
@@ -384,15 +383,13 @@ static bool _vk_import_dmabuf(struct vt_renderer_t          *r,
   if (texture->registered)
     return texture->dmabuf &&
            _vk_runara_check(
-               r,
-               rn_vk_image_acquire_dmabuf(r->runara, &texture->rn, acquire_fd),
-               "rn_vk_image_acquire_dmabuf");
+               r, rn_image_acquire_dmabuf(r->runara, &texture->rn, acquire_fd),
+               "rn_image_acquire_dmabuf");
 
-  struct rn_vk_dmabuf_desc_t desc = _vk_dmabuf_desc(attr, acquire_fd);
+  struct rn_dmabuf_desc_t desc = _vk_dmabuf_desc(attr, acquire_fd);
 
-  if (!_vk_runara_check(r,
-                        rn_vk_image_from_dmabuf(r->runara, &desc, &texture->rn),
-                        "rn_vk_image_from_dmabuf"))
+  if (!_vk_runara_check(r, rn_image_from_dmabuf(r->runara, &desc, &texture->rn),
+                        "rn_image_from_dmabuf"))
     return false;
 
   texture->registered = true;
@@ -552,7 +549,7 @@ static bool _vk_prepare_use(struct vt_renderer_t   *r,
   return true;
 }
 
-static void _vk_prepare_frame(void *data) {
+static rn_result_t _vk_prepare_frame(void *data) {
   VT_PROFILE_SCOPE();
   struct vt_renderer_t         *r = data;
   struct vt_vk_backend_state_t *vk = r->user_data;
@@ -572,7 +569,7 @@ static void _vk_prepare_frame(void *data) {
         surface ? surface->current_buf_use : layer->use;
 
     if (!_vk_prepare_use(r, use, surface))
-      VT_ERROR(r->comp->log, "Failed to prepare Vulkan scene buffer.");
+      return RN_ERROR_BACKEND;
   }
 
   if (output->cursor_mode != VT_CURSOR_MODE_HARDWARE) {
@@ -588,10 +585,13 @@ static void _vk_prepare_frame(void *data) {
                       cursor.surf->applied.height,
                   });
 
-      if (vt_output_damage_intersects(output, &box))
-        _vk_prepare_use(r, cursor.surf->current_buf_use, cursor.surf);
+      if (vt_output_damage_intersects(output, &box) &&
+          !_vk_prepare_use(r, cursor.surf->current_buf_use, cursor.surf))
+        return RN_ERROR_BACKEND;
     }
   }
+
+  return RN_OK;
 }
 
 static const char *const *_vk_instance_extensions(void *user, uint32_t *count) {
@@ -817,15 +817,19 @@ static bool _vk_create_renderer(struct vt_renderer_t      *r,
       .external_format = VK_FORMAT_B8G8R8A8_UNORM,
       .user = r,
       .instance_extensions = vk->external ? NULL : _vk_instance_extensions,
-      .enable_dmabuf_import = true,
-      .enable_render_fence_export = vk->external,
-      .prepare_frame = _vk_prepare_frame,
+      .interop_features =
+          {
+              .enable_dmabuf_import = true,
+              .enable_render_fence_export = vk->external,
+          },
   };
 
   struct rn_init_options_t init = {
       .render_backend = RN_RENDER_BACKEND_VULKAN,
       .enable_damage = true,
       .vk_options = &options,
+      .prepare_frame = _vk_prepare_frame,
+      .prepare_user = r,
       .log = {.verbose = r->comp->log.verbose,
               .quiet = r->comp->log.quiet,
               .log_stream = r->comp->log.stream},
@@ -943,38 +947,8 @@ bool renderer_setup_renderable_output_vk(struct vt_renderer_t *r,
   if (!state)
     return false;
 
-  if (!_vk_runara_check(
-          r, rn_damage_target_create(r->runara, NULL, &state->damage_target),
-          "rn_damage_target_create")) {
-    free(state);
-    return false;
-  }
-
   state->clear_color = (rn_color_t){0, 0, 0, 1};
   output->user_data_render = state;
-
-  if (vk->external) {
-    /* in external mode, we need to manage render targets (outputs)
-     * ourselves. external mode is only used for DRM, where we cannot get a
-     * VkSurfaceKHR from a windowing system */
-    for (uint32_t i = 0; i < output->n_render_buffers; i++) {
-      if (!_vk_register_target(r, &output->render_buffers[i])) {
-        while (i)
-          _vk_unregister_target(r, &output->render_buffers[--i]);
-
-        goto external_fail;
-      }
-    }
-
-    output->render_surface = state;
-    goto ready;
-
-  external_fail:
-    rn_damage_target_destroy(r->runara, state->damage_target);
-    free(state);
-    output->user_data_render = NULL;
-    return false;
-  }
 
   struct rn_vk_surface_impl_t impl = {
       .user = output,
@@ -984,21 +958,34 @@ bool renderer_setup_renderable_output_vk(struct vt_renderer_t *r,
       .allow_vsync_fallback = true,
   };
 
-  struct rn_vk_managed_surface_t *surface = NULL;
-  rn_result_t result = rn_vk_surface_create(r->runara, &impl, &surface);
+  struct rn_surface_t *surface = NULL;
+  rn_result_t          result =
+      rn_vk_surface_create(r->runara, vk->external ? NULL : &impl, &surface);
 
-  if (!_vk_runara_check(r, result, "rn_vk_surface_create")) {
-    output->user_data_render = NULL;
-    rn_damage_target_destroy(r->runara, state->damage_target);
-    free(state);
-    return false;
+  if (!_vk_runara_check(r, result, "rn_vk_surface_create"))
+    goto fail;
+
+  if (vk->external) {
+    /* all the buffers for this output share the same damage history */
+    for (uint32_t i = 0; i < output->n_render_buffers; i++) {
+      if (!_vk_register_target(r, &output->render_buffers[i])) {
+        while (i)
+          _vk_unregister_target(r, &output->render_buffers[--i]);
+
+        rn_surface_destroy(r->runara, surface);
+        goto fail;
+      }
+    }
   }
 
   output->render_surface = surface;
-
-ready:
   vt_output_damage_whole(output);
   return true;
+
+fail:
+  output->user_data_render = NULL;
+  free(state);
+  return false;
 }
 
 bool renderer_resize_renderable_output_vk(struct vt_renderer_t *r,
@@ -1046,14 +1033,14 @@ bool renderer_destroy_renderable_output_vk(struct vt_renderer_t *r,
       if (output->render_buffers[i].unregister)
         _vk_unregister_target(r, &output->render_buffers[i]);
     }
-  } else if (!_vk_runara_check(
-                 r, rn_vk_surface_destroy(r->runara, output->render_surface),
-                 "rn_vk_surface_destroy"))
+  }
+
+  if (!_vk_runara_check(r,
+                        rn_surface_destroy(r->runara, output->render_surface),
+                        "rn_surface_destroy"))
     return false;
 
   output->render_surface = NULL;
-  rn_damage_target_destroy(r->runara, state->damage_target);
-
   free(state);
   output->user_data_render = NULL;
   return true;
@@ -1123,8 +1110,7 @@ bool renderer_drop_context_vk(struct vt_renderer_t *r) {
   if (vk->active)
     return false;
 
-  rn_vk_surface_set_current(r->runara, NULL);
-  return true;
+  return rn_surface_set_current(r->runara, NULL) == RN_OK;
 }
 
 bool renderer_supports_explicit_sync_vk(struct vt_renderer_t *r) {
@@ -1218,7 +1204,10 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
   if (vk->failed)
     return false;
 
-  struct vk_output_t *state = output->user_data_render;
+  if (!_vk_runara_check(
+          r, rn_surface_set_current(r->runara, output->render_surface),
+          "rn_surface_set_current"))
+    return false;
 
   if (vk->external) {
     VT_PROFILE_SCOPE_NAMED("Acquire external render buffer");
@@ -1240,17 +1229,12 @@ bool renderer_begin_frame_vk(struct vt_renderer_t     *r,
             rn_vk_target_set(r->runara, output->render_buffer->render_handle),
             "rn_vk_target_set"))
       return false;
-  } else {
-    rn_vk_surface_set_current(r->runara, output->render_surface);
   }
 
   const struct rn_box_u32_t canvas = {0, 0, output->width, output->height};
   rn_canvas_set_bounds(r->runara, &canvas);
 
-  if (!_vk_runara_check(r,
-                        rn_damage_target_set(r->runara, state->damage_target),
-                        "rn_damage_target_set") ||
-      !_vk_runara_check(r, rn_set_frame_damage(r->runara, damage),
+  if (!_vk_runara_check(r, rn_set_frame_damage(r->runara, damage),
                         "rn_set_frame_damage"))
     return false;
 
@@ -1408,9 +1392,9 @@ bool renderer_end_frame_vk(struct vt_renderer_t *r,
   if (ended && vk->external) {
     ended = _vk_runara_check(
         r,
-        rn_vk_export_render_fence(r->runara,
-                                  &output->render_buffer->render_fence_fd),
-        "rn_vk_export_render_fence");
+        rn_export_render_fence(r->runara,
+                               &output->render_buffer->render_fence_fd),
+        "rn_export_render_fence");
 
     if (ended) {
       output->render_buffer->ready = true;

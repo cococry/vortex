@@ -117,7 +117,7 @@ struct egl_backend_state_t {
 };
 
 struct egl_output_state_t {
-  struct rn_damage_target_t *damage_target;
+  struct rn_surface_t *surface;
 
   /* Optional diagnostic timing; never blocks waiting for query results. */
   GLuint         gpu_queries[16];
@@ -200,7 +200,7 @@ static bool _egl_upload_shm(struct vt_renderer_t       *r,
        shm->format != WL_SHM_FORMAT_XRGB8888))
     return false;
 
-  const struct rn_gl_shm_desc_t desc = {
+  const struct rn_shm_desc_t desc = {
       .width = shm->width,
       .height = shm->height,
       .stride = shm->stride,
@@ -231,7 +231,7 @@ static bool _egl_upload_shm(struct vt_renderer_t       *r,
   }
 
   struct rn_image_t next = reuse ? *image : (struct rn_image_t){0};
-  rn_result_t       result = rn_gl_image_upload_shm(
+  rn_result_t       result = rn_image_upload_shm(
       r->runara, &desc, count ? &region : NULL, count, &next);
 
   if (result != RN_OK) {
@@ -241,7 +241,7 @@ static bool _egl_upload_shm(struct vt_renderer_t       *r,
   }
 
   if (!reuse && image->width)
-    rn_texture_release(r->runara, image);
+    rn_image_release(r->runara, image);
   *image = next;
   buffer->valid = true;
   buffer->shm = true;
@@ -259,7 +259,7 @@ static bool _egl_import_dmabuf(struct vt_renderer_t          *r,
   struct egl_backend_state_t *egl = BACKEND_DATA(r, struct egl_backend_state_t);
 
   if (!egl->has_dmabuf_support || !egl->has_gl_image_import_support ||
-      attr->num_planes <= 0 || attr->num_planes > RN_GL_DMABUF_MAX_PLANES ||
+      attr->num_planes <= 0 || attr->num_planes > RN_DMABUF_MAX_PLANES ||
       attr->width <= 0 || attr->height <= 0)
     return false;
 
@@ -274,7 +274,7 @@ static bool _egl_import_dmabuf(struct vt_renderer_t          *r,
       return false;
   }
 
-  struct rn_gl_dmabuf_desc_t desc = {
+  struct rn_dmabuf_desc_t desc = {
       .width = attr->width,
       .height = attr->height,
       .format = attr->format,
@@ -286,11 +286,10 @@ static bool _egl_import_dmabuf(struct vt_renderer_t          *r,
   };
 
   for (int i = 0; i < attr->num_planes; i++)
-    desc.planes[i] = (struct rn_gl_dmabuf_plane_t){
-        attr->fds[i], attr->offsets[i], attr->strides[i]};
+    desc.planes[i] = (struct rn_dmabuf_plane_t){attr->fds[i], attr->offsets[i],
+                                                attr->strides[i]};
 
-  rn_result_t result =
-      rn_gl_image_from_dmabuf(r->runara, &desc, &buffer->image);
+  rn_result_t result = rn_image_from_dmabuf(r->runara, &desc, &buffer->image);
 
   if (result != RN_OK) {
     VT_ERROR(r->comp->log, "DMA-BUF import failed: %s",
@@ -302,10 +301,15 @@ static bool _egl_import_dmabuf(struct vt_renderer_t          *r,
   if (attr->format == DRM_FORMAT_XRGB8888 ||
       attr->format == DRM_FORMAT_XBGR8888 ||
       attr->format == DRM_FORMAT_RGB565) {
+    struct rn_gl_image_handles_t handles;
+    if (rn_gl_image_get_handles(r->runara, &buffer->image, &handles) != RN_OK) {
+      rn_image_release(r->runara, &buffer->image);
+      return false;
+    }
+
     GLint previous;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
-    glBindTexture(GL_TEXTURE_2D,
-                  rn_gl_image_texture(r->runara, &buffer->image));
+    glBindTexture(GL_TEXTURE_2D, handles.texture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
     glBindTexture(GL_TEXTURE_2D, previous);
     buffer->image.opaque = true;
@@ -641,7 +645,7 @@ static void _egl_buffer_destroy(struct vt_buffer_t *buf, const void *owner,
   struct egl_buffer_t        *buffer = data;
 
   if (buffer->image.width)
-    rn_texture_release(r->runara, &buffer->image);
+    rn_image_release(r->runara, &buffer->image);
   free(buffer);
 }
 
@@ -666,7 +670,7 @@ static void _egl_surface_texture_destroy(struct vt_surface_addon_t *addon) {
       wl_container_of(addon, texture, addon);
 
   if (texture->buffer.image.width)
-    rn_texture_release(texture->renderer->runara, &texture->buffer.image);
+    rn_image_release(texture->renderer->runara, &texture->buffer.image);
   wl_list_remove(&texture->link);
   free(texture);
 }
@@ -1174,7 +1178,10 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
     struct rn_init_options_t opts = {
         .render_backend = RN_RENDER_BACKEND_OPENGL,
         .enable_damage = true,
-        .gl_load_proc = (rn_gl_load_proc)eglGetProcAddress,
+        .gl_options =
+            &(struct rn_gl_init_options_t){
+                .load_proc = (rn_gl_load_proc)eglGetProcAddress,
+            },
         .log = {.verbose = r->comp->log.verbose,
                 .log_stream = r->comp->log.stream}};
     r->runara = rn_state_init(&opts);
@@ -1187,11 +1194,11 @@ bool renderer_setup_renderable_output_egl(struct vt_renderer_t *r,
     VT_TRACE(r->comp->log, "Initialized Runara rendering engine.");
   }
 
-  rn_result_t result = rn_gl_egl_damage_target_create(
-      r->runara, egl->egl_dsp, egl_surf, &egl_output->damage_target);
+  rn_result_t result = rn_gl_egl_surface_create(r->runara, egl->egl_dsp,
+                                                egl_surf, &egl_output->surface);
 
   if (result != RN_OK) {
-    VT_ERROR(r->comp->log, "Failed to create Runara EGL damage target: %s",
+    VT_ERROR(r->comp->log, "Failed to create Runara EGL surface: %s",
              rn_result_to_str(result));
     goto fail_context;
   }
@@ -1280,7 +1287,7 @@ bool renderer_destroy_renderable_output_egl(struct vt_renderer_t *r,
       wl_list_remove(&entry->link);
       free(entry);
     }
-    rn_damage_target_destroy(r->runara, egl_output->damage_target);
+    rn_surface_destroy(r->runara, egl_output->surface);
 
     if (egl_output->gpu_timing) {
       if (egl_output->gpu_query_active)
@@ -1492,8 +1499,7 @@ bool renderer_begin_frame_egl(struct vt_renderer_t     *r,
   if (!damage->count && r->backend->platform == VT_BACKEND_DRM_GBM)
     damage = NULL;
 
-  rn_result_t result =
-      rn_damage_target_set(r->runara, egl_output->damage_target);
+  rn_result_t result = rn_surface_set_current(r->runara, egl_output->surface);
 
   if (result == RN_OK)
     result = rn_set_frame_damage(r->runara, damage);
