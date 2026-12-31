@@ -60,7 +60,7 @@ struct view {
 struct desktop {
   struct vt_render_shell_t *renderer;
   struct wl_list            windows;
-  bool                      failed;
+  bool                      failed, releasing;
 };
 
 static bool _prepare_frame(struct vt_render_t *renderer, bool repair_known,
@@ -370,7 +370,7 @@ static bool _draw(struct rn_state_t *rn, void *data) {
   return ok;
 }
 
-static void release_textures(struct desktop *desktop, bool all) {
+static void release_textures(struct desktop *desktop, bool all, bool defer) {
   struct window *window;
 
   wl_list_for_each(window, &desktop->windows, link) {
@@ -382,6 +382,11 @@ static void release_textures(struct desktop *desktop, bool all) {
 
       if (!all && (!info || !info->dmabuf || view->retained))
         continue;
+
+      if (defer) {
+        desktop->releasing = true;
+        return;
+      }
 
       if (!all && buffer == vt_surface_get_buffer(view->surface))
         vt_surface_drop_buffer(view->surface);
@@ -395,7 +400,7 @@ static void release_textures(struct desktop *desktop, bool all) {
 static void _stop_renderer(struct shell_t *shell, bool retry) {
   struct desktop     *desktop = shell->desktop;
   struct vt_output_t *output = NULL;
-  release_textures(desktop, true);
+  release_textures(desktop, true, false);
 
   while ((output = vt_get_next_output(shell->state, output)))
     vt_output_hand_back(output);
@@ -461,7 +466,8 @@ static bool desktop_update(struct shell_t *shell) {
   }
 
   if (submitted)
-    release_textures(desktop, !active);
+    release_textures(desktop, !active,
+                     active && vt_render_shell_direct(desktop->renderer));
 
   return desktop->failed;
 }
@@ -678,8 +684,18 @@ static bool _run(struct shell_t *shell) {
     if (desktop_update(shell))
       continue;
 
-    if (vt_handle_events(shell->state, &previous) < 0)
+    /* give the GPU a chance to finish before sending a fence for each
+     * texture. we still need to release them if the desktop goes quiet. */
+    const struct timespec timeout = {.tv_nsec = 20000000};
+    const struct timespec *wait = shell->desktop->releasing ? &timeout : NULL;
+
+    if (vt_handle_events_timeout(shell->state, &previous, wait) < 0)
       return false;
+
+    if (shell->desktop->releasing) {
+      shell->desktop->releasing = false;
+      release_textures(shell->desktop, false, false);
+    }
   }
 
   return true;
