@@ -11,6 +11,11 @@
 
 **Read more about the vortex architecture [here](https://vortexcomp.org/architecture/).**
 
+## Pre-release status
+
+vortex is currently under active development, continuously evolving without a stable version. This will change in the future, when the project is in a more stable state.
+Then, v0.1.0 can be released as the first version that will be backwards compatible with newer v0.x.x versions.
+
 ## Build & Run
 
 Make sure you have the required dependencies installed (debian packages shown):
