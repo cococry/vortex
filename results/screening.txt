@@ -1,0 +1,29 @@
+Diagnostic samples and decision criteria
+
+115633 and 115657 trace-multi aborted in startup. The first GBM mapping /
+modifier choices could not supply a valid image. Neither produced a timed
+window. The explicit linear path with CPU write synchronization succeeded.
+115728 used perf cpu-clock:u period 50000, covering Vortex processes only.
+Hardware cycles with DWARF stacks were unavailable. At 755 vs 1018 samples
+the trace is indicative. The combined libc share went from 25.43% in the
+simple server to 34.39% across the composited pair. Wayland server went from
+15.63% to 14.44% with a further 4.03% in Wayland client. Radeon Vulkan went
+from 25.83% to 15.91%. These are sample shares, not elapsed times.
+
+base    Initial five workload survey with DRM observer.
+defer   Flush the present request, poll the connection and the exported GPU
+        fence, release sampled textures on wake. Minimal change on multi,
+        inconsistent across damage cases, and can add a wakeup. Dropped.
+later   Keep leases until the existing event wait returns. A promising dense
+        result, but the prototype could hold leases indefinitely on idle.
+calls   Delay flushing surface acks until the next event-loop iteration when
+        there is no staged shell commit. Diagnostic interposition on Vortex
+        counts selected libc entry points. Instrumented CPU is excluded.
+batch   Same ack batching experiment with the entry-point probe disabled.
+
+Use repeated paired windows, rotating order, to check candidates. Look for
+at least 5% median CPU improvement and a two-sided paired sign test below
+0.05 on the primary workload. Check throughput, GPU and other cases before
+retaining anything. Keep the 5% background check visible. The host can have
+higher activity even while unattended, especially while Codex is running.
+The discard discrepancy precludes an overall fair compositor ranking.

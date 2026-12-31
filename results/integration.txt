@@ -1,0 +1,26 @@
+Runara 6.0.0 integration, 2026-12-31
+
+The release tag resolved to 154cca4417dd768d0e5c8cd8530bdc188cca1214.
+Vortex ae3a119 and vortex-client 3d90e81 pin 6.0.0 in their own wraps.
+These are local repositories. Keep the nested checkout when testing. The
+upstream vortex-client 1.0.0 wrap does not contain this local port.
+The measurements include the user's pending pool sharing work. The
+integration commits exclude those edits. No changes were pushed.
+
+Vulkan and EGL now associate one Runara surface with each output. External
+Vulkan selects that surface before rotating its target image. Runara owns
+damage history. Both import paths use the common image and fence API.
+The frame preparation callbacks propagate errors to rn_begin.
+
+The simple and composited release builds and GL-only and Vulkan-only
+composited builds succeeded. A separate build from the integration files
+with the prior SHM edits excluded also passed. Xvfb exercised both GL shells
+with 32 SHM callbacks. The Vulkan X11 attempt failed because Xvfb lacked
+DRI3. Vulkan on DRM is tested separately.
+
+The host rebooted shortly after those functional tests. Two temporary
+scripts and the buffered Xvfb logs were empty afterwards. The build logs
+survived. Performance measurements begin after this reboot on tty2.
+Raw reports, including failed runs and flags, live under results/raw.
+Completed measurements are flushed before starting the next target.
+An interrupted in-flight sample may be lost. There is no off-machine backup.

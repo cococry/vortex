@@ -1,0 +1,60 @@
+Runara 6.0.0 compositor comparison, 2026-12-31, local time CET
+
+Use the CSV files for all windows, including failed quality checks. Each
+directory results/raw/<batch>/<pass>-<compositor> holds the run.json with
+exact commands, binary hash, CPU clocks by process, power settings, kernel
+counters, fdinfo statistics and background tasks. The raw tree, scripts and
+diagnostic builds stay local. The first client writes feedback.log, the rest
+write work/client-N.log. Each event has a monotonic timestamp in nanoseconds.
+The profiling harness is subprojects/vortex-profiling with a local launcher.
+All targets run as the same user on tty2 with tty1 restored after each batch.
+SCHED_OTHER, priority 0 for Vortex, no realtime capability. Release builds,
+Vulkan on DRM, one 1920x1080 60 Hz scale 1 output, RX 7900 XTX. Each target
+starts fresh with a 1.6 second warm-up. Multiple passes rotate target order.
+
+Workloads
+
+Each window rotates four translucent premultiplied ARGB8888 wl_buffers and
+requests frame callbacks and presentation feedback. A client never marks
+a region opaque. It waits for the callback and a free buffer before attaching.
+GBM buffers use one explicit linear plane. Initialization uses mmap inside
+DMA_BUF_IOCTL_SYNC start/end writes. The SHM rings share one pool per window.
+In the prefilled cases the strip changes between images, so the declared
+damage covers every changing pixel. This isolates compositor work from
+client rendering. EGL cases add fresh producer work, rendering two scissored
+clears into each linear buffer through an EGLImage and flushing GLES2 before
+commit. Clients use fixed sizes. Position and overlap follow compositor
+policy, so equal submission counts do not guarantee identical pixel work.
+
+single   DMA 1280x720 full
+multi    DMA 800x540 640x480 480x360 320x240 full
+narrow   DMA 1280x720 800x480 512x512 centered strips 64 40 24 pixels
+dense    multi plus DMA 720x480 512x512 500x320 400x240 full
+egl      GLES DMA 1280x720 800x540 full
+gpu      egl plus GLES DMA 480x360 320x240 full
+shm      SHM 800x540 640x480 320x240 strips 64 48 24 pixels
+mixed    DMA 800x540 640x480 full and SHM 480x360 320x240 strips 48 32
+
+Ledger
+
+vortex means simple with builtin composition. composited means unmodified
+Runara 6 port. trial is the candidate identified by the batch label.
+CPU is process clock time across the compositor process tree including the
+shell and server, with 100 percent equal to one logical core. Server split
+is specific to Vortex. Times are milliseconds unless otherwise labeled.
+gpu_ms_s is compositor GPU engine time per second from DRM fdinfo. Workload
+CPU is separate. Background and peak are percent of one core. Flips are
+observed DRM page flip events in the measurement window. skipped_seq counts
+missing sequence numbers between them. Blank means no drmHandleEvent data
+(e.g. Sway). Commit through discard are totals across windows. The windows
+column gives commit/callback/presented/discarded per client, in that order.
+gap_ms is the largest callback interval, including partial boundary gaps.
+
+bg marks background above 5 percent average or 20 percent peak. The harness
+also checks the full pass, CPU clocks and machine state. Keep noisy passes
+for diagnosis only. The observer counts DRM events using the same preload
+on each compositor. flip marks missed sequences or more than one count away
+from expected. pace marks unequal client rates, a callback gap over 35 ms or
+commit/callback imbalance above one. discard marks discarded presentation
+feedback. It does not by itself establish lost scanout. Output flips verify
+cadence, but cannot prove which clients or pixels reached that output.
