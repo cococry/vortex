@@ -63,8 +63,6 @@ struct view_t {
   uint32_t                order;
   bool                    seen, waiting, dirty, opaque;
   struct vt_box_t         damage;
-  struct vt_buffer_use_t *sample, *previous;
-  struct wl_event_source *expiry;
   struct snapshot_t       snapshots[2];
   struct vt_shm_attr_t    layout;
   struct vt_box_t         previous_damage;
@@ -307,36 +305,6 @@ static bool _filtered(struct stream_t *stream) {
   return !wl_list_empty(&wm->comp->outputs);
 }
 
-static int _expire_samples(void *data) {
-  struct view_t *view = data;
-
-  if (view->previous)
-    vt_buffer_use_unref(&view->previous);
-
-  if (view->sample)
-    vt_buffer_use_unref(&view->sample);
-  return 0;
-}
-
-static void _retain_sample(struct view_t *view, struct vt_buffer_use_t *use) {
-  if (view->sample == use)
-    return;
-
-  if (!view->expiry)
-    view->expiry = wl_event_loop_add_timer(view->surface->comp->wl.evloop,
-                                           _expire_samples, view);
-
-  if (!view->expiry || wl_event_source_timer_update(view->expiry, 100) < 0) {
-    _expire_samples(view);
-    return;
-  }
-
-  if (view->previous)
-    vt_buffer_use_unref(&view->previous);
-  view->previous = view->sample;
-  view->sample = vt_buffer_use_ref(use);
-}
-
 static void _send_frame(struct view_t *view) {
   struct vt_surface_t    *surf = view->surface;
   struct vt_buffer_use_t *use = surf->current_buf_use;
@@ -412,7 +380,6 @@ static void _send_frame(struct view_t *view) {
                                 damage.width, damage.height);
 
   if (direct) {
-    _retain_sample(view, use);
     /* the same wl_buffer can return after several intervening frames */
     static uint64_t next_id;
 
@@ -492,9 +459,6 @@ static void _view_destroy(struct wl_resource *res) {
   if (!view)
     return;
 
-  if (view->expiry)
-    wl_event_source_remove(view->expiry);
-  _expire_samples(view);
   _vt_surface_clear_snapshots(view);
   wl_list_remove(&view->link);
   wl_resource_set_user_data(res, NULL);
@@ -718,9 +682,6 @@ void vt_proto_vt_surface_update(struct vt_surface_t *surface, bool pixels,
       continue;
 
     struct view_t *view = _find_view(stream, surface);
-
-    if (view && view->previous && view->sample != surface->current_buf_use)
-      vt_buffer_use_unref(&view->previous);
 
     if (pixels && view) {
       const pixman_box32_t *box = pixman_region32_extents(damage);
