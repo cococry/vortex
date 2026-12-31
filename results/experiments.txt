@@ -1,0 +1,50 @@
+DMA-BUF synchronization and buffer starvation
+
+experiments.csv continues screening.csv. The binary label trial changes
+per batch. The CPU metric is the compositor tree, client timing separate.
+The paired statistic is median of the per-pass relative changes. The sign
+test is two-sided, exact, unadjusted. This is exploratory testing on one
+machine. Even with the operator idle, Codex, system services and kernel
+activity keep the profiler's 5% noise gate from passing consistently.
+
+batch / multi
+Combining ack and present cut sendmsg calls on the shell from 360 to 180
+over 180 flips, with the same 20160 payload bytes. Server recvmsg attempts
+fell from 2158 to 1800. Without probes the median CPU saving was 3.15%,
+5 wins out of 6, p = 0.21875. Dropped.
+
+timed / dense
+Use a relative 20 ms ppoll timeout on the existing display wait after direct
+rendering. On any wake, release through the existing checked path. Completed
+GPU reads need no more work. Early input still goes through normal fence
+protection. Without the timeout an idle client could wait indefinitely.
+All six pairs improved, median CPU down 13.54%, p = 0.03125. GPU +0.31%.
+The refined variant arms a timeout only for actual DMA-BUF releases.
+
+calls2 / dense and double
+The refined version over 180 dense flips took DMA_BUF_IOCTL_IMPORT_SYNC_FILE
+from 1440 to zero, DRM syncobj handle-to-fd calls from 1980 to 540 and server
+SYNC_IOC_FILE_INFO calls from 1620 to 180. The output fence remains intact.
+The new double case uses multi's dimensions but only two buffers per client.
+Both variants starved with long callback gaps in this case.
+
+lease / double
+The per-view timer kept both the current and previous sample alive even
+after all leases were returned. A third attach could free the oldest use,
+but a double-buffered client had no free buffer until 100 ms expiry. The
+surface references its current use and each live lease independently owns a
+reference. Removing the extra pair and timer leaves those owners and the
+reader fences intact. See 9de367f. This applies to DMA-BUF streams only.
+Steady-state CPU is incomparable at different achieved rates. Evaluate the
+fix on delivered callbacks, efficiency and the longest gap instead.
+Original callback counts were 185 195 196 187 189 184, fixed 720 every time.
+All six improved, p = 0.03125. Maximum gap medians fell from 117.06 to
+17.09 ms. Median CPU rose from 1.692 to 2.024 percent of a core at the
+higher rate. Simple had two windows near 30 Hz and two near 60 Hz here.
+
+calls3 / double, dense and gpu
+Both changes together recovered all 720 callbacks in double and preserved
+the dense fence savings. On dense the server sent 4438 messages with the
+trial. Returning buffers after discarded feedback can wake clients again.
+See raw/calls.txt for the per-process entry-point counts. Calls probes log
+syscall arguments such as ioctl numbers and byte counts, never pixel data.
