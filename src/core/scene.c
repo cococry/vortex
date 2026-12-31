@@ -1684,17 +1684,6 @@ vt_scene_surface_at_except(struct vt_scene_t *scene, double x, double y,
     return NULL;
   }
 
-  struct vt_output_t *output;
-
-  wl_list_for_each(output, &comp->outputs, link_global) {
-    if (output->shell_surface && x >= output->x && y >= output->y &&
-        x < (double)output->x + output->logical_width &&
-        y < (double)output->y + output->logical_height &&
-        _surface_accepts_input(output->shell_surface, x - output->x,
-                               y - output->y))
-      return output->shell_surface;
-  }
-
   return _scene_pick_surface(scene->root, 0, 0, x, y, excluded);
 }
 
