@@ -1,0 +1,42 @@
+Additional verification, 2026-12-31
+
+coverage.csv includes three three-second passes per target on seven further
+workloads. These checks are exploratory. plain is gpu with presentation
+feedback disabled. double is multi with two buffers per client. See
+verification.txt for target identities and method.txt for other workloads.
+
+Median CPU, percent of one core. Old and final are composited Vortex.
+Case     Simple    Old   Lease   Final   River    Sway   Hyprland
+plain     1.259  1.955   2.015   1.774   1.397   1.671      2.129
+multi     1.258  2.082   2.139   1.875   1.623   1.818      2.042
+narrow    1.197  1.897   1.931   1.688   1.513   1.698      1.976
+shm       1.422  2.109   2.024   1.928   2.367   2.660      2.400
+mixed     1.485  2.264   2.230   2.090   2.221   2.438      2.429
+double    1.143  1.654   2.017   1.858   1.494   1.811      2.071
+single    0.846  1.352   1.442   1.315   1.073   1.321      1.575
+
+Do not rank double. Median callbacks were 540 simple, 185 original and
+720 elsewhere. The combined version restores throughput. In single the
+simple compositor has zero measured GPU time, consistent with plane use.
+SHM never arms the new wait. Treat its apparent gain as variability.
+The plain case reduces paired compositor plus workload CPU by 2.85% from
+the original, compared to a 2.48% increase with feedback in gpu. Different
+durations and order limit the inference. No new SHM copy was introduced.
+
+All 35 final trial windows together had 7140 flips without sequence gaps,
+32580 callbacks and no logged fallback. Maximum callback gap was 17.86 ms.
+Every one of 30420 requested application presentation events was discarded.
+vt_proto_presentation_submit sees the shell layer. App callbacks get
+forwarded separately, and the next content update discards the previous
+feedback. Thus visible per-client latency and actual frame delivery remain
+unverified. Correct feedback would need to associate specific sampled app
+commits with an output submission, including omissions and dropped frames.
+
+All four release builds passed and the committed files built separately
+without pending pool changes. Meson registered no tests. A local socketpair
+test covered timeout, polling, borrowed display rejection, interruption,
+callback dispatch and disconnect. An initial Xvfb client failed its registry
+assertion. With a startup delay and feedback optional, both GL shells passed
+32 SHM callbacks without logged fallback. See raw/gl-125402. Vulkan testing
+used real DRM. No profiling code is tracked. Raw events and local helper
+copies are under results/raw on this machine, outside version control.
