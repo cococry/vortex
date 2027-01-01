@@ -118,7 +118,8 @@ static void _release_fence(struct wl_client *client, struct wl_resource *res,
   struct vt_buffer_use_t *use = wl_resource_get_user_data(res);
   struct sync_file_info   info = {0};
 
-  if (!use || ioctl(fd, SYNC_IOC_FILE_INFO, &info) < 0 ||
+  if (!use || !use->buf->impl->get_dmabuf ||
+      ioctl(fd, SYNC_IOC_FILE_INFO, &info) < 0 ||
       !vt_buffer_use_set_release_fence_fd(use, fd))
     wl_resource_post_error(res, 0, "invalid release fence");
 
@@ -200,15 +201,22 @@ static void _send_frame(struct view_t *view) {
 
   struct vt_dmabuf_attr_t dma;
   struct vt_shm_attr_t    shm;
-  bool                    direct = vt_buffer_get_dmabuf(use->buf, &dma);
+  bool                    dmabuf = vt_buffer_get_dmabuf(use->buf, &dma);
+  struct wl_client       *client = wl_resource_get_client(view->res);
+  int                     version = wl_resource_get_version(view->res);
 
-  if (!direct && !vt_buffer_get_shm(use->buf, &shm)) {
+  bool pool = !dmabuf &&
+              version >= VT_SURFACE_BUFFER_V2_SHM_POOL_SINCE_VERSION &&
+              vt_proto_vt_shell_owns_client(view->stream->window->wm, client) &&
+              vt_buffer_describe_shm(use->buf, &shm) && shm.pool_size;
+
+  if (!dmabuf && !pool && !vt_buffer_get_shm(use->buf, &shm)) {
     wl_resource_post_error(view->res, 0, "could not export surface pixels");
     return;
   }
 
   pixman_box32_t bounds = {0, 0, surf->applied.width, surf->applied.height};
-  bool           solid_format = direct ? (dma.format == DRM_FORMAT_XRGB8888 ||
+  bool           solid_format = dmabuf ? (dma.format == DRM_FORMAT_XRGB8888 ||
                                 dma.format == DRM_FORMAT_XBGR8888 ||
                                 dma.format == DRM_FORMAT_RGB565)
                                        : shm.format == WL_SHM_FORMAT_XRGB8888;
@@ -222,17 +230,18 @@ static void _send_frame(struct view_t *view) {
     view->opaque = opaque;
   }
 
-  struct wl_client   *client = wl_resource_get_client(view->res);
   struct wl_resource *lease =
-      wl_resource_create(client, &vt_surface_buffer_v2_interface, 1, 0);
+      wl_resource_create(client, &vt_surface_buffer_v2_interface, version, 0);
 
   if (!lease) {
     wl_client_post_no_memory(client);
     return;
   }
 
+  /* ack only asks for the next update. keep the producer busy until the
+   * shell drops its last reference to the pixels. */
   wl_resource_set_implementation(lease, &buffer_impl,
-                                 direct ? vt_buffer_use_ref(use) : NULL,
+                                 dmabuf || pool ? vt_buffer_use_ref(use) : NULL,
                                  _lease_destroy);
   struct vt_box_t damage = view->damage;
 
@@ -242,41 +251,50 @@ static void _send_frame(struct view_t *view) {
   vt_surface_view_v2_send_frame(view->res, lease, damage.x, damage.y,
                                 damage.width, damage.height);
 
-  if (direct) {
-    /* the same wl_buffer can return after several intervening frames */
-    static uint64_t next_id;
+  if (dmabuf || pool) {
+    /* all the buffers in a pool can share one slot, even across offsets */
+    if (dmabuf && !use->buf->storage_id)
+      use->buf->storage_id = vt_buffer_next_storage_id();
 
-    if (!use->buf->storage_id)
-      use->buf->storage_id = ++next_id;
-
-    uint64_t id = use->buf->storage_id;
+    uint64_t id = pool ? shm.pool_id : use->buf->storage_id;
     unsigned slot = 0;
 
     while (slot < 4 && view->storage[slot] != id)
       slot++;
 
-    if (slot < 4) {
-      vt_surface_buffer_v2_send_reuse(lease, slot);
-    } else {
-      vt_surface_buffer_v2_send_dmabuf(lease, dma.width, dma.height, dma.format,
-                                       dma.mod >> 32, dma.mod, id >> 32, id);
+    if (slot == 4) {
+      if (pool) {
+        vt_surface_buffer_v2_send_shm_pool(lease, shm.pool_fd, shm.pool_size);
+      } else {
+        vt_surface_buffer_v2_send_dmabuf(lease, dma.width, dma.height,
+                                         dma.format, dma.mod >> 32, dma.mod,
+                                         id >> 32, id);
 
-      for (int i = 0; i < dma.num_planes; i++)
-        vt_surface_buffer_v2_send_plane(lease, dma.fds[i], dma.offsets[i],
-                                        dma.strides[i]);
+        for (int i = 0; i < dma.num_planes; i++)
+          vt_surface_buffer_v2_send_plane(lease, dma.fds[i], dma.offsets[i],
+                                          dma.strides[i]);
+      }
 
       slot = view->next_storage++ % 4;
       view->storage[slot] = id;
       vt_surface_buffer_v2_send_store(lease, slot);
+    } else if (dmabuf) {
+      vt_surface_buffer_v2_send_reuse(lease, slot);
     }
 
+    if (pool)
+      vt_surface_buffer_v2_send_shm_region(lease, slot, shm.offset, shm.width,
+                                           shm.height, shm.stride, shm.format);
+  } else if (!_send_snapshot(&shm, lease)) {
+    wl_resource_post_error(view->res, 0, "could not export surface pixels");
+    return;
+  }
+
+  if (dmabuf) {
     int fence = vt_buffer_use_acquire_fence(use);
 
     if (fence >= 0)
       vt_surface_buffer_v2_send_acquire_fence(lease, fence);
-  } else if (!_send_snapshot(&shm, lease)) {
-    wl_resource_post_error(view->res, 0, "could not export surface pixels");
-    return;
   }
 
   vt_surface_buffer_v2_send_ready(lease);
@@ -364,7 +382,8 @@ static struct view_t *_add_view(struct stream_t     *stream,
   struct view_t    *view = calloc(1, sizeof(*view));
 
   if (view)
-    view->res = wl_resource_create(client, &vt_surface_view_v2_interface, 1, 0);
+    view->res = wl_resource_create(client, &vt_surface_view_v2_interface,
+                                   wl_resource_get_version(stream->res), 0);
 
   if (!view || !view->res) {
     free(view);
@@ -485,8 +504,8 @@ void vt_proto_vt_surface_subscribe(struct wl_resource *owner, uint32_t id,
   struct stream_t  *stream = calloc(1, sizeof(*stream));
 
   if (stream)
-    stream->res =
-        wl_resource_create(client, &vt_surface_stream_v2_interface, 1, id);
+    stream->res = wl_resource_create(client, &vt_surface_stream_v2_interface,
+                                     wl_resource_get_version(owner), id);
 
   if (!stream || !stream->res) {
     free(stream);

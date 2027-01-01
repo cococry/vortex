@@ -1342,7 +1342,7 @@ bool vt_proto_vt_shell_owns_client(struct vt_window_manager_t *wm,
 }
 
 bool vt_proto_vt_shell_init(struct vt_compositor_t *comp) {
-  return wl_global_create(comp->wl.dsp, &vt_shell_v2_interface, 1, comp,
+  return wl_global_create(comp->wl.dsp, &vt_shell_v2_interface, 2, comp,
                           _shell_bind) != NULL;
 }
 
@@ -1376,7 +1376,8 @@ void vt_proto_vt_shell_map(struct vt_xdg_toplevel_t *top, bool mapped) {
     return;
   }
 
-  handle->res = wl_resource_create(client, &vt_shell_window_v2_interface, 1, 0);
+  handle->res = wl_resource_create(client, &vt_shell_window_v2_interface,
+                                   wl_resource_get_version(shell->res), 0);
 
   if (!handle->res) {
     free(handle);
