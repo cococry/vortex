@@ -32,26 +32,19 @@
 #include "wl_subcompositor.h"
 #include "xdg_shell.h"
 #include <drm/drm_fourcc.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/sync_file.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
-#include <sys/uio.h>
 #include <unistd.h>
 
 struct stream_t {
   struct wl_resource *res, *owner;
   struct vt_window_t *window;
   struct wl_list      link, views;
-};
-
-struct snapshot_t {
-  struct wl_listener release;
-  bool               registered;
-  void              *data;
-  int                fd;
 };
 
 struct view_t {
@@ -63,10 +56,6 @@ struct view_t {
   uint32_t                order;
   bool                    seen, waiting, dirty, opaque;
   struct vt_box_t         damage;
-  struct snapshot_t       snapshots[2];
-  struct vt_shm_attr_t    layout;
-  struct vt_box_t         previous_damage;
-  unsigned                next_snapshot;
   uint64_t                storage[4];
   unsigned                next_storage;
   uint32_t                mapping[6];
@@ -77,16 +66,8 @@ static void _destroy(struct wl_client *client, struct wl_resource *res);
 static void _lease_destroy(struct wl_resource *res);
 static void _release_fence(struct wl_client *client, struct wl_resource *res,
                            int fd);
-static void _vt_surface_release_snapshot(struct wl_listener *listener,
-                                         void               *data);
-static void _vt_surface_clear_snapshots(struct view_t *view);
-static bool _vt_surface_patch(struct view_t *view, struct snapshot_t *slot,
-                              const struct vt_shm_attr_t *shm);
-static int  _vt_surface_snapshot(struct snapshot_t          *slot,
-                                 const struct vt_shm_attr_t *shm);
-static bool _vt_surface_send_shm(struct view_t              *view,
-                                 const struct vt_shm_attr_t *shm,
-                                 struct wl_resource         *lease);
+static bool _send_snapshot(const struct vt_shm_attr_t *shm,
+                           struct wl_resource         *lease);
 static bool _filtered(struct stream_t *stream);
 static void _send_frame(struct view_t *view);
 static void _ack(struct wl_client *client, struct wl_resource *res);
@@ -144,146 +125,36 @@ static void _release_fence(struct wl_client *client, struct wl_resource *res,
   close(fd);
 }
 
-static void _vt_surface_release_snapshot(struct wl_listener *listener,
-                                         void               *data) {
-  (void)data;
-  wl_list_remove(&listener->link);
-  listener->notify = NULL;
-}
-
-static void _vt_surface_clear_snapshots(struct view_t *view) {
-  for (unsigned i = 0; i < 2; i++) {
-    struct snapshot_t *slot = &view->snapshots[i];
-
-    if (!slot->data)
-      continue;
-
-    if (slot->release.notify)
-      _vt_surface_release_snapshot(&slot->release, NULL);
-
-    munmap(slot->data, view->layout.size);
-    close(slot->fd);
-    slot->data = NULL;
-    slot->registered = false;
-  }
-}
-
-static bool _vt_surface_patch(struct view_t *view, struct snapshot_t *slot,
-                              const struct vt_shm_attr_t *shm) {
-  /* each slot is two frames old. repair both updates in one copy. */
-  struct vt_box_t a = view->previous_damage, b = view->damage;
-  size_t          start = 0, end = shm->size;
-
-  if (a.height > 0 && b.height > 0) {
-    start = (size_t)VT_MIN(a.y, b.y) * shm->stride;
-    size_t rows = VT_MAX(a.y + a.height, b.y + b.height);
-    end = VT_MIN(rows * shm->stride, shm->size);
-  }
-
-  if (start >= end)
-    return false;
-
-  /* a client may truncate its pool. let the kernel catch bad pages. */
-  if (shm->pool_fd > 0 &&
-      pread(shm->pool_fd, (char *)slot->data + start, end - start,
-            shm->offset + start) == (ssize_t)(end - start))
-    return true;
-
-  struct iovec dst = {(char *)slot->data + start, end - start};
-  struct iovec src = {(char *)shm->data + start, end - start};
-  return process_vm_readv(getpid(), &dst, 1, &src, 1, 0) ==
-         (ssize_t)(end - start);
-}
-
-static int _vt_surface_snapshot(struct snapshot_t          *slot,
-                                const struct vt_shm_attr_t *shm) {
-  int fd = memfd_create("vortex-surface", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-  if (fd < 0)
-    return -1;
-
-  if (write(fd, shm->data, shm->size) != (ssize_t)shm->size) {
-    close(fd);
-    return -1;
-  }
-
-  int seals = F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
-  if (slot) {
-    void *data = mmap(NULL, shm->size, PROT_WRITE, MAP_SHARED, fd, 0);
-
-    if (data != MAP_FAILED) {
-      if (fcntl(fd, F_ADD_SEALS, seals | F_SEAL_FUTURE_WRITE) == 0) {
-        slot->data = data;
-        slot->fd = fd;
-        return fd;
-      }
-
-      munmap(data, shm->size);
-    }
-  }
-
-  if (fcntl(fd, F_ADD_SEALS, seals | F_SEAL_WRITE) < 0) {
-    close(fd);
-    return -1;
-  }
-
-  return fd;
-}
-
-static bool _vt_surface_send_shm(struct view_t              *view,
-                                 const struct vt_shm_attr_t *shm,
-                                 struct wl_resource         *lease) {
+static bool _send_snapshot(const struct vt_shm_attr_t *shm,
+                           struct wl_resource         *lease) {
+  /* observers and older shells only get the pixels in this buffer */
   if (!shm->size || shm->size > UINT32_MAX)
     return false;
 
-  struct snapshot_t *slot = NULL;
-
-  if (vt_proto_vt_shell_owns_client(view->stream->window->wm,
-                                    wl_resource_get_client(lease))) {
-    const struct vt_shm_attr_t *old = &view->layout;
-    slot = &view->snapshots[view->next_snapshot];
-    view->next_snapshot ^= 1;
-
-    /* ack allows another frame, only destroy lets us reuse the storage. */
-    if (slot->release.notify || old->width != shm->width ||
-        old->height != shm->height || old->stride != shm->stride ||
-        old->format != shm->format || old->size != shm->size) {
-      _vt_surface_clear_snapshots(view);
-      view->layout = *shm;
-      view->layout.data = NULL;
-    }
-
-    if (slot->data && !_vt_surface_patch(view, slot, shm))
-      _vt_surface_clear_snapshots(view);
-
-    view->previous_damage = view->damage;
-  }
-
-  int fd = slot && slot->data ? slot->fd : _vt_surface_snapshot(slot, shm);
+  int fd = memfd_create("vortex-surface", MFD_CLOEXEC | MFD_ALLOW_SEALING);
   if (fd < 0)
     return false;
 
-  bool cache = slot && slot->data;
+  ssize_t written;
+  do {
+    written = write(fd, shm->data, shm->size);
+  } while (written < 0 && errno == EINTR);
 
-  if (cache && slot->registered) {
-    vt_surface_buffer_v2_send_reuse(lease, slot - view->snapshots);
-  } else {
+  /* write can hit a truncated page in the kernel without raising SIGBUS.
+   * leave the missing tail zeroed so the observer can keep running. */
+  bool ok =
+      written == (ssize_t)shm->size ||
+      ((written >= 0 || errno == EFAULT) && ftruncate(fd, shm->size) == 0);
+
+  int seals = F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL | F_SEAL_WRITE;
+  ok = ok && fcntl(fd, F_ADD_SEALS, seals) == 0;
+
+  if (ok)
     vt_surface_buffer_v2_send_shm(lease, fd, shm->width, shm->height,
                                   shm->stride, shm->format, shm->size);
 
-    if (cache) {
-      vt_surface_buffer_v2_send_store(lease, slot - view->snapshots);
-      slot->registered = true;
-    }
-  }
-
-  if (cache) {
-    slot->release.notify = _vt_surface_release_snapshot;
-    wl_resource_add_destroy_listener(lease, &slot->release);
-  } else {
-    close(fd);
-  }
-
-  return true;
+  close(fd);
+  return ok;
 }
 
 static bool _filtered(struct stream_t *stream) {
@@ -334,14 +205,6 @@ static void _send_frame(struct view_t *view) {
   if (!direct && !vt_buffer_get_shm(use->buf, &shm)) {
     wl_resource_post_error(view->res, 0, "could not export surface pixels");
     return;
-  }
-
-  if (!direct && !view->layout.size)
-    memset(view->storage, 0, sizeof(view->storage));
-
-  if (direct && view->layout.size) {
-    _vt_surface_clear_snapshots(view);
-    view->layout = (struct vt_shm_attr_t){0};
   }
 
   pixman_box32_t bounds = {0, 0, surf->applied.width, surf->applied.height};
@@ -411,7 +274,7 @@ static void _send_frame(struct view_t *view) {
 
     if (fence >= 0)
       vt_surface_buffer_v2_send_acquire_fence(lease, fence);
-  } else if (!_vt_surface_send_shm(view, &shm, lease)) {
+  } else if (!_send_snapshot(&shm, lease)) {
     wl_resource_post_error(view->res, 0, "could not export surface pixels");
     return;
   }
@@ -459,7 +322,6 @@ static void _view_destroy(struct wl_resource *res) {
   if (!view)
     return;
 
-  _vt_surface_clear_snapshots(view);
   wl_list_remove(&view->link);
   wl_resource_set_user_data(res, NULL);
   free(view);
