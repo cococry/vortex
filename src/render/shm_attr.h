@@ -33,5 +33,7 @@ struct vt_shm_attr_t {
   int32_t  stride;
   uint32_t format;
   int      pool_fd;
+  size_t   pool_size;
+  uint64_t pool_id;
   size_t   offset;
 };

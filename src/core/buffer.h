@@ -33,6 +33,7 @@ struct vt_buffer_release_t;
 
 struct vt_buffer_implementation_t {
   bool (*get_dmabuf)(struct vt_buffer_t *buf, struct vt_dmabuf_attr_t *o_attr);
+  bool (*describe_shm)(struct vt_buffer_t *buf, struct vt_shm_attr_t *o_attr);
   bool (*get_shm)(struct vt_buffer_t *buffer, struct vt_shm_attr_t *o_attr);
 };
 
@@ -121,6 +122,13 @@ void vt_buffer_unref(struct vt_buffer_t **buf);
 
 bool vt_buffer_get_dmabuf(struct vt_buffer_t      *buf,
                           struct vt_dmabuf_attr_t *o_attr);
+
+/* DMA-BUFs and SHM pools share the same four slots on a surface view. */
+uint64_t vt_buffer_next_storage_id(void);
+
+/* Only inspect the layout. Pool-backed buffers need not be mapped. */
+bool vt_buffer_describe_shm(struct vt_buffer_t   *buf,
+                            struct vt_shm_attr_t *o_attr);
 
 bool vt_buffer_get_shm(struct vt_buffer_t *buf, struct vt_shm_attr_t *o_attr);
 

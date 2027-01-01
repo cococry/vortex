@@ -231,6 +231,20 @@ bool vt_buffer_get_dmabuf(struct vt_buffer_t      *buf,
   return buf->impl->get_dmabuf(buf, o_attr);
 }
 
+uint64_t vt_buffer_next_storage_id(void) {
+  static uint64_t id;
+  id++;
+  return id;
+}
+
+bool vt_buffer_describe_shm(struct vt_buffer_t   *buf,
+                            struct vt_shm_attr_t *o_attr) {
+  if (buf && buf->impl && buf->impl->describe_shm)
+    return buf->impl->describe_shm(buf, o_attr);
+
+  return vt_buffer_get_shm(buf, o_attr);
+}
+
 bool vt_buffer_get_shm(struct vt_buffer_t *buf, struct vt_shm_attr_t *o_attr) {
   VT_PROFILE_SCOPE();
 
@@ -610,8 +624,8 @@ bool vt_buffer_scanout_layout_equal(struct vt_buffer_t *a,
 
   if (!a_dmabuf || !b_dmabuf) {
     struct vt_shm_attr_t sa, sb;
-    return !a_dmabuf && !b_dmabuf && vt_buffer_get_shm(a, &sa) &&
-           vt_buffer_get_shm(b, &sb) && sa.width == sb.width &&
+    return !a_dmabuf && !b_dmabuf && vt_buffer_describe_shm(a, &sa) &&
+           vt_buffer_describe_shm(b, &sb) && sa.width == sb.width &&
            sa.height == sb.height && sa.stride == sb.stride &&
            sa.format == sb.format;
   }

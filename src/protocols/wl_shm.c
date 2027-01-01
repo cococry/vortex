@@ -29,16 +29,16 @@
 #include "../core/util.h"
 
 #include <assert.h>
-#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vt_shm_mapping.h>
 #include <wayland-server-core.h>
 #include <wayland-server-protocol.h>
 
@@ -58,11 +58,12 @@ struct shm_pool_t {
   struct proto_wl_shm_t *proto;
   struct wl_resource    *res;
 
-  int    fd;
-  void  *data;
-  size_t size;
+  int         fd;
+  const void *data;
+  size_t      size;
 
   uint32_t refcount;
+  uint64_t id;
 };
 
 struct shm_buffer_t {
@@ -81,6 +82,13 @@ struct shm_buffer_t {
 };
 
 static struct proto_wl_shm_t _proto;
+
+static bool _wl_shm_attr(struct vt_buffer_t *buf, struct vt_shm_attr_t *attr,
+                         bool map);
+static bool _wl_shm_describe(struct vt_buffer_t   *buf,
+                             struct vt_shm_attr_t *attr);
+static bool _wl_shm_buffer_get_attr(struct vt_buffer_t   *buf,
+                                    struct vt_shm_attr_t *attr);
 
 static void _wl_shm_bind(struct wl_client *client, void *data, uint32_t version,
                          uint32_t id);
@@ -111,9 +119,6 @@ static void _wl_shm_buffer_destroy(struct wl_client   *client,
 static void _shm_buffer_attachment_destroy(struct vt_buffer_t *buf,
                                            const void *owner, void *data);
 
-bool _wl_shm_buffer_get_attr(struct vt_buffer_t   *buf,
-                             struct vt_shm_attr_t *o_attr);
-
 static const struct wl_shm_interface _wl_shm_impl = {
     .create_pool = _wl_shm_create_pool,
     .release = _wl_shm_release,
@@ -135,7 +140,53 @@ static const struct vt_buffer_attachment_implementation_t
 };
 
 static const struct vt_buffer_implementation_t _shm_buffer_impl = {
-    .get_shm = _wl_shm_buffer_get_attr};
+    .describe_shm = _wl_shm_describe,
+    .get_shm = _wl_shm_buffer_get_attr,
+};
+
+static bool _wl_shm_attr(struct vt_buffer_t *buf, struct vt_shm_attr_t *attr,
+                         bool map) {
+  VT_PROFILE_SCOPE();
+  struct vt_buffer_attachment_t *attachment =
+      vt_buffer_find_attachment(buf, NULL, &_shm_buffer_attachment_impl);
+
+  if (!attachment || !attachment->data)
+    return false;
+
+  struct shm_buffer_t *shm = attachment->data;
+  struct shm_pool_t   *pool = shm->pool;
+
+  if (map && !pool->data) {
+    pool->data = vt_shm_map(pool->fd, pool->size);
+
+    if (!pool->data)
+      return false;
+  }
+
+  *attr = (struct vt_shm_attr_t){
+      .data = map ? (uint8_t *)pool->data + shm->offset : NULL,
+      .size = shm->byte_size,
+      .width = shm->width,
+      .height = shm->height,
+      .stride = shm->stride,
+      .format = shm->format,
+      .pool_fd = pool->fd,
+      .pool_size = pool->size,
+      .pool_id = pool->id,
+      .offset = shm->offset,
+  };
+  return true;
+}
+
+static bool _wl_shm_describe(struct vt_buffer_t   *buf,
+                             struct vt_shm_attr_t *attr) {
+  return _wl_shm_attr(buf, attr, false);
+}
+
+static bool _wl_shm_buffer_get_attr(struct vt_buffer_t   *buf,
+                                    struct vt_shm_attr_t *attr) {
+  return _wl_shm_attr(buf, attr, true);
+}
 
 static bool _size_add_overflow(size_t a, size_t b, size_t *out) {
   VT_PROFILE_SCOPE();
@@ -220,8 +271,7 @@ static void _pool_unref(struct shm_pool_t **pool_ptr) {
   if (--pool->refcount != 0)
     return;
 
-  if (pool->data && pool->data != MAP_FAILED)
-    munmap(pool->data, pool->size);
+  vt_shm_unmap(pool->data);
 
   if (pool->fd >= 0)
     close(pool->fd);
@@ -236,7 +286,7 @@ static bool _fd_is_large_enough(int fd, size_t size) {
   if (fstat(fd, &st) < 0)
     return false;
 
-  if (st.st_size < 0)
+  if (!S_ISREG(st.st_mode) || st.st_size < 0)
     return false;
 
   return (uint64_t)st.st_size >= (uint64_t)size;
@@ -340,20 +390,19 @@ static void _wl_shm_create_pool(struct wl_client   *client,
     return;
   }
 
-  void *mapping =
-      mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-
-  if (mapping == MAP_FAILED) {
+  /* a composited shell may be the only reader. check the file now but
+   * wait until the server actually needs pixels before mapping it. */
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || (flags & O_PATH) || (flags & O_ACCMODE) == O_WRONLY) {
     close(fd);
     wl_resource_post_error(resource, WL_SHM_ERROR_INVALID_FD,
-                           "mmap for wl_shm pool failed: %s", strerror(errno));
+                           "wl_shm pool fd is not readable");
     return;
   }
 
   struct shm_pool_t *pool = calloc(1, sizeof(*pool));
 
   if (!pool) {
-    munmap(mapping, (size_t)size);
     close(fd);
     wl_client_post_no_memory(client);
     return;
@@ -361,9 +410,9 @@ static void _wl_shm_create_pool(struct wl_client   *client,
 
   pool->proto = &_proto;
   pool->fd = fd;
-  pool->data = mapping;
   pool->size = (size_t)size;
   pool->refcount = 1;
+  pool->id = vt_buffer_next_storage_id();
 
   uint32_t version = wl_resource_get_version(resource);
 
@@ -476,15 +525,11 @@ static void _wl_shm_pool_resize(struct wl_client   *client,
     return;
   }
 
-  void *new_mapping =
-      mremap(pool->data, pool->size, (size_t)size, MREMAP_MAYMOVE);
+  vt_shm_unmap(pool->data);
+  pool->data = NULL;
 
-  if (new_mapping == MAP_FAILED) {
-    wl_resource_post_no_memory(resource);
-    return;
-  }
-
-  pool->data = new_mapping;
+  /* leases for the old size may still be in use when we export the new one */
+  pool->id = vt_buffer_next_storage_id();
   pool->size = (size_t)size;
 }
 
@@ -571,37 +616,6 @@ struct vt_buffer_t *vt_proto_wl_shm_get_buffer(struct wl_resource *res) {
   }
 
   return shm->buf;
-}
-
-bool _wl_shm_buffer_get_attr(struct vt_buffer_t   *buf,
-                             struct vt_shm_attr_t *o_attr) {
-  VT_PROFILE_SCOPE();
-
-  if (!buf)
-    return false;
-
-  struct vt_buffer_attachment_t *attachment =
-      vt_buffer_find_attachment(buf, NULL, &_shm_buffer_attachment_impl);
-
-  if (!attachment || !attachment->data)
-    return false;
-
-  struct shm_buffer_t *shm = attachment->data;
-
-  if (!shm->pool || !shm->pool->data)
-    return false;
-
-  /* Reassign values, as wl_shm_pool.resize might have changed them */
-  o_attr->data = (uint8_t *)shm->pool->data + shm->offset;
-  o_attr->size = shm->byte_size;
-  o_attr->width = shm->width;
-  o_attr->height = shm->height;
-  o_attr->stride = shm->stride;
-  o_attr->format = shm->format;
-  o_attr->pool_fd = shm->pool->fd;
-  o_attr->offset = shm->offset;
-
-  return true;
 }
 
 static void _wl_shm_handle_display_destroy(struct wl_listener *listener,

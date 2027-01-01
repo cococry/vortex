@@ -483,7 +483,7 @@ _scene_add_opaque_coverage(const struct vt_output_layer_state_t *layer,
   struct vt_dmabuf_attr_t dmabuf;
   bool                    solid;
 
-  if (vt_buffer_get_shm(layer->use->buf, &shm)) {
+  if (vt_buffer_describe_shm(layer->use->buf, &shm)) {
     if (shm.format != WL_SHM_FORMAT_XRGB8888 &&
         shm.format != WL_SHM_FORMAT_ARGB8888)
       return true;

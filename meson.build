@@ -108,7 +108,7 @@ runara_dep = runara_sp.get_variable('runara_dep')
 
 vortex_client_sp = subproject(
   'vortex-client',
-  version: '>=1.0.0',
+  version: '>=1.2.0',
   default_options: ['default_library=shared', 'modules=render'],
 )
 vortex_client_dep = vortex_client_sp.get_variable('vortex_client_dep')
@@ -196,7 +196,7 @@ endif
 # Wayland protocol generation
 # ============================================================
 
-vortex_protocols = subproject('vortex-protocols', version: '>=1.0.0').get_variable('vortex_protocols')
+vortex_protocols = subproject('vortex-protocols', version: '>=1.1.0').get_variable('vortex_protocols')
 
 wayland_scanner = find_program(
   'wayland-scanner',
@@ -663,7 +663,7 @@ vortex_exe = executable(
     protocol_sources,
   ],
   include_directories: vortex_inc,
-  dependencies: deps,
+  dependencies: deps + [vortex_client_sp.get_variable('shm_mapping_dep')],
 
   export_dynamic: true,
 
